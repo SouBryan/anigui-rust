@@ -4,6 +4,15 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 versionamento semântico a partir da 0.3.0. O texto publicado de cada release fica em
 [Releases](https://github.com/SouBryan/anigui-rust/releases).
 
+## [0.6.7] — 2026-12-06
+
+### Segurança
+
+- **Dependência `webbrowser >= 1.2.2` com `hardened` (`RUSTSEC-2026-0257` / `GHSA-2ph8-5cr8-hr33`)**:
+  atualizada a restrição mínima em `Cargo.toml` de `"1"` para `1.2.2` com a feature `hardened`
+  (restringe abertura de navegador apenas a URLs `http://`/`https://`, sem afetar o login no
+  Windows, macOS ou Linux).
+
 ## [0.6.6] — 2026-12-06
 
 ### Adicionado

@@ -293,11 +293,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades e correções na 0.6.6**
+          **Correção de segurança na 0.6.7**
 
-          - **Favoritos persistentes**: pastas marcadas como favoritas agora são salvas em disco (`favorites.json`) e continuam lá ao reabrir o app.
-          - **Streamar pasta e fila em MPV/VLC externos**: adicionado botão **Streamar pasta** na barra inferior da pasta para reproduzir os episódios em ordem natural; ao assistir playlists ou pastas com **MPV** ou **VLC** externos, o app envia a fila inteira para permitir avançar/voltar episódios normalmente.
-          - **Velocidade de download real**: a aba **Transferências** passa a mostrar a taxa em `MB/s` e `Mbps` medida sobre os bytes realmente baixados (sem distorção ao retomar arquivos parciais).
+          - **Dependência `webbrowser >= 1.2.2` (`RUSTSEC-2026-0257` / `GHSA-2ph8-5cr8-hr33`)**: exigida versão mínima `1.2.2` em `Cargo.toml` com a feature `hardened` habilitada (aceita apenas URLs `http://`/`https://`), garantindo proteção contra injeção de argumentos em sistemas Unix sem afetar o fluxo de login no Windows, macOS ou Linux.
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 

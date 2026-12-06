@@ -1,6 +1,6 @@
 [package]
 name = "anigui-desktop"
-version = "0.6.6"
+version = "0.6.7"
 edition = "2024"
 publish = false
 
@@ -27,7 +27,7 @@ keyring = "4"
 rand = "0.9"
 sha2 = "0.10"
 url = "2"
-webbrowser = "1"
+webbrowser = { version = "1.2.2", features = ["hardened"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
