@@ -96,23 +96,96 @@ pub fn launch(
     Ok(stream)
 }
 
+/// Abre o player com uma fila inteira de episódios remotos (playlist ou pasta).
+pub fn launch_queue(
+    kind: Kind,
+    items: &[(&str, &str)],
+    start: usize,
+    cookie: &str,
+    configured: &str,
+) -> Result<Option<Stream>, String> {
+    if items.is_empty() {
+        return Err("sem mídia para abrir".to_owned());
+    }
+    if items.len() == 1 {
+        return launch(kind, items[0].0, None, Some((items[0].1, cookie)), configured);
+    }
+
+    let start = start.min(items.len() - 1);
+    let remotes: Vec<String> = items.iter().map(|(_, remote)| (*remote).to_owned()).collect();
+    let (urls, stream) = start_multi_proxy(&remotes, cookie)?;
+    let titles: Vec<&str> = items.iter().map(|(title, _)| *title).collect();
+    let m3u = build_m3u8(kind, &titles, &urls, start);
+    let playlist_path = std::env::temp_dir().join(format!("anigui-playlist-{}.m3u8", std::process::id()));
+    std::fs::write(&playlist_path, m3u).map_err(|e| format!("gravar playlist temporária: {e}"))?;
+
+    let exe = exe_path(&kind, configured);
+    let mut cmd = std::process::Command::new(&exe);
+    match kind {
+        Kind::Mpv => {
+            cmd.arg("--force-window=yes");
+            cmd.arg(format!("--playlist-start={start}"));
+            cmd.arg(format!("--playlist={}", playlist_path.display()));
+        }
+        Kind::Vlc => {
+            cmd.arg(&playlist_path);
+        }
+    }
+    cmd.spawn().map_err(|e| format!("não abriu {exe}: {e}"))?;
+    Ok(Some(stream))
+}
+
+fn build_m3u8(kind: Kind, titles: &[&str], urls: &[String], start: usize) -> String {
+    let from = match kind {
+        // MPV recebe `--playlist-start=<start>`, então mantém os anteriores para voltar.
+        Kind::Mpv => 0,
+        // VLC não tem `--playlist-start` portável na CLI, então inicia da posição escolhida.
+        Kind::Vlc => start.min(titles.len().saturating_sub(1)),
+    };
+    let mut out = String::from("#EXTM3U\n");
+    for (title, url) in titles.iter().zip(urls.iter()).skip(from) {
+        let clean = title.replace(['\r', '\n'], " ");
+        out.push_str(&format!("#EXTINF:-1,{clean}\n{url}\n"));
+    }
+    out
+}
+
 /// Sobe um HTTP local que repassa GET/HEAD com Cookie e Range para a nuvem.
 pub fn start_proxy(remote: &str, cookie: &str) -> Result<(String, Stream), String> {
     start_proxy_with(remote, cookie, &format!("{}/api/download", crate::config::nuvem_url()))
 }
 
+/// Sobe um proxy local para múltiplos itens (`/<token>/<indice>`).
+pub fn start_multi_proxy(remotes: &[String], cookie: &str) -> Result<(Vec<String>, Stream), String> {
+    let upstream = format!("{}/api/download", crate::config::nuvem_url());
+    start_multi_proxy_with(remotes, cookie, &upstream)
+}
+
 fn start_proxy_with(remote: &str, cookie: &str, upstream: &str) -> Result<(String, Stream), String> {
+    let (mut urls, stream) = start_multi_proxy_with(&[remote.to_owned()], cookie, upstream)?;
+    let base = urls.pop().unwrap_or_default();
+    let url = base.rsplit_once('/').map(|(prefix, _)| prefix.to_owned()).unwrap_or(base);
+    Ok((url, stream))
+}
+
+fn start_multi_proxy_with(
+    remotes: &[String],
+    cookie: &str,
+    upstream: &str,
+) -> Result<(Vec<String>, Stream), String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("proxy: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| format!("proxy: {e}"))?;
     let addr = listener.local_addr().map_err(|e| format!("proxy: {e}"))?;
     let token = format!("{:016x}", rand::random::<u64>());
     let stop = Arc::new(AtomicBool::new(false));
 
-    let url = format!("http://127.0.0.1:{}/{}", addr.port(), token);
+    let urls = (0..remotes.len())
+        .map(|i| format!("http://127.0.0.1:{}/{}/{}", addr.port(), token, i))
+        .collect();
     let stop_thread = stop.clone();
     let cookie = cookie.to_owned();
     let inner_token = token.clone();
-    let remote = remote.to_owned();
+    let remotes = Arc::new(remotes.to_vec());
     let upstream = upstream.to_owned();
     std::thread::spawn(move || {
         while !stop_thread.load(Ordering::Relaxed) {
@@ -120,10 +193,10 @@ fn start_proxy_with(remote: &str, cookie: &str, upstream: &str) -> Result<(Strin
                 Ok((socket, _)) => {
                     let cookie = cookie.clone();
                     let token = inner_token.clone();
-                    let path = remote.clone();
+                    let remotes = remotes.clone();
                     let upstream = upstream.clone();
                     std::thread::spawn(move || {
-                        let _ = serve(socket, &token, &path, &cookie, &upstream);
+                        let _ = serve(socket, &token, &remotes, &cookie, &upstream);
                     });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -134,7 +207,7 @@ fn start_proxy_with(remote: &str, cookie: &str, upstream: &str) -> Result<(Strin
         }
     });
 
-    Ok((url, Stream { stop, addr }))
+    Ok((urls, Stream { stop, addr }))
 }
 
 struct Request {
@@ -167,12 +240,34 @@ fn read_request(socket: &mut TcpStream) -> Option<Request> {
     Some(Request { method, path, range })
 }
 
-fn serve(mut socket: TcpStream, token: &str, path: &str, cookie: &str, upstream: &str) -> Result<(), String> {
+fn parse_route(req_path: &str, token: &str, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let trimmed = req_path.trim_start_matches('/');
+    let rest = trimmed.strip_prefix(token)?;
+    if rest.is_empty() {
+        return Some(0);
+    }
+    let after_slash = rest.strip_prefix('/')?;
+    if after_slash.is_empty() {
+        return Some(0);
+    }
+    let seg = after_slash.split('/').next().unwrap_or("");
+    if let Ok(idx) = seg.parse::<usize>() {
+        return (idx < count).then_some(idx);
+    }
+    // Compatibilidade com URL única `/<token>/stream`.
+    Some(0)
+}
+
+fn serve(mut socket: TcpStream, token: &str, remotes: &[String], cookie: &str, upstream: &str) -> Result<(), String> {
     let Some(req) = read_request(&mut socket) else { return Ok(()) };
-    if !req.path.trim_start_matches('/').starts_with(token) {
+    let Some(idx) = parse_route(&req.path, token, remotes.len()) else {
         let _ = socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return Ok(());
-    }
+    };
+    let path = &remotes[idx];
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(3600))
         .user_agent("AniGUI/0.3")
@@ -302,5 +397,28 @@ mod tests {
         assert!(matches!(Kind::parse("mpv"), Some(Kind::Mpv)));
         assert!(matches!(Kind::parse("vlc"), Some(Kind::Vlc)));
         assert!(Kind::parse("embedded").is_none());
+    }
+
+    #[test]
+    fn multi_proxy_routes_each_item_and_rejects_oob() {
+        assert_eq!(parse_route("/abc/0", "abc", 3), Some(0));
+        assert_eq!(parse_route("/abc/2", "abc", 3), Some(2));
+        assert_eq!(parse_route("/abc/3", "abc", 3), None);
+        assert_eq!(parse_route("/abc/stream", "abc", 1), Some(0));
+        assert_eq!(parse_route("/other/0", "abc", 3), None);
+    }
+
+    #[test]
+    fn build_m3u8_respects_player_start_behavior() {
+        let titles = ["Ep 01", "Ep 02", "Ep 03"];
+        let urls = vec![
+            "http://127.0.0.1:1/t/0".to_owned(),
+            "http://127.0.0.1:1/t/1".to_owned(),
+            "http://127.0.0.1:1/t/2".to_owned(),
+        ];
+        let mpv = build_m3u8(Kind::Mpv, &titles, &urls, 1);
+        assert!(mpv.contains("Ep 01") && mpv.contains("Ep 02") && mpv.contains("Ep 03"));
+        let vlc = build_m3u8(Kind::Vlc, &titles, &urls, 1);
+        assert!(!vlc.contains("Ep 01") && vlc.contains("Ep 02") && vlc.contains("Ep 03"));
     }
 }

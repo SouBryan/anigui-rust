@@ -98,6 +98,10 @@ struct Job {
     dest: std::path::PathBuf,
     done: u64,
     total: u64,
+    speed_bps: f64,
+    speed_last_done: Option<u64>,
+    speed_sample_at: Option<std::time::Instant>,
+    speed_accum_bytes: u64,
     error: Option<String>,
     waiting: bool,
     cancelled: bool,
@@ -110,6 +114,44 @@ struct Job {
 impl Job {
     fn is_active(&self) -> bool {
         !self.finished && !self.cancelled && self.error.is_none()
+    }
+
+    fn reset_speed(&mut self) {
+        self.speed_bps = 0.0;
+        self.speed_last_done = None;
+        self.speed_sample_at = None;
+        self.speed_accum_bytes = 0;
+    }
+
+    /// Calcula velocidade real a partir dos bytes baixados desde a amostra anterior.
+    /// A primeira amostra da sessão apenas ancora o offset (evita pico falso ao retomar).
+    fn record_progress(&mut self, done: u64, total: u64, now: std::time::Instant) {
+        self.done = done;
+        self.total = total;
+        let Some(prev) = self.speed_last_done else {
+            self.speed_last_done = Some(done);
+            self.speed_sample_at = Some(now);
+            self.speed_accum_bytes = 0;
+            return;
+        };
+        let delta = done.saturating_sub(prev);
+        self.speed_last_done = Some(done);
+        self.speed_accum_bytes += delta;
+        let Some(since) = self.speed_sample_at else {
+            self.speed_sample_at = Some(now);
+            return;
+        };
+        let dt = now.saturating_duration_since(since).as_secs_f64();
+        if dt >= 0.4 {
+            let instant = self.speed_accum_bytes as f64 / dt;
+            self.speed_bps = if self.speed_bps <= 0.0 {
+                instant
+            } else {
+                self.speed_bps * 0.65 + instant * 0.35
+            };
+            self.speed_sample_at = Some(now);
+            self.speed_accum_bytes = 0;
+        }
     }
 }
 
@@ -337,8 +379,7 @@ impl App {
             sidebar_scroll: 0.0,
             transfer_scroll: 0.0,
             selected: BTreeSet::new(),
-            // Favoritos em memória (sem persistência ainda); no modo demo inicia com "Animes".
-            favorites: if demo { vec!["Animes".to_owned()] } else { Vec::new() },
+            favorites: if demo { vec!["Animes".to_owned()] } else { load_favorites() },
             favorites_open: true,
             playlists: playlist::load(),
             active_playlist: None,
@@ -543,6 +584,7 @@ impl App {
                 job.waiting = true;
                 job.cancelled = false;
                 job.error = None;
+                job.reset_speed();
             }
         }
         pause.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -1231,8 +1273,22 @@ impl App {
             external::Kind::Mpv => self.settings.mpv_path.clone(),
             external::Kind::Vlc => self.settings.vlc_path.clone(),
         };
-        let remote_pair = remote.and_then(|r| cookie.as_deref().map(|c| (r, c)));
-        match external::launch(kind, title, local, remote_pair, &configured) {
+        let res = if local.is_none() && remote.is_some() && self.queue.len() > 1 {
+            if let Some(cookie) = cookie.as_deref() {
+                let items: Vec<(&str, &str)> = self
+                    .queue
+                    .iter()
+                    .map(|item| (item.name.as_str(), item.path.as_str()))
+                    .collect();
+                external::launch_queue(kind, &items, self.queue_pos, cookie, &configured)
+            } else {
+                external::launch(kind, title, local, None, &configured)
+            }
+        } else {
+            let remote_pair = remote.and_then(|r| cookie.as_deref().map(|c| (r, c)));
+            external::launch(kind, title, local, remote_pair, &configured)
+        };
+        match res {
             Ok(stream) => {
                 if let Some(stream) = stream {
                     self.streams.push(stream);
@@ -1441,6 +1497,9 @@ impl App {
             self.favorites.remove(pos);
         } else {
             self.favorites.push(path.to_owned());
+        }
+        if !self.demo {
+            let _ = save_favorites(&self.favorites);
         }
     }
 
@@ -3786,7 +3845,7 @@ impl App {
             x += bw + 12.0;
         }
 
-        // Pasta inteira para a playlist: os episódios já estão na listagem.
+        // Pasta inteira para a playlist ou streaming direto em sequência.
         let folder_items = self.folder_items();
         let folder_btn = Rect::from_min_size(pos2(x, cy - 16.0), vec2(150.0, 32.0));
         if secondary_button(
@@ -3801,7 +3860,25 @@ impl App {
         .clicked()
         {
             self.pl_picker_anchor = Some(folder_btn);
-            self.add_to_playlist(folder_items);
+            self.add_to_playlist(folder_items.clone());
+        }
+        if self.selected.is_empty() && !folder_items.is_empty() {
+            let stream_btn = Rect::from_min_size(pos2(folder_btn.right() + 8.0, cy - 16.0), vec2(138.0, 32.0));
+            if secondary_button(
+                ui,
+                p,
+                stream_btn,
+                ui.scope_id().with("folder-stream"),
+                "Streamar pasta",
+                true,
+                "Reproduzir todos os episódios desta pasta em sequência",
+            )
+            .clicked()
+            {
+                self.queue = folder_items;
+                self.queue_pos = 0;
+                self.play_queue_current(ui.ctx());
+            }
         }
 
         // Ações de seleção à direita (download em lote ainda não existe no núcleo: botão desabilitado).
@@ -4698,9 +4775,12 @@ impl App {
         .clicked()
         {
             let pause = !any_paused;
-            for job in &jobs_now {
-                if job.started && !job.cancelled && job.error.is_none() {
-                    job.pause.store(pause, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(mut jobs) = self.jobs.lock() {
+                for job in jobs.iter_mut() {
+                    if job.started && !job.cancelled && job.error.is_none() {
+                        job.pause.store(pause, std::sync::atomic::Ordering::Relaxed);
+                        job.reset_speed();
+                    }
                 }
             }
         }
@@ -4818,6 +4898,11 @@ impl App {
             {
                 if job.started {
                     job.pause.store(!paused, std::sync::atomic::Ordering::Relaxed);
+                    if let Ok(mut jobs) = self.jobs.lock() {
+                        if let Some(j) = find_job_mut(&mut jobs, job.id) {
+                            j.reset_speed();
+                        }
+                    }
                 } else {
                     resume = Some(job.id);
                 }
@@ -4841,6 +4926,25 @@ impl App {
                 } else {
                     cancelled_now.push(job.id);
                 }
+            }
+
+            let downloading = !paused && job.started && !job.waiting && !job.finished && !job.cancelled && job.error.is_none();
+            let detail_line = if job.total > 0 {
+                let base = format!("{} / {}", format_size(job.done as i64), format_size(job.total as i64));
+                if downloading && job.speed_bps > 0.0 {
+                    format!("{base} · {}", format_speed(job.speed_bps))
+                } else {
+                    base
+                }
+            } else if downloading && job.speed_bps > 0.0 {
+                format!("{} · {}", format_size(job.done as i64), format_speed(job.speed_bps))
+            } else {
+                String::new()
+            };
+            if !detail_line.is_empty() {
+                let detail_w = (card.width() - 24.0).max(40.0);
+                let detail = truncate_w(tp, &detail_line, font(11.0, 400), detail_w);
+                text(tp, pos2(card.left() + 12.0, card.top() + 31.0), &detail, font(11.0, 400), MUTED());
             }
 
             let bar = Rect::from_min_size(pos2(card.left() + 12.0, card.bottom() - 16.0), vec2(card.width() - 24.0, 4.0));
@@ -5540,6 +5644,10 @@ fn dedup_loaded_queue(dir: &std::path::Path, items: Vec<QueueItem>) -> Vec<Job> 
             dest,
             done: i.done,
             total: i.total,
+            speed_bps: 0.0,
+            speed_last_done: None,
+            speed_sample_at: None,
+            speed_accum_bytes: 0,
             error: None,
             waiting: false,
             cancelled: false,
@@ -6056,6 +6164,52 @@ fn unique_dest_with(
     candidate
 }
 
+fn favorites_file() -> std::path::PathBuf {
+    vault::data_dir().join("favorites.json")
+}
+
+fn load_favorites() -> Vec<String> {
+    load_favorites_from(&favorites_file())
+}
+
+fn load_favorites_from(path: &std::path::Path) -> Vec<String> {
+    let Ok(raw) = std::fs::read_to_string(path) else { return Vec::new() };
+    let list: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+    let mut out = Vec::new();
+    for item in list {
+        if !item.is_empty() && !out.iter().any(|existing| existing == &item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+fn save_favorites(favorites: &[String]) -> Result<(), String> {
+    save_favorites_to(&favorites_file(), favorites)
+}
+
+fn save_favorites_to(path: &std::path::Path, favorites: &[String]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("criar {dir:?}: {e}"))?;
+    }
+    let text = serde_json::to_string_pretty(favorites).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("gravar favoritos: {e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("trocar favoritos: {e}"))
+}
+
+fn format_speed(bytes_per_sec: f64) -> String {
+    if !bytes_per_sec.is_finite() || bytes_per_sec <= 0.0 {
+        return "0 KB/s (0.0 Mbps)".to_owned();
+    }
+    let mbps = (bytes_per_sec * 8.0) / 1_000_000.0;
+    if bytes_per_sec >= 1_048_576.0 {
+        format!("{:.1} MB/s ({mbps:.1} Mbps)", bytes_per_sec / 1_048_576.0)
+    } else {
+        format!("{:.0} KB/s ({mbps:.1} Mbps)", bytes_per_sec / 1024.0)
+    }
+}
+
 fn new_job(remote: String, name: String, dest: std::path::PathBuf, size: i64) -> Job {
     Job {
         id: next_job_id(),
@@ -6064,6 +6218,10 @@ fn new_job(remote: String, name: String, dest: std::path::PathBuf, size: i64) ->
         dest,
         done: 0,
         total: size.max(0) as u64,
+        speed_bps: 0.0,
+        speed_last_done: None,
+        speed_sample_at: None,
+        speed_accum_bytes: 0,
         error: None,
         waiting: true,
         cancelled: false,
@@ -6084,14 +6242,14 @@ fn clear_done_jobs(jobs: &mut Vec<Job>) {
 
 fn apply_job_progress(jobs: &mut [Job], id: u64, done: u64, total: u64) {
     if let Some(job) = find_job_mut(jobs, id) {
-        job.done = done;
-        job.total = total;
+        job.record_progress(done, total, std::time::Instant::now());
     }
 }
 
 fn finish_job(jobs: &mut [Job], id: u64, result: Result<(), String>) {
     if let Some(job) = find_job_mut(jobs, id) {
         job.started = false;
+        job.reset_speed();
         match result {
             Ok(()) => {
                 job.done = job.total;
@@ -7365,5 +7523,33 @@ mod tests {
             ReaderMsg::Page { id: 2, index: 1, image: img },
             |_, _| None,
         ));
+    }
+
+    #[test]
+    fn favorites_roundtrip_and_corrupt_file_is_empty() {
+        let dir = std::env::temp_dir().join(format!("anigui-fav-test-{}", rand::random::<u64>()));
+        let file = dir.join("favorites.json");
+        let list = vec!["Animes/A".to_owned(), "Animes/B".to_owned()];
+        save_favorites_to(&file, &list).unwrap();
+        assert_eq!(load_favorites_from(&file), list);
+
+        std::fs::write(&file, "{json quebrado").unwrap();
+        assert!(load_favorites_from(&file).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn download_speed_ignores_resume_offset_and_measures_real_rate() {
+        let mut job = new_job("a.mkv".into(), "a.mkv".into(), std::path::PathBuf::from("a.mkv"), 500_000_000);
+        let t0 = std::time::Instant::now();
+        // Retomada de 200 MB já em disco não deve inflar velocidade.
+        job.record_progress(200_000_000, 500_000_000, t0);
+        assert_eq!(job.speed_bps, 0.0);
+
+        // 10 MB baixados em 1 segundo real -> ~10 MB/s (80 Mbps).
+        let t1 = t0 + std::time::Duration::from_secs(1);
+        job.record_progress(210_000_000, 500_000_000, t1);
+        assert!((job.speed_bps - 10_000_000.0).abs() < 1.0, "got {}", job.speed_bps);
+        assert_eq!(format_speed(10_485_760.0), "10.0 MB/s (83.9 Mbps)");
     }
 }
