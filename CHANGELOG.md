@@ -4,6 +4,24 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 versionamento semântico a partir da 0.3.0. O texto publicado de cada release fica em
 [Releases](https://github.com/SouBryan/anigui-rust/releases).
 
+## [0.6.6] — 2026-12-06
+
+### Adicionado
+
+- **Velocidade de download em tempo real**: cada transferência ativa exibe o progresso em MB e a taxa
+  real em `MB/s` e `Mbps`, calculada por janela deslizante sobre bytes efetivamente baixados (sem
+  inflar com dados de retomada em disco).
+- **Streamar pasta em sequência**: botão `Streamar pasta` na barra inferior da pasta para iniciar a
+  reprodução de todos os vídeos/áudios da pasta atual em ordem natural.
+
+### Corrigido
+
+- **Favoritos não persistiam**: a lista de favoritos passa a ser salva atomicamente em
+  `favorites.json` no diretório de dados do app e recarregada ao iniciar.
+- **Playlists e pastas em MPV/VLC externos**: `external::launch_queue` sobe um proxy multi-item e
+  gera playlist temporária `.m3u8` para que MPV (`--playlist-start`) e VLC externos consigam avançar
+  e alternar entre episódios de playlists e pastas.
+
 ## [0.6.5] — 2026-12-03
 
 ### Corrigido

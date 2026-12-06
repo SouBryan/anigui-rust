@@ -293,9 +293,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Correções na 0.6.5**
+          **Novidades e correções na 0.6.6**
 
-          - **Player embutido transparente/piscando em alta taxa de atualização e 2 monitores**: o shader do player passa a forçar alfa `1.0` no framebuffer da janela, `App::clear_color` mantém o fundo opaco desde o `glClear` e o `libmpv` só é re-renderizado quando há quadro novo (reaproveitando a textura nos repaints de cursor a 360 Hz e troca de janela, além de restaurar o estado OpenGL).
+          - **Favoritos persistentes**: pastas marcadas como favoritas agora são salvas em disco (`favorites.json`) e continuam lá ao reabrir o app.
+          - **Streamar pasta e fila em MPV/VLC externos**: adicionado botão **Streamar pasta** na barra inferior da pasta para reproduzir os episódios em ordem natural; ao assistir playlists ou pastas com **MPV** ou **VLC** externos, o app envia a fila inteira para permitir avançar/voltar episódios normalmente.
+          - **Velocidade de download real**: a aba **Transferências** passa a mostrar a taxa em `MB/s` e `Mbps` medida sobre os bytes realmente baixados (sem distorção ao retomar arquivos parciais).
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 
