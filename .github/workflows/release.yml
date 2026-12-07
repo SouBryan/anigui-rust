@@ -293,9 +293,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Correção de segurança na 0.6.7**
+          **Novidades na 0.6.8**
 
-          - **Dependência `webbrowser >= 1.2.2` (`RUSTSEC-2026-0257` / `GHSA-2ph8-5cr8-hr33`)**: exigida versão mínima `1.2.2` em `Cargo.toml` com a feature `hardened` habilitada (aceita apenas URLs `http://`/`https://`), garantindo proteção contra injeção de argumentos em sistemas Unix sem afetar o fluxo de login no Windows, macOS ou Linux.
+          - **Discord Rich Presence** (base por `KingTimer12` no PR #10): exibe no seu perfil do Discord o anime, temporada/subpasta, número do episódio, capa do catálogo (AniAPI) e barra de progresso em tempo real no player embutido — além de suportar MPV/VLC externos, leitor de mangá e diferenciar navegação entre **Acervo**, **Catálogo**, **Busca** e **Playlists**.
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 
