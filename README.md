@@ -2,18 +2,19 @@
 
 Cliente desktop do acervo **Anitsu Cloud**, em Rust. A organização de telas segue o AniGUI legado.
 
-Projeto independente e não oficial, sem vínculo com o Anitsu ou o Discord.
+Projeto independente, reconhecido oficialmente pelo Anitsu e mantido em colaboração direta com a staff do acervo (cujo código é revisado por ela), sem vínculo oficial com o Discord.
 
 ![Acervo em grade](docs/acervo.png)
 
 ## O que tem
 
-- **Acervo**: navegação por pastas, grade ou lista, favoritos e contador de pastas/arquivos.
+- **Acervo**: navegação por pastas, grade ou lista, favoritos persistentes e contador de pastas/arquivos, além de botão **Streamar pasta** para tocar todos os episódios em sequência.
 - **Playlists**: junte episódios de animes diferentes numa mesma fila e assista intercalado, sem cansar de uma série só. Na tela de pastas, "Adicionar pasta" manda todos os vídeos da pasta atual; com arquivos selecionados, "Adicionar à playlist" manda só eles; a playlist toca em ordem ou aleatória, com botão de anterior/próximo no player. Dá para renomear pelo lápis e trocar a capa: um anime da própria playlist (capa do catálogo) ou um PNG/JPG do computador, copiado para `%LOCALAPPDATA%\AniGUI\covers`. O **X** que aparece na playlist ao passar o mouse exclui a lista (nada baixado é apagado).
 - **Catálogo**: capas, ano, episódios e nota, com filtro A–Z e cards que abrem direto a pasta certa.
 - **Busca local**: tolera acento e pontuação, então `re:zero` acha `Re-Zero kara Hajimeru Isekai Seikatsu`.
-- **Downloads**: clique simples no episódio toca no player; **duplo clique** baixa o episódio. Duplo clique numa pasta baixa a pasta inteira (subpastas preservadas, pede confirmação), e o botão direito tem "Baixar a pasta", "Baixar somente pastas", "Abrir pasta" e, no episódio, "Baixar episódio" e "Reproduzir no player". A fila roda de cima para baixo, com pausa e retomada por arquivo, downloads simultâneos e continuação depois de fechar o app; o ✓ no cabeçalho limpa os concluídos.
-- **Player**: embutido (libmpv) com áudio, legendas, velocidade e tela cheia; ou MPV/VLC externos. Ao terminar, passa sozinho para o próximo episódio da pasta ou da playlist.
+- **Downloads**: clique simples no episódio toca no player; **duplo clique** baixa o episódio. Duplo clique numa pasta baixa a pasta inteira (subpastas preservadas, pede confirmação), e o botão direito tem "Baixar a pasta", "Baixar somente pastas", "Abrir pasta" e, no episódio, "Baixar episódio" e "Reproduzir no player". A fila roda de cima para baixo, com pausa e retomada por arquivo, downloads simultâneos, medição real de velocidade (`MB/s` e `Mbps`) e continuação depois de fechar o app; o ✓ no cabeçalho limpa os concluídos.
+- **Player**: embutido (libmpv) com áudio, legendas, velocidade e tela cheia; ou MPV/VLC externos (com fila completa de episódios para pastas e playlists). Ao terminar no player embutido, passa sozinho para o próximo episódio da pasta ou da playlist.
+- **Discord Rich Presence**: exibe no perfil do Discord o anime, temporada/subpasta, episódio, capa do catálogo, barra de progresso (no player embutido), status de leitura/player externo e área de navegação (acervo, catálogo, busca ou playlists).
 - **Configurações**: pasta de destino, threads por arquivo, downloads simultâneos, tema escuro/claro, player e caminhos.
 
 ![Catálogo](docs/catalogo.png)
@@ -87,7 +88,7 @@ Clique em **Entrar com Discord** e autorize a conta que você já usa no Anitsu.
 
 Na barra: play/pause, próximo, volume (clique muda, o hover abre o controle vertical; o balão mostra a porcentagem), −10 s/+10 s, tempo, menu (áudio, legendas e velocidade) e tela cheia. O volume é salvo por tipo — vídeo e áudio guardam o próprio valor, ambos começando em 70% — então o ajuste de um episódio vale para os próximos. Em tela cheia a barra e o cursor somem depois de 3 s com o mouse parado. Quando o arquivo tem capítulos de abertura ou encerramento, aparece **Pular abertura**/**Pular encerramento** acima da barra — só enquanto o vídeo está dentro do capítulo.
 
-Onde ficam seus dados: `%LOCALAPPDATA%\AniGUI` no Windows, `~/Library/Application Support/AniGUI` no macOS e `~/.local/share/AniGUI` no Linux (preferências, fila de downloads, playlists e cache do catálogo).
+Onde ficam seus dados: `%LOCALAPPDATA%\AniGUI` no Windows, `~/Library/Application Support/AniGUI` no macOS e `~/.local/share/AniGUI` no Linux (preferências, favoritos, fila de downloads, playlists e cache do catálogo).
 
 ## Documentação para desenvolvimento
 
