@@ -7,15 +7,22 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use eframe::egui::{self, Color32, FontFamily, FontId};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Dark,
     Light,
+    Twice,
 }
 
 impl Mode {
     pub fn parse(s: &str) -> Mode {
-        if s.eq_ignore_ascii_case("light") { Mode::Light } else { Mode::Dark }
+        if s.eq_ignore_ascii_case("light") {
+            Mode::Light
+        } else if s.eq_ignore_ascii_case("twice") {
+            Mode::Twice
+        } else {
+            Mode::Dark
+        }
     }
 }
 
@@ -25,43 +32,187 @@ pub fn set_mode(mode: Mode) {
     MODE.store(match mode {
         Mode::Dark => 0,
         Mode::Light => 1,
+        Mode::Twice => 2,
     }, Ordering::Relaxed);
 }
 
 pub fn mode() -> Mode {
-    if MODE.load(Ordering::Relaxed) == 1 { Mode::Light } else { Mode::Dark }
-}
-
-/// Cor por tema: `pick(escuro, claro)`.
-fn pick(dark: Color32, light: Color32) -> Color32 {
-    match mode() {
-        Mode::Dark => dark,
-        Mode::Light => light,
+    match MODE.load(Ordering::Relaxed) {
+        1 => Mode::Light,
+        2 => Mode::Twice,
+        _ => Mode::Dark,
     }
 }
 
-pub fn PRIMARY() -> Color32 { Color32::from_rgb(0xc4, 0x1e, 0x3a) }
-pub fn PRIMARY_70() -> Color32 { pick(Color32::from_rgba_premultiplied(137, 21, 41, 255), Color32::from_rgba_premultiplied(137, 21, 41, 255)) }
-pub fn BACKGROUND() -> Color32 { pick(Color32::from_rgb(0x0a, 0x0a, 0x0c), Color32::from_rgb(0xf6, 0xf6, 0xf7)) }
-pub fn SURFACE() -> Color32 { pick(Color32::from_rgb(0x12, 0x12, 0x15), Color32::from_rgb(0xff, 0xff, 0xff)) }
-pub fn SURFACE_ELEVATED() -> Color32 { pick(Color32::from_rgb(0x1f, 0x1f, 0x24), Color32::from_rgb(0xec, 0xec, 0xef)) }
-pub fn FOREGROUND() -> Color32 { pick(Color32::from_rgb(0xdb, 0xdc, 0xdd), Color32::from_rgb(0x18, 0x18, 0x1b)) }
-pub fn WHITE() -> Color32 { Color32::WHITE }
-pub fn MUTED() -> Color32 { pick(Color32::from_rgb(0x71, 0x71, 0x7a), Color32::from_rgb(0x6b, 0x6b, 0x74)) }
-pub fn BORDER() -> Color32 { pick(Color32::from_rgb(0x27, 0x27, 0x2a), Color32::from_rgb(0xd4, 0xd4, 0xd8)) }
+pub fn is_twice() -> bool {
+    mode() == Mode::Twice
+}
 
-pub fn BORDER_HALF() -> Color32 { pick(Color32::from_rgba_premultiplied(19, 19, 21, 128), Color32::from_rgba_premultiplied(0, 0, 0, 26)) }
-pub fn BORDER_THIRD() -> Color32 { pick(Color32::from_rgba_premultiplied(12, 12, 13, 77), Color32::from_rgba_premultiplied(0, 0, 0, 16)) }
-pub fn SECONDARY_HALF() -> Color32 { pick(Color32::from_rgba_premultiplied(15, 15, 18, 128), Color32::from_rgba_premultiplied(0, 0, 0, 12)) }
-pub fn PRIMARY_TEN() -> Color32 { pick(Color32::from_rgba_premultiplied(20, 3, 6, 26), Color32::from_rgba_premultiplied(196, 30, 58, 20)) }
-pub fn PRIMARY_THIRTY() -> Color32 { pick(Color32::from_rgba_premultiplied(58, 9, 17, 77), Color32::from_rgba_premultiplied(196, 30, 58, 64)) }
-pub fn PRIMARY_HALF() -> Color32 { pick(Color32::from_rgba_premultiplied(98, 15, 29, 128), Color32::from_rgba_premultiplied(98, 15, 29, 128)) }
-pub fn PRIMARY_HOVER() -> Color32 { pick(Color32::from_rgba_premultiplied(176, 27, 52, 230), Color32::from_rgba_premultiplied(176, 27, 52, 230)) }
-pub fn DESTRUCTIVE() -> Color32 { pick(Color32::from_rgb(0xdc, 0x26, 0x26), Color32::from_rgb(0xc8, 0x1e, 0x1e)) }
-pub fn SUCCESS() -> Color32 { pick(Color32::from_rgb(0x22, 0xc5, 0x5e), Color32::from_rgb(0x16, 0x8a, 0x43)) }
-pub fn WARNING() -> Color32 { pick(Color32::from_rgb(0xea, 0xb3, 0x08), Color32::from_rgb(0xb4, 0x86, 0x09)) }
-pub fn OVERLAY() -> Color32 { pick(Color32::from_rgba_premultiplied(0, 0, 0, 180), Color32::from_rgba_premultiplied(0, 0, 0, 110)) }
-pub fn SHADOW() -> Color32 { pick(Color32::from_rgba_premultiplied(0, 0, 0, 26), Color32::from_rgba_premultiplied(0, 0, 0, 14)) }
+/// Cor por tema: `pick(escuro, claro, twice)`.
+fn pick(dark: Color32, light: Color32, twice: Color32) -> Color32 {
+    match mode() {
+        Mode::Dark => dark,
+        Mode::Light => light,
+        Mode::Twice => twice,
+    }
+}
+
+/// Paleta alternada dos cards de pasta da Galeria Twice Stans (`--c1`..`--c3`):
+/// `(card_bg, title_fg, meta_fg, tile_bg)`.
+pub fn twice_folder_palette(index: usize) -> (Color32, Color32, Color32, Color32) {
+    let ink = Color32::from_rgb(0x2a, 0x0f, 0x22);
+    let pink = Color32::from_rgb(0xff, 0x5f, 0xa2);
+    let apricot = Color32::from_rgb(0xfc, 0xc8, 0x9b);
+    let white = Color32::WHITE;
+    match index % 3 {
+        0 => (apricot, ink, Color32::from_rgb(0x6b, 0x4a, 0x5e), Color32::from_rgba_premultiplied(255, 255, 255, 225)),
+        1 => (white, ink, Color32::from_rgb(0x6b, 0x4a, 0x5e), Color32::from_rgba_premultiplied(255, 255, 255, 225)),
+        _ => (ink, Color32::from_rgb(0xff, 0xe8, 0xf3), Color32::from_rgba_premultiplied(255, 232, 243, 195), pink),
+    }
+}
+
+pub fn PRIMARY() -> Color32 {
+    pick(
+        Color32::from_rgb(0xc4, 0x1e, 0x3a),
+        Color32::from_rgb(0xc4, 0x1e, 0x3a),
+        Color32::from_rgb(0xff, 0x5f, 0xa2),
+    )
+}
+pub fn PRIMARY_70() -> Color32 {
+    pick(
+        Color32::from_rgba_premultiplied(137, 21, 41, 255),
+        Color32::from_rgba_premultiplied(137, 21, 41, 255),
+        Color32::from_rgb(0xff, 0x2e, 0x88),
+    )
+}
+pub fn BACKGROUND() -> Color32 {
+    pick(
+        Color32::from_rgb(0x0a, 0x0a, 0x0c),
+        Color32::from_rgb(0xf6, 0xf6, 0xf7),
+        Color32::from_rgb(0xff, 0xf4, 0xec),
+    )
+}
+pub fn SURFACE() -> Color32 {
+    pick(
+        Color32::from_rgb(0x12, 0x12, 0x15),
+        Color32::from_rgb(0xff, 0xff, 0xff),
+        Color32::from_rgb(0xff, 0xff, 0xff),
+    )
+}
+pub fn SURFACE_ELEVATED() -> Color32 {
+    pick(
+        Color32::from_rgb(0x1f, 0x1f, 0x24),
+        Color32::from_rgb(0xec, 0xec, 0xef),
+        Color32::from_rgb(0xff, 0xe9, 0xdc),
+    )
+}
+pub fn FOREGROUND() -> Color32 {
+    pick(
+        Color32::from_rgb(0xdb, 0xdc, 0xdd),
+        Color32::from_rgb(0x18, 0x18, 0x1b),
+        Color32::from_rgb(0x2a, 0x0f, 0x22),
+    )
+}
+pub fn WHITE() -> Color32 { Color32::WHITE }
+pub fn MUTED() -> Color32 {
+    pick(
+        Color32::from_rgb(0x71, 0x71, 0x7a),
+        Color32::from_rgb(0x6b, 0x6b, 0x74),
+        Color32::from_rgb(0x6b, 0x4a, 0x5e),
+    )
+}
+pub fn BORDER() -> Color32 {
+    pick(
+        Color32::from_rgb(0x27, 0x27, 0x2a),
+        Color32::from_rgb(0xd4, 0xd4, 0xd8),
+        Color32::from_rgb(0x2a, 0x0f, 0x22),
+    )
+}
+
+pub fn BORDER_HALF() -> Color32 {
+    pick(
+        Color32::from_rgba_premultiplied(19, 19, 21, 128),
+        Color32::from_rgba_premultiplied(0, 0, 0, 26),
+        Color32::from_rgba_premultiplied(42, 15, 34, 48),
+    )
+}
+pub fn BORDER_THIRD() -> Color32 {
+    pick(
+        Color32::from_rgba_premultiplied(12, 12, 13, 77),
+        Color32::from_rgba_premultiplied(0, 0, 0, 16),
+        Color32::from_rgba_premultiplied(42, 15, 34, 38),
+    )
+}
+pub fn SECONDARY_HALF() -> Color32 {
+    pick(
+        Color32::from_rgba_premultiplied(15, 15, 18, 128),
+        Color32::from_rgba_premultiplied(0, 0, 0, 12),
+        Color32::from_rgb(0xff, 0xe9, 0xdc),
+    )
+}
+pub fn PRIMARY_TEN() -> Color32 {
+    pick(
+        Color32::from_rgba_premultiplied(20, 3, 6, 26),
+        Color32::from_rgba_premultiplied(196, 30, 58, 20),
+        Color32::from_rgba_premultiplied(255, 95, 162, 36),
+    )
+}
+pub fn PRIMARY_THIRTY() -> Color32 {
+    pick(
+        Color32::from_rgba_premultiplied(58, 9, 17, 77),
+        Color32::from_rgba_premultiplied(196, 30, 58, 64),
+        Color32::from_rgb(0xff, 0x2e, 0x88),
+    )
+}
+pub fn PRIMARY_HALF() -> Color32 {
+    pick(
+        Color32::from_rgba_premultiplied(98, 15, 29, 128),
+        Color32::from_rgba_premultiplied(98, 15, 29, 128),
+        Color32::from_rgba_premultiplied(255, 95, 162, 128),
+    )
+}
+pub fn PRIMARY_HOVER() -> Color32 {
+    pick(
+        Color32::from_rgba_premultiplied(176, 27, 52, 230),
+        Color32::from_rgba_premultiplied(176, 27, 52, 230),
+        Color32::from_rgb(0xff, 0x2e, 0x88),
+    )
+}
+pub fn DESTRUCTIVE() -> Color32 {
+    pick(
+        Color32::from_rgb(0xdc, 0x26, 0x26),
+        Color32::from_rgb(0xc8, 0x1e, 0x1e),
+        Color32::from_rgb(0xc0, 0x26, 0x4b),
+    )
+}
+pub fn SUCCESS() -> Color32 {
+    pick(
+        Color32::from_rgb(0x22, 0xc5, 0x5e),
+        Color32::from_rgb(0x16, 0x8a, 0x43),
+        Color32::from_rgb(0x2e, 0x7d, 0x4f),
+    )
+}
+pub fn WARNING() -> Color32 {
+    pick(
+        Color32::from_rgb(0xea, 0xb3, 0x08),
+        Color32::from_rgb(0xb4, 0x86, 0x09),
+        Color32::from_rgb(0xe0, 0xa1, 0x00),
+    )
+}
+pub fn OVERLAY() -> Color32 {
+    pick(
+        Color32::from_rgba_premultiplied(0, 0, 0, 180),
+        Color32::from_rgba_premultiplied(0, 0, 0, 110),
+        Color32::from_rgba_premultiplied(42, 15, 34, 140),
+    )
+}
+pub fn SHADOW() -> Color32 {
+    pick(
+        Color32::from_rgba_premultiplied(0, 0, 0, 26),
+        Color32::from_rgba_premultiplied(0, 0, 0, 14),
+        Color32::from_rgb(0x2a, 0x0f, 0x22),
+    )
+}
 
 pub const RADIUS_CARD: u8 = 14;
 pub const RADIUS_TABLE: u8 = 10;
@@ -86,7 +237,7 @@ pub fn font(size: f32, weight: u16) -> FontId {
 pub fn visuals() -> egui::Visuals {
     let mut v = match mode() {
         Mode::Dark => egui::Visuals::dark(),
-        Mode::Light => egui::Visuals::light(),
+        Mode::Light | Mode::Twice => egui::Visuals::light(),
     };
     v.override_text_color = Some(FOREGROUND());
     v.panel_fill = BACKGROUND();
@@ -149,6 +300,10 @@ mod tests {
         set_mode(Mode::Light);
         assert_ne!(BACKGROUND(), SURFACE());
         assert_eq!(PRIMARY(), Color32::from_rgb(0xc4, 0x1e, 0x3a));
+        set_mode(Mode::Twice);
+        assert_eq!(BACKGROUND(), Color32::from_rgb(0xff, 0xf4, 0xec));
+        assert_eq!(PRIMARY(), Color32::from_rgb(0xff, 0x5f, 0xa2));
+        assert!(is_twice());
         set_mode(Mode::Dark);
     }
 }
