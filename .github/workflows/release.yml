@@ -293,10 +293,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Correções de segurança na 0.6.10**
+          **Novidades na 0.6.11**
 
-          - **Dependências atualizadas (`cargo audit`: 0 vulnerabilidades)**: atualizados `serde_json` (`1.0.157`), `url` (`2.5.9`), `zip` (`9.9.0`) e `pin-project-lite` (`0.2.19`) corrigindo todas as advisories reportadas no `Cargo.lock`.
-          - **Dependabot ativo**: configurado `.github/dependabot.yml` para monitorar atualizações de segurança e versão no Cargo (`/desktopApp`) e GitHub Actions.
+          - **Novo tema `TWICE` (Twice Stans Galeria)**: terceira opção em **Configurações > Tema** (à direita de **Claro**), trazendo o visual claro neo-brutalista da Galeria (`#fff4ec` com papel pontilhado, `#ff5fa2`, `#fcc89b`, `#2a0f22`, cards de pasta com aba superior, contornos e sombras rígidas e logo `anigui galeria`).
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 
