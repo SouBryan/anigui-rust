@@ -4,6 +4,14 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 versionamento semântico a partir da 0.3.0. O texto publicado de cada release fica em
 [Releases](https://github.com/SouBryan/anigui-rust/releases).
 
+## [0.6.9] — 2026-12-07
+
+### Adicionado
+
+- **Toggle do Discord Rich Presence nas configurações**: nova opção `Ligado` / `Desligado` em
+  **Configurações** (entre **Tema** e **Player**, ligada por padrão). Ao desligar, a atividade
+  atual é limpa imediatamente do perfil do Discord.
+
 ## [0.6.8] — 2026-12-07
 
 ### Adicionado

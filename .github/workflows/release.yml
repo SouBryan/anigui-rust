@@ -293,9 +293,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades na 0.6.8**
+          **Novidades na 0.6.9**
 
-          - **Discord Rich Presence** (base por `KingTimer12` no PR #10): exibe no seu perfil do Discord o anime, temporada/subpasta, número do episódio, capa do catálogo (AniAPI) e barra de progresso em tempo real no player embutido — além de suportar MPV/VLC externos, leitor de mangá e diferenciar navegação entre **Acervo**, **Catálogo**, **Busca** e **Playlists**.
+          - **Controle do Discord Rich Presence nas configurações**: adicionada opção **Ligado** / **Desligado** em **Configurações** (entre **Tema** e **Player**, ligada por padrão) para quem quiser desativar a exibição de atividade no perfil do Discord com efeito imediato.
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 
