@@ -105,16 +105,24 @@ pub fn resolve_media(
 
     if let Some(entries) = catalog {
         if !folder.is_empty() {
-            let matched = entries
-                .iter()
-                .find(|e| e.folder().eq_ignore_ascii_case(folder))
-                .or_else(|| {
-                    (!parent_folder.is_empty())
-                        .then(|| entries.iter().find(|e| e.folder().eq_ignore_ascii_case(parent_folder)))
-                        .flatten()
-                });
-            if let Some(entry) = matched {
+            if let Some(entry) = entries.iter().find(|e| e.folder().eq_ignore_ascii_case(folder)) {
                 return info_from_entry(entry, episode);
+            }
+            if !parent_folder.is_empty() {
+                let subfolder = folder.rsplit('/').next().unwrap_or("").trim();
+                let series_leaf = parent_folder.rsplit('/').next().unwrap_or("").trim();
+                if !subfolder.is_empty() && !series_leaf.is_empty() {
+                    let combined = crate::catalog::normalize(&format!("{series_leaf} {subfolder}"));
+                    if let Some(entry) = entries.iter().find(|e| {
+                        crate::catalog::normalize(&e.name) == combined
+                            || crate::catalog::normalize(&e.title) == combined
+                    }) {
+                        return info_from_entry(entry, episode);
+                    }
+                }
+                if let Some(entry) = entries.iter().find(|e| e.folder().eq_ignore_ascii_case(parent_folder)) {
+                    return info_from_entry(entry, with_subfolder(subfolder, episode));
+                }
             }
         }
         // Fallback: busca exata pelo nome da pasta ou título limpo sem arriscar falsos positivos.
@@ -142,6 +150,16 @@ pub fn resolve_media(
         episode,
         cover: None,
     }
+}
+
+fn with_subfolder(subfolder: &str, episode: Option<String>) -> Option<String> {
+    if subfolder.is_empty() {
+        return episode;
+    }
+    Some(match episode {
+        Some(ep) => format!("{subfolder} · {ep}"),
+        None => subfolder.to_owned(),
+    })
 }
 
 fn info_from_entry(entry: &crate::catalog::Entry, episode: Option<String>) -> MediaInfo {
@@ -431,8 +449,38 @@ mod tests {
             Some(&catalog),
         );
         assert_eq!(info.title, "B't X");
-        assert_eq!(info.episode.as_deref(), Some("Episódio 12"));
+        assert_eq!(info.episode.as_deref(), Some("Temporada 1 · Episódio 12"));
         assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/2/2.jpg"));
+    }
+
+    #[test]
+    fn prefers_specific_season_entry_when_present_in_catalog() {
+        let catalog = vec![
+            crate::catalog::Entry {
+                id: 10,
+                name: "Seihantai na Kimi to Boku".into(),
+                path: "Animes/Letra S".into(),
+                title: "You and I Are Polar Opposites".into(),
+                image: "https://cdn.myanimelist.net/images/anime/10/10.jpg".into(),
+                ..Default::default()
+            },
+            crate::catalog::Entry {
+                id: 11,
+                name: "Seihantai na Kimi to Boku 2nd Season".into(),
+                path: "Animes/Letra S".into(),
+                title: "You and I Are Polar Opposites 2nd Season".into(),
+                image: "https://cdn.myanimelist.net/images/anime/11/11.jpg".into(),
+                ..Default::default()
+            },
+        ];
+        let info = resolve_media(
+            Some("Animes/Letra S/Seihantai na Kimi to Boku/2nd Season/[Anitsu] Seihantai na Kimi to Boku 2nd Season - 01.mkv"),
+            "[Anitsu] Seihantai na Kimi to Boku 2nd Season - 01.mkv",
+            Some(&catalog),
+        );
+        assert_eq!(info.title, "You and I Are Polar Opposites 2nd Season");
+        assert_eq!(info.episode.as_deref(), Some("Episódio 01"));
+        assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/11/11.jpg"));
     }
 
     #[test]
