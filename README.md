@@ -96,7 +96,7 @@ A documentação de arquitetura, módulos, fluxos, persistência, CI e convenç�
 
 ## Licenças e créditos
 
-Fontes, ícones e libmpv estão listados em [THIRD-PARTY.md](THIRD-PARTY.md). Os créditos do app ficam no menu do perfil, em **Sobre**.
+Este projeto é distribuído sob a [PolyForm Noncommercial License 1.0.0](LICENSE) (permitidos forks, modificações e uso não comercial; **proibida venda ou qualquer exploração comercial**). Fontes, ícones e libmpv estão listados em [THIRD-PARTY.md](THIRD-PARTY.md). Os créditos do app ficam no menu do perfil, em **Sobre**.
 
 Anitsu, Anitsu Cloud e o acervo pertencem aos seus autores. Este projeto não redistribui conteúdo.
 
