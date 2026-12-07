@@ -4,9 +4,12 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 versionamento semântico a partir da 0.3.0. O texto publicado de cada release fica em
 [Releases](https://github.com/SouBryan/anigui-rust/releases).
 
-## [0.6.10] — Não lançado
+## [0.6.10] — 2026-12-07
 
 ### Segurança
+
+- **Dependabot Alerts + Security/Version Updates**: adicionado `.github/dependabot.yml` monitorando
+  `/desktopApp` (`cargo`) e ações do GitHub (`github-actions`).
 
 - **Dependências atualizadas via `cargo audit`** (0 vulnerabilidades restantes no `Cargo.lock`):
   - `serde_json`: `1.0.154` → `1.0.157` (`RUSTSEC-2026-0649`, `RUSTSEC-2026-0650`).
