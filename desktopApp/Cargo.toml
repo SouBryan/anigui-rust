@@ -25,7 +25,7 @@ aes-gcm = "0.10"
 base64 = "0.22"
 keyring = "4"
 rand = "0.9"
-sha2 = "0.10"
+sha2 = "0.11"
 url = "2.5.9"
 webbrowser = { version = "1.2.2", features = ["hardened"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
