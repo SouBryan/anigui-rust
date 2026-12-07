@@ -293,9 +293,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades na 0.6.9**
+          **Correções de segurança na 0.6.10**
 
-          - **Controle do Discord Rich Presence nas configurações**: adicionada opção **Ligado** / **Desligado** em **Configurações** (entre **Tema** e **Player**, ligada por padrão) para quem quiser desativar a exibição de atividade no perfil do Discord com efeito imediato.
+          - **Dependências atualizadas (`cargo audit`: 0 vulnerabilidades)**: atualizados `serde_json` (`1.0.157`), `url` (`2.5.9`), `zip` (`9.9.0`) e `pin-project-lite` (`0.2.19`) corrigindo todas as advisories reportadas no `Cargo.lock`.
+          - **Dependabot ativo**: configurado `.github/dependabot.yml` para monitorar atualizações de segurança e versão no Cargo (`/desktopApp`) e GitHub Actions.
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 
