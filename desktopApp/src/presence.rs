@@ -9,12 +9,38 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Key do asset em Rich Presence > Art Assets no Developer Portal.
 const LARGE_IMAGE: &str = "anigui_512x512";
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IdleArea {
+    Acervo,
+    Catalogo,
+    Busca,
+    Playlist,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum State {
-    Idle,
-    /// `start` = unix seg. em que o vídeo "começou" (agora - posição); None se pausado.
-    Watching { title: String, start: Option<i64>, audio: bool },
-    Reading { title: String, page: usize, pages: usize },
+    Idle(IdleArea),
+    /// `start` e `end` em unix seg. (para barra de progresso); `None` se pausado ou sem duração.
+    Watching {
+        title: String,
+        episode: Option<String>,
+        cover: Option<String>,
+        start: Option<i64>,
+        end: Option<i64>,
+        audio: bool,
+    },
+    Reading {
+        title: String,
+        page: usize,
+        pages: usize,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MediaInfo {
+    pub title: String,
+    pub episode: Option<String>,
+    pub cover: Option<String>,
 }
 
 pub struct Presence {
@@ -29,14 +55,21 @@ impl Presence {
         Self { tx, last: None }
     }
 
-    /// Chamado todo frame; só envia quando muda (start tolera 3 s de deriva).
+    /// Chamado todo frame; só envia quando muda (`start`/`end` toleram 3 s de deriva).
     pub fn update(&mut self, state: State) {
         if let Some(last) = &self.last {
             let same = match (last, &state) {
                 (
-                    State::Watching { title: a, start: Some(sa), audio: x },
-                    State::Watching { title: b, start: Some(sb), audio: y },
-                ) => a == b && x == y && (sa - sb).abs() <= 3,
+                    State::Watching { title: ta, episode: ea, cover: ca, start: Some(sa), end: enda, audio: xa },
+                    State::Watching { title: tb, episode: eb, cover: cb, start: Some(sb), end: endb, audio: yb },
+                ) => {
+                    let end_ok = match (enda, endb) {
+                        (Some(a), Some(b)) => (a - b).abs() <= 3,
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    ta == tb && ea == eb && ca == cb && xa == yb && (sa - sb).abs() <= 3 && end_ok
+                }
                 _ => last == &state,
             };
             if same {
@@ -52,6 +85,190 @@ pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+/// Resolve título limpo do anime, número do episódio e capa da AniAPI a partir do caminho remoto.
+pub fn resolve_media(
+    remote_path: Option<&str>,
+    fallback_title: &str,
+    catalog: Option<&[crate::catalog::Entry]>,
+) -> MediaInfo {
+    let filename = remote_path
+        .and_then(|p| p.trim_matches('/').rsplit('/').next())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_title);
+    let episode = extract_episode(filename);
+
+    let folder = remote_path
+        .map(|p| p.trim_matches('/'))
+        .and_then(|p| p.rsplit_once('/').map(|(dir, _)| dir))
+        .unwrap_or("");
+    let parent_folder = folder.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+
+    if let Some(entries) = catalog {
+        if !folder.is_empty() {
+            let matched = entries
+                .iter()
+                .find(|e| e.folder().eq_ignore_ascii_case(folder))
+                .or_else(|| {
+                    (!parent_folder.is_empty())
+                        .then(|| entries.iter().find(|e| e.folder().eq_ignore_ascii_case(parent_folder)))
+                        .flatten()
+                });
+            if let Some(entry) = matched {
+                return info_from_entry(entry, episode);
+            }
+        }
+        // Fallback: busca exata pelo nome da pasta ou título limpo sem arriscar falsos positivos.
+        let candidates = [
+            folder.rsplit('/').next().unwrap_or(""),
+            parent_folder.rsplit('/').next().unwrap_or(""),
+            &clean_media_title(filename),
+        ];
+        for cand in candidates {
+            let q = crate::catalog::normalize(cand);
+            if q.len() < 3 {
+                continue;
+            }
+            if let Some(entry) = entries.iter().find(|e| {
+                crate::catalog::normalize(&e.name) == q || crate::catalog::normalize(&e.title) == q
+            }) {
+                return info_from_entry(entry, episode);
+            }
+        }
+    }
+
+    let cleaned = clean_media_title(fallback_title);
+    MediaInfo {
+        title: if cleaned.is_empty() { fallback_title.to_owned() } else { cleaned },
+        episode,
+        cover: None,
+    }
+}
+
+fn info_from_entry(entry: &crate::catalog::Entry, episode: Option<String>) -> MediaInfo {
+    let title = if entry.title.trim().is_empty() {
+        entry.name.trim().to_owned()
+    } else {
+        entry.title.trim().to_owned()
+    };
+    let cover = (!entry.image.trim().is_empty()).then(|| entry.image.trim().to_owned());
+    MediaInfo { title, episode, cover }
+}
+
+fn strip_brackets_and_ext(raw: &str) -> String {
+    let no_ext = match raw.rsplit_once('.') {
+        Some((stem, ext)) if matches!(ext.to_ascii_lowercase().as_str(), "mkv" | "mp4" | "avi" | "webm" | "mov" | "m4v" | "mp3" | "flac" | "ogg" | "opus" | "aac") => stem,
+        _ => raw,
+    };
+    let mut out = String::with_capacity(no_ext.len());
+    let mut depth_sq = 0usize;
+    let mut depth_par = 0usize;
+    for ch in no_ext.chars() {
+        match ch {
+            '[' => depth_sq += 1,
+            ']' => depth_sq = depth_sq.saturating_sub(1),
+            '(' => depth_par += 1,
+            ')' => depth_par = depth_par.saturating_sub(1),
+            _ if depth_sq == 0 && depth_par == 0 => out.push(match ch {
+                '_' => ' ',
+                other => other,
+            }),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn is_tech_token(tok: &str) -> bool {
+    let low = tok.trim_matches(|c: char| !c.is_alphanumeric()).to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "1080p" | "720p" | "480p" | "2160p" | "4k" | "x264" | "x265" | "h264" | "h265"
+            | "hevc" | "av1" | "10bit" | "8bit" | "bd" | "bdrip" | "web" | "webrip"
+            | "webdl" | "dual" | "dublado" | "legendado" | "aac" | "flac"
+    ) || (low.contains('x') && low.split('x').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
+}
+
+fn clean_media_title(raw: &str) -> String {
+    let stripped = strip_brackets_and_ext(raw);
+    let tokens: Vec<&str> = stripped
+        .split_whitespace()
+        .filter(|t| !is_tech_token(t))
+        .collect();
+    tokens.join(" ").trim_matches(|c: char| c == '-' || c == ' ').to_owned()
+}
+
+/// Extrai número de episódio (`Episódio 01`) de nomes de arquivos variados sem inventar quando ausente.
+pub fn extract_episode(filename: &str) -> Option<String> {
+    let stripped = strip_brackets_and_ext(filename);
+    let words: Vec<&str> = stripped
+        .split_whitespace()
+        .filter(|t| !is_tech_token(t))
+        .collect();
+    if words.is_empty() {
+        return None;
+    }
+
+    // 1. Padrão `S01E05` / `E05`
+    for w in &words {
+        let up = w.to_ascii_uppercase();
+        if let Some(pos) = up.find('E') {
+            let before = &up[..pos];
+            let after = &up[pos + 1..];
+            let valid_prefix = before.is_empty()
+                || (before.starts_with('S') && before[1..].chars().all(|c| c.is_ascii_digit()));
+            if valid_prefix {
+                let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !digits.is_empty() && digits.len() <= 4 {
+                    return Some(format_episode_num(&digits));
+                }
+            }
+        }
+    }
+
+    // 2. Padrão `Ep 05` / `Episódio 05`
+    for win in words.windows(2) {
+        let low = win[0].trim_matches('.').to_ascii_lowercase();
+        if matches!(low.as_str(), "ep" | "episodio" | "episódio" | "episode") {
+            let digits: String = win[1].chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !digits.is_empty() && digits.len() <= 4 {
+                return Some(format_episode_num(&digits));
+            }
+        }
+    }
+
+    // 3. Padrão `- 05` ou número isolado no final (ex.: `Futari wa Pretty Cure 01`)
+    for (idx, w) in words.iter().enumerate().rev() {
+        let trimmed = w.trim_end_matches(|c: char| matches!(c, 'v' | 'V' | '0'..='9'));
+        let candidate = if w.to_ascii_lowercase().contains('v') {
+            w.split(['v', 'V']).next().unwrap_or("")
+        } else {
+            w
+        };
+        if !candidate.is_empty()
+            && candidate.len() <= 4
+            && candidate.chars().all(|c| c.is_ascii_digit())
+            && !(candidate.len() == 4 && candidate.starts_with("19") || candidate.starts_with("20"))
+        {
+            // Evita pegar números colados no começo tipo `86` ou `91 Days` sem separador.
+            if idx > 0 || words.get(idx + 1).is_some() {
+                let _ = trimmed;
+                return Some(format_episode_num(candidate));
+            }
+        }
+    }
+
+    None
+}
+
+fn format_episode_num(digits: &str) -> String {
+    let n: u32 = digits.parse().unwrap_or(0);
+    if n < 10 {
+        format!("Episódio 0{n}")
+    } else {
+        format!("Episódio {n}")
+    }
+}
+
 fn clip(s: &str) -> String {
     // Discord exige 2..=128 caracteres.
     let mut out: String = s.chars().take(120).collect();
@@ -62,30 +279,53 @@ fn clip(s: &str) -> String {
 }
 
 fn activity(state: &State, idle_since: i64) -> Activity {
-    let assets = Assets::new().large_image(LARGE_IMAGE, Some("AniGui"));
+    let default_assets = Assets::new().large_image(LARGE_IMAGE, Some("AniGUI"));
     match state {
-        State::Idle => Activity::new()
-            .details("Navegando no catálogo")
-            .timestamps(Timestamps::new().start(idle_since))
-            .assets(assets),
-        State::Watching { title, start, audio } => {
+        State::Idle(area) => {
+            let details = match area {
+                IdleArea::Acervo => "Navegando no acervo",
+                IdleArea::Catalogo => "Navegando no catálogo",
+                IdleArea::Busca => "Buscando no acervo",
+                IdleArea::Playlist => "Navegando nas playlists",
+            };
+            Activity::new()
+                .details(details)
+                .timestamps(Timestamps::new().start(idle_since))
+                .assets(default_assets)
+        }
+        State::Watching { title, episode, cover, start, end, audio } => {
+            let assets = match cover {
+                Some(url) => Assets::new()
+                    .large_image(url, Some(&clip(title)))
+                    .small_image(LARGE_IMAGE, Some("AniGUI")),
+                None => default_assets,
+            };
+            let action = match (start, audio) {
+                (None, _) => "Pausado",
+                (_, true) => "Ouvindo",
+                _ => "Assistindo",
+            };
+            let state_text = match episode {
+                Some(ep) => format!("{ep} · {action}"),
+                None => action.to_owned(),
+            };
             let mut a = Activity::new()
                 .kind(if *audio { ActivityType::Listening } else { ActivityType::Watching })
                 .details(clip(title))
-                .state(match (start, audio) {
-                    (None, _) => "Pausado",
-                    (_, true) => "Ouvindo",
-                    _ => "Assistindo",
-                })
+                .state(clip(&state_text))
                 .assets(assets);
             if let Some(s) = start {
-                a = a.timestamps(Timestamps::new().start(*s));
+                let mut ts = Timestamps::new().start(*s);
+                if let Some(e) = end {
+                    ts = ts.end(*e);
+                }
+                a = a.timestamps(ts);
             }
             a
         }
         State::Reading { title, page, pages } => {
             let state = if *pages > 0 { format!("Página {} de {}", page + 1, pages) } else { "Abrindo...".into() };
-            Activity::new().details(clip(title)).state(state).assets(assets)
+            Activity::new().details(clip(title)).state(state).assets(default_assets)
         }
     }
 }
@@ -98,7 +338,7 @@ fn run(rx: Receiver<State>) {
         return;
     }
     let mut client: Option<Client<discordipc::InnerClient>> = None;
-    let mut pending: Option<State> = Some(State::Idle);
+    let mut pending: Option<State> = Some(State::Idle(IdleArea::Acervo));
     let mut idle_since = now();
     let mut last_sent: Option<State> = None;
     let mut retry_at = Instant::now();
@@ -127,7 +367,7 @@ fn run(rx: Receiver<State>) {
             }
         }
         let c = client.as_ref().unwrap();
-        if state == State::Idle && last_sent.as_ref().is_some_and(|l| *l != State::Idle) {
+        if matches!(state, State::Idle(_)) && last_sent.as_ref().is_some_and(|l| !matches!(l, State::Idle(_))) {
             idle_since = now();
         }
         let packet = Packet::new_activity(Some(&activity(&state, idle_since)), None);
@@ -146,5 +386,60 @@ fn run(rx: Receiver<State>) {
     }
     if let Some(c) = client {
         let _ = c.disconnect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_anime_title_episode_and_cover_from_catalog_folder() {
+        let catalog = vec![crate::catalog::Entry {
+            id: 1,
+            name: "Futari wa Pretty Cure".into(),
+            path: "Animes/Letra F".into(),
+            title: "Futari wa Precure".into(),
+            year: Some(2004),
+            score: Some(7.5),
+            episodes: Some(49),
+            image: "https://cdn.myanimelist.net/images/anime/1/1.jpg".into(),
+        }];
+        let info = resolve_media(
+            Some("Animes/Letra F/Futari wa Pretty Cure/[Aenianos]_Futari_wa_Pretty_Cure_01_[960x720][290930D1].mkv"),
+            "[Aenianos]_Futari_wa_Pretty_Cure_01_[960x720][290930D1].mkv",
+            Some(&catalog),
+        );
+        assert_eq!(info.title, "Futari wa Precure");
+        assert_eq!(info.episode.as_deref(), Some("Episódio 01"));
+        assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/1/1.jpg"));
+    }
+
+    #[test]
+    fn resolves_parent_folder_when_inside_season_subfolder() {
+        let catalog = vec![crate::catalog::Entry {
+            id: 2,
+            name: "B't X".into(),
+            path: "Animes/Letra B".into(),
+            title: "B't X".into(),
+            image: "https://cdn.myanimelist.net/images/anime/2/2.jpg".into(),
+            ..Default::default()
+        }];
+        let info = resolve_media(
+            Some("Animes/Letra B/B't X/Temporada 1/[Fansub] Bt X - S01E12 [1080p].mkv"),
+            "[Fansub] Bt X - S01E12 [1080p].mkv",
+            Some(&catalog),
+        );
+        assert_eq!(info.title, "B't X");
+        assert_eq!(info.episode.as_deref(), Some("Episódio 12"));
+        assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/2/2.jpg"));
+    }
+
+    #[test]
+    fn extracts_common_episode_formats_and_skips_movies_without_number() {
+        assert_eq!(extract_episode("Anime - 04 [1080p].mkv").as_deref(), Some("Episódio 04"));
+        assert_eq!(extract_episode("Anime Ep 15.mp4").as_deref(), Some("Episódio 15"));
+        assert_eq!(extract_episode("Anime S02E03v2.mkv").as_deref(), Some("Episódio 03"));
+        assert_eq!(extract_episode("Kimi no Na wa [BD 1080p].mkv"), None);
     }
 }

@@ -29,6 +29,12 @@ pub struct Stream {
     addr: std::net::SocketAddr,
 }
 
+/// Processo do player externo + proxy local (quando o arquivo é remoto).
+pub struct Launch {
+    pub stream: Option<Stream>,
+    pub child: std::process::Child,
+}
+
 impl Drop for Stream {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -68,7 +74,7 @@ pub fn launch(
     local: Option<&str>,
     remote: Option<(&str, &str)>,
     configured: &str,
-) -> Result<Option<Stream>, String> {
+) -> Result<Launch, String> {
     let mut stream = None;
     let url = if let Some(file) = local {
         file.to_owned()
@@ -92,8 +98,8 @@ pub fn launch(
             cmd.arg(&url);
         }
     }
-    cmd.spawn().map_err(|e| format!("não abriu {exe}: {e}"))?;
-    Ok(stream)
+    let child = cmd.spawn().map_err(|e| format!("não abriu {exe}: {e}"))?;
+    Ok(Launch { stream, child })
 }
 
 /// Abre o player com uma fila inteira de episódios remotos (playlist ou pasta).
@@ -103,7 +109,7 @@ pub fn launch_queue(
     start: usize,
     cookie: &str,
     configured: &str,
-) -> Result<Option<Stream>, String> {
+) -> Result<Launch, String> {
     if items.is_empty() {
         return Err("sem mídia para abrir".to_owned());
     }
@@ -131,8 +137,8 @@ pub fn launch_queue(
             cmd.arg(&playlist_path);
         }
     }
-    cmd.spawn().map_err(|e| format!("não abriu {exe}: {e}"))?;
-    Ok(Some(stream))
+    let child = cmd.spawn().map_err(|e| format!("não abriu {exe}: {e}"))?;
+    Ok(Launch { stream: Some(stream), child })
 }
 
 fn build_m3u8(kind: Kind, titles: &[&str], urls: &[String], start: usize) -> String {
