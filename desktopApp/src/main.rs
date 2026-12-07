@@ -6005,7 +6005,7 @@ fn cbz_pages(path: &std::path::Path) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.name().to_owned();
+        let name = entry.name().map_err(|e| e.to_string())?.into_owned();
         if matches!(ext_of(&name).as_str(), "jpg" | "jpeg" | "png" | "webp")
             && !name.starts_with("__MACOSX")
         {
