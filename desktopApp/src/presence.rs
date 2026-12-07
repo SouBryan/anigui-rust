@@ -19,6 +19,7 @@ pub enum IdleArea {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum State {
+    Disabled,
     Idle(IdleArea),
     /// `start` e `end` em unix seg. (para barra de progresso); `None` se pausado ou sem duração.
     Watching {
@@ -299,6 +300,7 @@ fn clip(s: &str) -> String {
 fn activity(state: &State, idle_since: i64) -> Activity {
     let default_assets = Assets::new().large_image(LARGE_IMAGE, Some("AniGUI"));
     match state {
+        State::Disabled => Activity::new(),
         State::Idle(area) => {
             let details = match area {
                 IdleArea::Acervo => "Navegando no acervo",
@@ -371,6 +373,15 @@ fn run(rx: Receiver<State>) {
             pending = Some(s);
         }
         let Some(state) = pending.clone() else { continue };
+        if matches!(state, State::Disabled) {
+            if let Some(c) = client.take() {
+                let _ = c.send_and_wait(Packet::new_activity(None, None));
+                let _ = c.disconnect();
+            }
+            pending = None;
+            last_sent = Some(state);
+            continue;
+        }
         if client.is_none() {
             if Instant::now() < retry_at {
                 continue;

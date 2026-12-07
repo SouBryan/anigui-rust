@@ -24,6 +24,13 @@ pub struct Settings {
     /// Volume do player para áudio, em % (0-100). Independente do de vídeo.
     #[serde(default = "default_volume")]
     pub volume_audio: u32,
+    /// Exibe atividade atual no Discord Rich Presence. Padrão ligado.
+    #[serde(default = "default_discord_presence")]
+    pub discord_presence: bool,
+}
+
+fn default_discord_presence() -> bool {
+    true
 }
 
 fn default_volume() -> u32 {
@@ -51,6 +58,7 @@ impl Default for Settings {
             catalog: false,
             volume_video: default_volume(),
             volume_audio: default_volume(),
+            discord_presence: default_discord_presence(),
         }
     }
 }
@@ -116,6 +124,7 @@ mod tests {
         assert_eq!(s.theme, "dark");
         assert_eq!(s.player, "embedded");
         assert!(!s.catalog);
+        assert!(s.discord_presence);
     }
 
     #[test]
