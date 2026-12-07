@@ -226,6 +226,13 @@ impl History {
     }
 }
 
+struct ExternalSession {
+    child: std::process::Child,
+    title: String,
+    remote: Option<String>,
+    started_at: i64,
+}
+
 struct App {
     frames_left: Option<u32>,
     screenshot_sent: bool,
@@ -305,6 +312,8 @@ struct App {
     settings_error: Option<String>,
     player: Option<player::SharedPlayer>,
     player_title: String,
+    player_remote: Option<String>,
+    external_proc: Option<ExternalSession>,
     player_error: Option<String>,
     player_hidden: bool,
     player_fullscreen: bool,
@@ -367,7 +376,7 @@ impl App {
             search_page: false,
             search_loading: false,
             catalog_mode,
-            catalog: None,
+            catalog: if demo { None } else { catalog::load_cache(catalog::CACHE_SECS) },
             catalog_progress: None,
             catalog_error: None,
             catalog_rx: None,
@@ -424,6 +433,8 @@ impl App {
             settings_error: None,
             player: None,
             player_title: String::new(),
+            player_remote: None,
+            external_proc: None,
             player_error: None,
             player_hidden: true,
             player_fullscreen: false,
@@ -952,6 +963,7 @@ impl App {
             self.player_error = Some("não abre: só vídeo, áudio e mangá .cbz".to_owned());
             return;
         }
+        self.player_remote = Some(remote.clone());
         if self.external_play(None, Some(&remote), &title) {
             return;
         }
@@ -1292,10 +1304,16 @@ impl App {
             external::launch(kind, title, local, remote_pair, &configured)
         };
         match res {
-            Ok(stream) => {
-                if let Some(stream) = stream {
+            Ok(launch) => {
+                if let Some(stream) = launch.stream {
                     self.streams.push(stream);
                 }
+                self.external_proc = Some(ExternalSession {
+                    child: launch.child,
+                    title: title.to_owned(),
+                    remote: remote.map(str::to_owned),
+                    started_at: presence::now(),
+                });
                 self.player_hidden = true;
                 self.player_error = None;
                 true
@@ -1567,6 +1585,9 @@ impl App {
                 if let Some(remote) = self.pending_read.take() {
                     let title = remote.rsplit('/').next().unwrap_or("Mangá").to_owned();
                     self.open_reader(ctx, remote, title);
+                }
+                if !self.demo && self.catalog.is_none() {
+                    self.load_catalog(ctx);
                 }
             }
             Msg::LoggedOut => {
@@ -3330,16 +3351,56 @@ impl App {
     }
 
     fn update_presence(&mut self) {
+        if let Some(ext) = self.external_proc.as_mut() {
+            if !matches!(ext.child.try_wait(), Ok(None)) {
+                self.external_proc = None;
+            }
+        }
+        let catalog = self.catalog.as_deref();
         let state = if let Some(r) = &self.reader {
             presence::State::Reading { title: r.title.clone(), page: r.index, pages: r.pages.len() }
         } else if let Some(player) = self.player.as_ref().filter(|_| !self.player_hidden)
             && let Ok(p) = player.lock()
             && !p.eof()
         {
-            let start = (!p.paused()).then(|| presence::now() - p.time_pos() as i64);
-            presence::State::Watching { title: self.player_title.clone(), start, audio: self.player_audio }
+            let info = presence::resolve_media(self.player_remote.as_deref(), &self.player_title, catalog);
+            let (start, end) = if p.paused() {
+                (None, None)
+            } else {
+                let pos = p.time_pos().max(0.0);
+                let dur = p.duration().max(0.0);
+                let now = presence::now();
+                (Some(now - pos as i64), (dur > pos).then(|| now + (dur - pos) as i64))
+            };
+            presence::State::Watching {
+                title: info.title,
+                episode: info.episode,
+                cover: info.cover,
+                start,
+                end,
+                audio: self.player_audio,
+            }
+        } else if let Some(ext) = &self.external_proc {
+            let info = presence::resolve_media(ext.remote.as_deref(), &ext.title, catalog);
+            presence::State::Watching {
+                title: info.title,
+                episode: info.episode,
+                cover: info.cover,
+                start: Some(ext.started_at),
+                end: None,
+                audio: is_audio(&ext.title),
+            }
         } else {
-            presence::State::Idle
+            let area = if self.active_playlist.is_some() {
+                presence::IdleArea::Playlist
+            } else if self.search_page {
+                presence::IdleArea::Busca
+            } else if self.catalog_mode {
+                presence::IdleArea::Catalogo
+            } else {
+                presence::IdleArea::Acervo
+            };
+            presence::State::Idle(area)
         };
         self.presence.update(state);
     }
