@@ -15,7 +15,7 @@ Projeto independente, reconhecido oficialmente pelo Anitsu e mantido em colabora
 - **Downloads**: clique simples no episódio toca no player; **duplo clique** baixa o episódio. Duplo clique numa pasta baixa a pasta inteira (subpastas preservadas, pede confirmação), e o botão direito tem "Baixar a pasta", "Baixar somente pastas", "Abrir pasta" e, no episódio, "Baixar episódio" e "Reproduzir no player". A fila roda de cima para baixo, com pausa e retomada por arquivo, downloads simultâneos, medição real de velocidade (`MB/s` e `Mbps`) e continuação depois de fechar o app; o ✓ no cabeçalho limpa os concluídos.
 - **Player**: embutido (libmpv) com áudio, legendas, velocidade e tela cheia; ou MPV/VLC externos (com fila completa de episódios para pastas e playlists). Ao terminar no player embutido, passa sozinho para o próximo episódio da pasta ou da playlist.
 - **Discord Rich Presence**: exibe no perfil do Discord o anime, temporada/subpasta, episódio, capa do catálogo, barra de progresso (no player embutido), status de leitura/player externo e área de navegação (acervo, catálogo, busca ou playlists).
-- **Configurações**: pasta de destino, threads por arquivo, downloads simultâneos, tema escuro/claro, Discord Rich Presence (ligado/desligado), player e caminhos.
+- **Configurações**: pasta de destino, threads por arquivo, downloads simultâneos, tema escuro/claro/TWICE, Discord Rich Presence (ligado/desligado), player e caminhos.
 
 ![Catálogo](docs/catalogo.png)
 

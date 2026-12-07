@@ -4,6 +4,16 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 versionamento semântico a partir da 0.3.0. O texto publicado de cada release fica em
 [Releases](https://github.com/SouBryan/anigui-rust/releases).
 
+## [0.6.11] — 2026-12-07
+
+### Adicionado
+
+- **Tema `TWICE` (Twice Stans Galeria)** ([DESIGN-TWICESTANS.md](DESIGN-TWICESTANS.md)): terceira
+  opção em **Configurações > Tema** (à direita de **Claro**), com paleta clara `#fff4ec` /
+  `#2a0f22` / `#ff5fa2` / `#fcc89b`, papel pontilhado na área central, cards de pasta com aba e
+  cores alternadas, contornos e sombras rígidas neo-brutalistas, busca/toggle em pílula e logo
+  oficial (`twice.png`) com título `anigui galeria`.
+
 ## [0.6.10] — 2026-12-07
 
 ### Segurança
