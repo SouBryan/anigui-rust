@@ -20,15 +20,15 @@ egui_glow = "0.37"
 libloading = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 aes-gcm = "0.10"
 base64 = "0.22"
 keyring = "4"
 rand = "0.9"
 sha2 = "0.10"
-url = "2"
+url = "2.5.9"
 webbrowser = { version = "1.2.2", features = ["hardened"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 discordipc = "0.1.2"
 
 [build-dependencies]
