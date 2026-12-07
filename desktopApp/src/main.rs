@@ -281,6 +281,7 @@ struct App {
     /// Capa local em uso: nome do arquivo em `covers/` e a textura já carregada.
     pl_custom: Option<(String, Option<egui::TextureHandle>)>,
     pl_cover_error: Option<String>,
+    twice_logo: Option<egui::TextureHandle>,
     queue: Vec<playlist::Item>,
     queue_pos: usize,
     queue_eof_handled: bool,
@@ -404,6 +405,7 @@ impl App {
             pl_cover_anchor: None,
             pl_custom: None,
             pl_cover_error: None,
+            twice_logo: None,
             queue: Vec::new(),
             queue_pos: 0,
             queue_eof_handled: false,
@@ -1697,6 +1699,19 @@ impl App {
         let painter = ui.painter().clone();
         let full = ui.max_rect();
         painter.rect_filled(full, CornerRadius::ZERO, BACKGROUND());
+        if theme::is_twice() {
+            let dot = Color32::from_rgba_unmultiplied(0xff, 0x5f, 0xa2, 56);
+            let step = 22.0;
+            let mut y = full.top() + 11.0;
+            while y < full.bottom() {
+                let mut x = full.left() + 11.0;
+                while x < full.right() {
+                    painter.circle_filled(pos2(x, y), 1.2, dot);
+                    x += step;
+                }
+                y += step;
+            }
+        }
 
         // Leitor de mangá: teclado (Esc fecha, setas viram página).
         if self.reader.is_some() {
@@ -1810,6 +1825,9 @@ impl App {
             body_rect
         };
 
+        if theme::is_twice() {
+            paint_twice_dots(p, explorer_rect);
+        }
         self.explorer_content(ui, p, explorer_rect);
         self.explorer_footer(ui, p, footer_rect);
 
@@ -1915,14 +1933,38 @@ impl App {
         let cy = rect.center().y;
         let mut x = rect.left() + 16.0;
 
-        // Marca AniGUI (32x32 + 18/600 dois tons).
-        let logo = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
-        gradient_rect(p, logo, 10, PRIMARY(), PRIMARY_70());
-        icons::draw(p, Rect::from_center_size(logo.center(), vec2(18.0, 18.0)), Icon::Cloud, WHITE(), 2.0);
-        x += 32.0 + 10.0;
-        x += text(p, pos2(x, cy - 10.0), "Ani", font(18.0, 700), FOREGROUND());
-        x += text(p, pos2(x, cy - 10.0), "GUI", font(18.0, 700), PRIMARY());
-        x += 14.0;
+        // Marca AniGUI (ou twice stans + tag galeria no tema TWICE).
+        if theme::is_twice() {
+            if self.twice_logo.is_none() {
+                if let Ok(img) = image::load_from_memory(include_bytes!("../assets/twice.png")) {
+                    let rgba = img.to_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                    self.twice_logo = Some(ui.ctx().load_texture("twice-logo", color, egui::TextureOptions::LINEAR));
+                }
+            }
+            if let Some(tex) = &self.twice_logo {
+                let logo_r = Rect::from_min_size(pos2(x, cy - 15.0), vec2(34.0, 30.0));
+                p.image(tex.id(), logo_r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), WHITE());
+                x += 34.0 + 8.0;
+            }
+            x += text(p, pos2(x, cy - 11.0), "anigui", font(20.0, 700), FOREGROUND());
+            x += 8.0;
+            let tag_w = text_width_p(p, "galeria", font(11.0, 700)) + 16.0;
+            let tag_r = Rect::from_min_size(pos2(x, cy - 10.0), vec2(tag_w, 20.0));
+            p.rect_filled(tag_r, CornerRadius::same(10), Color32::from_rgb(0xfc, 0xc8, 0x9b));
+            p.rect_stroke(tag_r, CornerRadius::same(10), Stroke::new(1.5, BORDER()), StrokeKind::Inside);
+            text(p, pos2(tag_r.left() + 8.0, tag_r.center().y - 6.5), "galeria", font(11.0, 700), FOREGROUND());
+            x += tag_w + 12.0;
+        } else {
+            let logo = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+            gradient_rect(p, logo, 10, PRIMARY(), PRIMARY_70());
+            icons::draw(p, Rect::from_center_size(logo.center(), vec2(18.0, 18.0)), Icon::Cloud, WHITE(), 2.0);
+            x += 32.0 + 10.0;
+            x += text(p, pos2(x, cy - 10.0), "Ani", font(18.0, 700), FOREGROUND());
+            x += text(p, pos2(x, cy - 10.0), "GUI", font(18.0, 700), PRIMARY());
+            x += 14.0;
+        }
 
         p.vline(x, (cy - 12.0)..=(cy + 12.0), Stroke::new(1.0, BORDER_HALF()));
         x += 12.0;
@@ -2033,7 +2075,13 @@ impl App {
             // Toggle grade / lista (32x32 dentro de container 76x40).
             rx -= 76.0;
             let toggle_box = Rect::from_min_size(pos2(rx, cy - 20.0), vec2(76.0, 40.0));
-            p.rect_filled(toggle_box, CornerRadius::same(RADIUS_CONTROL), SURFACE_ELEVATED());
+            let twice = theme::is_twice();
+            let box_rad = if twice { 20 } else { RADIUS_CONTROL };
+            let btn_rad = if twice { 16 } else { RADIUS_CONTROL };
+            p.rect_filled(toggle_box, CornerRadius::same(box_rad), if twice { SURFACE() } else { SURFACE_ELEVATED() });
+            if twice {
+                p.rect_stroke(toggle_box, CornerRadius::same(box_rad), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+            }
             let grid_btn = Rect::from_min_size(toggle_box.min + vec2(4.0, 4.0), vec2(32.0, 32.0));
             let list_btn = grid_btn.translate(vec2(36.0, 0.0));
             let locked = self.catalog_mode;
@@ -2055,16 +2103,16 @@ impl App {
                 (list_btn, shown_view == View::List, Icon::List, &list_resp),
             ] {
                 if active {
-                    p.rect_filled(btn_rect, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
+                    p.rect_filled(btn_rect, CornerRadius::same(btn_rad), PRIMARY());
                 } else if resp.hovered() {
-                    p.rect_filled(btn_rect, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+                    p.rect_filled(btn_rect, CornerRadius::same(btn_rad), SECONDARY_HALF());
                 }
-                draw_focus_ring(p, btn_rect, RADIUS_CONTROL, resp.has_focus());
+                draw_focus_ring(p, btn_rect, btn_rad, resp.has_focus());
                 icons::draw(
                     p,
                     Rect::from_center_size(btn_rect.center(), vec2(16.0, 16.0)),
                     icon,
-                    if active { WHITE() } else { FOREGROUND() },
+                    if active { WHITE() } else if twice { MUTED() } else { FOREGROUND() },
                     2.0,
                 );
             }
@@ -2075,8 +2123,13 @@ impl App {
         let search_w = (rx - x - 140.0).clamp(150.0, 250.0);
         rx -= search_w;
         let search_rect = Rect::from_min_size(pos2(rx, cy - 18.0), vec2(search_w, 36.0));
-        p.rect_filled(search_rect, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-        p.rect_stroke(search_rect, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+        let twice_s = theme::is_twice();
+        let s_rad = if twice_s { 18 } else { RADIUS_CONTROL };
+        if twice_s {
+            p.rect_filled(search_rect.translate(vec2(3.0, 3.0)), CornerRadius::same(s_rad), SHADOW());
+        }
+        p.rect_filled(search_rect, CornerRadius::same(s_rad), if twice_s { SURFACE() } else { SECONDARY_HALF() });
+        p.rect_stroke(search_rect, CornerRadius::same(s_rad), Stroke::new(if twice_s { 2.0 } else { 1.0 }, if twice_s { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
         icons::draw(
             p,
             Rect::from_min_size(pos2(search_rect.left() + 10.0, search_rect.center().y - 8.0), vec2(16.0, 16.0)),
@@ -3594,10 +3647,13 @@ impl App {
 
     fn grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
         let cols = columns_for_width(clip.width());
-        let gap = 16.0;
+        let twice_grid = theme::is_twice();
+        let gap = 18.0;
+        let row_gap = if twice_grid { 26.0 } else { 16.0 };
+        let top_pad = if twice_grid { 16.0 } else { 4.0 };
         let card_w = (clip.width() - gap * (cols as f32 - 1.0)) / cols as f32;
         let total_rows = (files.len() + cols - 1) / cols;
-        let total_h = total_rows as f32 * (82.0 + gap);
+        let total_h = top_pad + total_rows as f32 * (82.0 + row_gap);
         self.content_h = total_h + 8.0;
         self.handle_scroll(ui, clip, (total_h - clip.height()).max(0.0));
 
@@ -3613,7 +3669,7 @@ impl App {
             let col = i % cols;
             let x = clip.left() + col as f32 * (card_w + gap);
             let mut card = Rect::from_min_size(
-                pos2(x, clip.top() + 4.0 + row as f32 * (82.0 + gap) - self.scroll),
+                pos2(x, clip.top() + top_pad + row as f32 * (82.0 + row_gap) - self.scroll),
                 vec2(card_w, 82.0),
             );
             if !clip.intersects(card) {
@@ -3676,62 +3732,136 @@ impl App {
                 ));
             }
 
-            p.rect_filled(card.translate(vec2(0.0, 1.0)), CornerRadius::same(RADIUS_CARD), SHADOW());
-            p.rect_filled(
-                card,
-                CornerRadius::same(RADIUS_CARD),
-                if hovered || is_selected { SECONDARY_HALF() } else { SURFACE() },
-            );
-            p.rect_stroke(
-                card,
-                CornerRadius::same(RADIUS_CARD),
-                Stroke::new(
-                    1.0,
-                    if is_selected {
-                        PRIMARY()
-                    } else if hovered {
-                        PRIMARY_THIRTY()
-                    } else {
-                        BORDER_HALF()
-                    },
-                ),
-                StrokeKind::Inside,
-            );
-            draw_focus_ring(p, card, RADIUS_CARD, resp.has_focus());
-
-            let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
-            if entry.is_directory {
-                gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
-            } else {
-                p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), SURFACE_ELEVATED());
+            let twice = theme::is_twice();
+            if twice && hovered {
+                card = card.translate(vec2(-2.0, -2.0));
             }
-            icons::draw(
-                p,
-                Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
-                if entry.is_directory { Icon::Folder } else { Icon::File },
-                if entry.is_directory { WHITE() } else { MUTED() },
-                2.0,
-            );
+            if twice {
+                let off = if hovered { vec2(6.0, 6.0) } else { vec2(4.0, 4.0) };
+                let (card_bg, title_fg, meta_fg, tile_bg) = if entry.is_directory {
+                    theme::twice_folder_palette(i)
+                } else {
+                    (SURFACE(), FOREGROUND(), MUTED(), SURFACE_ELEVATED())
+                };
+                let card_rad = if entry.is_directory {
+                    CornerRadius { nw: 0, ne: 18, sw: 18, se: 18 }
+                } else {
+                    CornerRadius::same(18)
+                };
+                p.rect_filled(card.translate(off), card_rad, SHADOW());
+                if entry.is_directory {
+                    let tab = Rect::from_min_size(pos2(card.left(), card.top() - 10.0), vec2(card.width() * 0.42, 12.0));
+                    let tab_rad = CornerRadius { nw: 8, ne: 12, sw: 0, se: 0 };
+                    p.rect_filled(tab, tab_rad, card_bg);
+                    // Contorno apenas em volta da aba (esquerda, topo, direita) para unir com o corpo da pasta.
+                    p.rect_stroke(tab, tab_rad, Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+                }
+                p.rect_filled(card, card_rad, card_bg);
+                p.rect_stroke(
+                    card,
+                    card_rad,
+                    Stroke::new(if is_selected { 3.0 } else { 2.0 }, if is_selected { PRIMARY_THIRTY() } else { BORDER() }),
+                    StrokeKind::Inside,
+                );
+                if entry.is_directory {
+                    // Cobre a linha interna entre a aba e o topo esquerdo do card.
+                    p.line_segment(
+                        [pos2(card.left() + 2.0, card.top() + 1.0), pos2(card.left() + card.width() * 0.42 - 2.0, card.top() + 1.0)],
+                        Stroke::new(4.0, card_bg),
+                    );
+                }
+                draw_focus_ring(p, card, 18, resp.has_focus());
 
-            // Redesenha o checkbox por cima do fundo do card quando visível.
-            if hovered || is_selected {
-                paint_checkbox(p, check_visual, is_selected);
-            }
-
-            let max_title_chars = ((card.width() - 115.0) / 8.5).max(10.0) as usize;
-            text(
-                p,
-                pos2(card.left() + 81.0, card.top() + 19.0),
-                &truncate(&entry.name, max_title_chars),
-                font(16.0, 600),
-                if hovered { PRIMARY() } else { FOREGROUND() },
-            );
-            let meta = if entry.is_directory {
-                format!("Folder • {}", format_date(&entry.modified))
+                let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
+                p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), tile_bg);
+                p.rect_stroke(tile, CornerRadius::same(RADIUS_TILE), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+                let icon_color = if entry.is_directory && i % 3 == 2 {
+                    WHITE()
+                } else {
+                    Color32::from_rgb(0x2a, 0x0f, 0x22)
+                };
+                icons::draw(
+                    p,
+                    Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
+                    if entry.is_directory { Icon::Folder } else { Icon::File },
+                    icon_color,
+                    2.0,
+                );
+                if hovered || is_selected {
+                    paint_checkbox(p, check_visual, is_selected);
+                }
+                let max_title_chars = ((card.width() - 115.0) / 8.5).max(10.0) as usize;
+                text(
+                    p,
+                    pos2(card.left() + 81.0, card.top() + 19.0),
+                    &truncate(&entry.name, max_title_chars),
+                    font(16.0, 700),
+                    title_fg,
+                );
+                let meta = if entry.is_directory {
+                    format!("pasta • {}", format_date(&entry.modified))
+                } else {
+                    format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
+                };
+                text(p, pos2(card.left() + 81.0, card.top() + 43.0), &meta, font(12.0, 600), meta_fg);
             } else {
-                format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
-            };
-            text(p, pos2(card.left() + 81.0, card.top() + 43.0), &meta, font(12.0, 400), MUTED());
+                p.rect_filled(card.translate(vec2(0.0, 1.0)), CornerRadius::same(RADIUS_CARD), SHADOW());
+                p.rect_filled(
+                    card,
+                    CornerRadius::same(RADIUS_CARD),
+                    if hovered || is_selected { SECONDARY_HALF() } else { SURFACE() },
+                );
+                p.rect_stroke(
+                    card,
+                    CornerRadius::same(RADIUS_CARD),
+                    Stroke::new(
+                        1.0,
+                        if is_selected {
+                            PRIMARY()
+                        } else if hovered {
+                            PRIMARY_THIRTY()
+                        } else {
+                            BORDER_HALF()
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+                draw_focus_ring(p, card, RADIUS_CARD, resp.has_focus());
+
+                let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
+                if entry.is_directory {
+                    gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
+                } else {
+                    p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), SURFACE_ELEVATED());
+                }
+                icons::draw(
+                    p,
+                    Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
+                    if entry.is_directory { Icon::Folder } else { Icon::File },
+                    if entry.is_directory { WHITE() } else { MUTED() },
+                    2.0,
+                );
+
+                // Redesenha o checkbox por cima do fundo do card quando visível.
+                if hovered || is_selected {
+                    paint_checkbox(p, check_visual, is_selected);
+                }
+
+                let max_title_chars = ((card.width() - 115.0) / 8.5).max(10.0) as usize;
+                text(
+                    p,
+                    pos2(card.left() + 81.0, card.top() + 19.0),
+                    &truncate(&entry.name, max_title_chars),
+                    font(16.0, 600),
+                    if hovered { PRIMARY() } else { FOREGROUND() },
+                );
+                let meta = if entry.is_directory {
+                    format!("Folder • {}", format_date(&entry.modified))
+                } else {
+                    format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
+                };
+                text(p, pos2(card.left() + 81.0, card.top() + 43.0), &meta, font(12.0, 400), MUTED());
+            }
         }
 
         if let Some(path) = navigate {
@@ -5183,18 +5313,23 @@ impl App {
                 }
                 y += 70.0;
 
-                // Tema claro/escuro.
+                // Tema: escuro, claro ou TWICE (Twice Stans Galeria).
                 text(p, pos2(card.left() + 24.0, y), "Tema", font(13.0, 500), FOREGROUND());
                 let theme_w = (card.width() - 60.0) / 2.0;
-                for (i, (label, value)) in [("Escuro", "dark"), ("Claro", "light")].into_iter().enumerate() {
-                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (theme_w + 12.0), y + 22.0), vec2(theme_w, 34.0));
+                let pw = (card.width() - 68.0) / 3.0;
+                for (i, (label, value)) in [("Escuro", "dark"), ("Claro", "light"), ("TWICE", "twice")].into_iter().enumerate() {
+                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (pw + 10.0), y + 22.0), vec2(pw, 34.0));
                     let active = self.settings.theme == value;
                     let resp = ui.interact(r, ui.scope_id().with(("theme", value)), Sense::click());
+                    let rad = if theme::is_twice() { 17 } else { RADIUS_CONTROL };
                     if active {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
+                        p.rect_filled(r, CornerRadius::same(rad), PRIMARY());
+                        if theme::is_twice() {
+                            p.rect_stroke(r, CornerRadius::same(rad), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+                        }
                     } else {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+                        p.rect_filled(r, CornerRadius::same(rad), if theme::is_twice() { SURFACE() } else { SECONDARY_HALF() });
+                        p.rect_stroke(r, CornerRadius::same(rad), Stroke::new(if theme::is_twice() { 2.0 } else { 1.0 }, if theme::is_twice() { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
                     }
                     let tw = text_width_p(p, label, font(13.0, 500));
                     text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
@@ -5570,10 +5705,33 @@ fn player_num(p: &egui::Painter, rect: Rect, label: &str) {
     text(p, pos2(rect.center().x - tw / 2.0, rect.center().y - 4.5), label, font(7.0, 700), WHITE());
 }
 
+fn paint_twice_dots(p: &egui::Painter, rect: Rect) {
+    let clipped = p.with_clip_rect(p.clip_rect().intersect(rect));
+    clipped.rect_filled(rect, CornerRadius::ZERO, BACKGROUND());
+    let dot = Color32::from_rgba_unmultiplied(0xff, 0x5f, 0xa2, 56);
+    let step = 22.0;
+    let mut y = rect.top() + 11.0;
+    while y < rect.bottom() {
+        let mut x = rect.left() + 11.0;
+        while x < rect.right() {
+            clipped.circle_filled(pos2(x, y), 1.2, dot);
+            x += step;
+        }
+        y += step;
+    }
+}
+
 fn draw_panel(p: &egui::Painter, rect: Rect, radius: u8) {
-    p.rect_filled(rect.translate(vec2(0.0, 2.0)), CornerRadius::same(radius), SHADOW());
-    p.rect_filled(rect, CornerRadius::same(radius), SURFACE());
-    p.rect_stroke(rect, CornerRadius::same(radius), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+    if theme::is_twice() {
+        let r = radius.max(16);
+        p.rect_filled(rect.translate(vec2(4.0, 4.0)), CornerRadius::same(r), SHADOW());
+        p.rect_filled(rect, CornerRadius::same(r), SURFACE());
+        p.rect_stroke(rect, CornerRadius::same(r), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+    } else {
+        p.rect_filled(rect.translate(vec2(0.0, 2.0)), CornerRadius::same(radius), SHADOW());
+        p.rect_filled(rect, CornerRadius::same(radius), SURFACE());
+        p.rect_stroke(rect, CornerRadius::same(radius), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+    }
 }
 
 fn draw_focus_ring(p: &egui::Painter, rect: Rect, radius: u8, has_focus: bool) {
@@ -5632,10 +5790,30 @@ fn primary_button(
     } else {
         Color32::from_rgba_premultiplied(128, 128, 128, 128)
     };
-    p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), bg);
-    draw_focus_ring(p, rect, RADIUS_CONTROL, enabled && resp.has_focus());
-    let tw = text_width_p(p, label, font(14.0, 500));
-    text(p, pos2(rect.center().x - tw / 2.0, rect.center().y - 9.0), label, font(14.0, 500), fg);
+    let twice = theme::is_twice();
+    let rad = if twice { 18 } else { RADIUS_CONTROL };
+    let draw_rect = if twice && enabled && resp.hovered() { rect.translate(vec2(-1.0, -1.0)) } else { rect };
+    let bg = if twice && !enabled {
+        SURFACE_ELEVATED()
+    } else {
+        bg
+    };
+    let fg = if twice && !enabled {
+        MUTED()
+    } else {
+        fg
+    };
+    if twice && enabled {
+        let off = if resp.hovered() { vec2(5.0, 5.0) } else { vec2(3.0, 3.0) };
+        p.rect_filled(draw_rect.translate(off), CornerRadius::same(rad), SHADOW());
+    }
+    p.rect_filled(draw_rect, CornerRadius::same(rad), bg);
+    if twice {
+        p.rect_stroke(draw_rect, CornerRadius::same(rad), Stroke::new(if enabled { 2.0 } else { 1.5 }, if enabled { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
+    }
+    draw_focus_ring(p, draw_rect, rad, enabled && resp.has_focus());
+    let tw = text_width_p(p, label, font(14.0, if twice { 700 } else { 500 }));
+    text(p, pos2(draw_rect.center().x - tw / 2.0, draw_rect.center().y - 9.0), label, font(14.0, if twice { 700 } else { 500 }), fg);
     resp
 }
 
@@ -5650,20 +5828,27 @@ fn secondary_button(
 ) -> egui::Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
+    let twice = theme::is_twice();
+    let rad = if twice { 16 } else { RADIUS_CONTROL };
     let bg = if enabled && resp.hovered() {
         SURFACE_ELEVATED()
+    } else if twice {
+        SURFACE()
     } else {
         SECONDARY_HALF()
     };
-    p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), bg);
-    p.rect_stroke(rect, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-    draw_focus_ring(p, rect, RADIUS_CONTROL, enabled && resp.has_focus());
-    let tw = text_width_p(p, label, font(14.0, 500));
+    if twice && enabled {
+        p.rect_filled(rect.translate(vec2(3.0, 3.0)), CornerRadius::same(rad), SHADOW());
+    }
+    p.rect_filled(rect, CornerRadius::same(rad), bg);
+    p.rect_stroke(rect, CornerRadius::same(rad), Stroke::new(if twice { 2.0 } else { 1.0 }, if twice { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
+    draw_focus_ring(p, rect, rad, enabled && resp.has_focus());
+    let tw = text_width_p(p, label, font(14.0, if twice { 700 } else { 500 }));
     text(
         p,
         pos2(rect.center().x - tw / 2.0, rect.center().y - 9.0),
         label,
-        font(14.0, 500),
+        font(14.0, if twice { 700 } else { 500 }),
         if enabled { FOREGROUND() } else { MUTED() },
     );
     resp
