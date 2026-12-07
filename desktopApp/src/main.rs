@@ -3351,6 +3351,10 @@ impl App {
     }
 
     fn update_presence(&mut self) {
+        if !self.settings.discord_presence {
+            self.presence.update(presence::State::Disabled);
+            return;
+        }
         if let Some(ext) = self.external_proc.as_mut() {
             if !matches!(ext.child.try_wait(), Ok(None)) {
                 self.external_proc = None;
@@ -5117,7 +5121,7 @@ impl App {
         p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
         let w = 520.0_f32.min(full.width() - 32.0);
         let h = match modal {
-            Modal::Settings => 560.0_f32.min(full.height() - 40.0),
+            Modal::Settings => 626.0_f32.min(full.height() - 40.0),
             Modal::About => 470.0_f32.min(full.height() - 40.0),
         };
         let card = Rect::from_center_size(full.center(), vec2(w, h));
@@ -5196,6 +5200,26 @@ impl App {
                     text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
                     if resp.clicked() {
                         self.settings.theme = value.to_owned();
+                    }
+                }
+                y += 66.0;
+
+                // Discord Rich Presence (ligado por padrão).
+                text(p, pos2(card.left() + 24.0, y), "Discord Rich Presence", font(13.0, 500), FOREGROUND());
+                for (i, (label, value)) in [("Ligado", true), ("Desligado", false)].into_iter().enumerate() {
+                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (theme_w + 12.0), y + 22.0), vec2(theme_w, 34.0));
+                    let active = self.settings.discord_presence == value;
+                    let resp = ui.interact(r, ui.scope_id().with(("discord-rpc", value)), Sense::click());
+                    if active {
+                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
+                    } else {
+                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+                        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+                    }
+                    let tw = text_width_p(p, label, font(13.0, 500));
+                    text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
+                    if resp.clicked() {
+                        self.settings.discord_presence = value;
                     }
                 }
                 y += 66.0;
