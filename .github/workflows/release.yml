@@ -85,7 +85,7 @@ jobs:
           & "$wix\light.exe" -out "AniGUI-rust-windows-${{ matrix.arch }}.msi" anigui.wixobj
       # Sem upload-artifact: publicar direto como rascunho evita o storage de artifacts (que no
       # repositório privado é cobrado) e o job release só promove o rascunho para publicado.
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           draft: true
@@ -213,7 +213,7 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1280x900x24" ./desktopApp/target/release/anigui-desktop --smoke \
             || echo "aviso: smoke sem GL no runner; build segue"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           draft: true
@@ -265,7 +265,7 @@ jobs:
             sleep 10
           done
           test -f "AniGUI-rust-macos-${{ matrix.arch }}.dmg"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           draft: true
@@ -281,7 +281,7 @@ jobs:
     steps:
       # Os pacotes já foram anexados ao rascunho por cada job; aqui só publica.
       # Sem `generate_release_notes`: com ele o GitHub ignora as notas escritas à mão.
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           draft: false
