@@ -252,7 +252,12 @@ impl Player {
         let mut options: Vec<(&str, String)> = vec![
             ("vo", "libmpv".to_owned()),
             ("hwdec", "auto-safe".to_owned()),
+            ("hwdec-extra-frames", "2".to_owned()),
             ("cache", "yes".to_owned()),
+            ("demuxer-max-bytes", "64MiB".to_owned()),
+            ("demuxer-max-back-bytes", "16MiB".to_owned()),
+            ("cache-secs", "60".to_owned()),
+            ("demuxer-readahead-secs", "60".to_owned()),
             ("keep-open", "no".to_owned()),
             ("audio-display", "no".to_owned()),
             // A URL da nuvem é `/api/download?path=arquivo.mkv`: sem extensão no caminho o mpv

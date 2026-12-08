@@ -226,6 +226,84 @@ impl History {
     }
 }
 
+const COVER_BUDGET: u64 = 64 * 1024 * 1024;
+
+struct CoverEntry<T> {
+    tex: Option<T>,
+    weight: u64,
+    last: std::cell::Cell<u64>,
+}
+
+struct CoverCache<T> {
+    map: HashMap<i64, CoverEntry<T>>,
+    clock: std::cell::Cell<u64>,
+    total: u64,
+    budget: u64,
+}
+
+impl<T> CoverCache<T> {
+    fn new(budget: u64) -> Self {
+        Self { map: HashMap::new(), clock: std::cell::Cell::new(0), total: 0, budget }
+    }
+
+    fn tick(&self) -> u64 {
+        let next = self.clock.get() + 1;
+        self.clock.set(next);
+        next
+    }
+
+    fn contains(&self, id: i64) -> bool {
+        self.map.contains_key(&id)
+    }
+
+    fn pending_count(&self) -> usize {
+        self.map.values().filter(|e| e.tex.is_none()).count()
+    }
+
+    fn has_pending(&self) -> bool {
+        self.map.values().any(|e| e.tex.is_none())
+    }
+
+    fn insert_pending(&mut self, id: i64) {
+        let now = self.tick();
+        if let Some(old) = self.map.insert(id, CoverEntry { tex: None, weight: 0, last: std::cell::Cell::new(now) }) {
+            self.total = self.total.saturating_sub(old.weight);
+        }
+    }
+
+    fn insert_loaded(&mut self, id: i64, tex: T, weight: u64) {
+        let now = self.tick();
+        if let Some(old) = self.map.insert(id, CoverEntry { tex: Some(tex), weight, last: std::cell::Cell::new(now) }) {
+            self.total = self.total.saturating_sub(old.weight);
+        }
+        self.total += weight;
+        while self.total > self.budget {
+            let victim = self
+                .map
+                .iter()
+                .filter(|(k, e)| **k != id && e.tex.is_some())
+                .min_by_key(|(_, e)| e.last.get())
+                .map(|(k, _)| *k);
+            let Some(victim) = victim else { break };
+            if let Some(removed) = self.map.remove(&victim) {
+                self.total = self.total.saturating_sub(removed.weight);
+            }
+        }
+    }
+
+    fn remove(&mut self, id: i64) {
+        if let Some(removed) = self.map.remove(&id) {
+            self.total = self.total.saturating_sub(removed.weight);
+        }
+    }
+
+    fn get(&self, id: i64) -> Option<&T> {
+        let e = self.map.get(&id)?;
+        e.last.set(self.tick());
+        e.tex.as_ref()
+    }
+}
+
 struct ExternalSession {
     child: std::process::Child,
     title: String,
@@ -256,7 +334,7 @@ struct App {
     catalog_error: Option<String>,
     catalog_rx: Option<Receiver<Msg>>,
     catalog_letter: Option<char>,
-    covers: HashMap<i64, Option<egui::TextureHandle>>,
+    covers: CoverCache<egui::TextureHandle>,
     cover_failed: HashSet<i64>,
     cover_tx: std::sync::mpsc::Sender<(i64, Option<Vec<u8>>)>,
     cover_rx: Receiver<(i64, Option<Vec<u8>>)>,
@@ -382,7 +460,7 @@ impl App {
             catalog_error: None,
             catalog_rx: None,
             catalog_letter: None,
-            covers: HashMap::new(),
+            covers: CoverCache::new(COVER_BUDGET),
             cover_failed: HashSet::new(),
             cover_tx,
             cover_rx,
@@ -740,16 +818,15 @@ impl App {
 
     fn ensure_cover(&mut self, entry: &catalog::Entry) {
         if entry.image.is_empty()
-            || self.covers.contains_key(&entry.id)
+            || self.covers.contains(entry.id)
             || self.cover_failed.contains(&entry.id)
         {
             return;
         }
-        let pending = self.covers.values().filter(|v| v.is_none()).count();
-        if pending >= 4 {
+        if self.covers.pending_count() >= 4 {
             return;
         }
-        self.covers.insert(entry.id, None);
+        self.covers.insert_pending(entry.id);
         let tx = self.cover_tx.clone();
         let id = entry.id;
         let url = entry.image.clone();
@@ -776,15 +853,17 @@ impl App {
         while let Ok((id, bytes)) = self.cover_rx.try_recv() {
             match bytes.and_then(|b| decode_cover(ctx, &b, id)) {
                 Some(tex) => {
-                    self.covers.insert(id, Some(tex));
+                    let [w, h] = tex.size();
+                    let weight = (w as u64) * (h as u64) * 4;
+                    self.covers.insert_loaded(id, tex, weight);
                 }
                 None => {
-                    self.covers.remove(&id);
+                    self.covers.remove(id);
                     self.cover_failed.insert(id);
                 }
             }
         }
-        if self.covers.values().any(|v| v.is_none()) {
+        if self.covers.has_pending() {
             ctx.request_repaint_after(std::time::Duration::from_millis(240));
         }
     }
@@ -2790,7 +2869,7 @@ impl App {
         let cover_tex = local
             .as_ref()
             .and_then(|n| self.pl_custom.as_ref().filter(|(k, _)| k == n).and_then(|(_, t)| t.as_ref()))
-            .or_else(|| chosen.as_ref().and_then(|e| self.covers.get(&e.id)).and_then(|t| t.as_ref()))
+            .or_else(|| chosen.as_ref().and_then(|e| self.covers.get(e.id)))
             .cloned();
         match &cover_tex {
             Some(tex) => draw_cover(p, tex, mosaic.shrink(4.0)),
@@ -2935,7 +3014,7 @@ impl App {
                 self.ensure_cover(e);
             }
             let thumb = Rect::from_min_size(pos2(row.left() + 34.0, row.top() + 10.0), vec2(64.0, 36.0));
-            match row_entry.as_ref().and_then(|e| self.covers.get(&e.id)).and_then(|t| t.as_ref()) {
+            match row_entry.as_ref().and_then(|e| self.covers.get(e.id)) {
                 Some(tex) => draw_cover(p, tex, thumb),
                 None => {
                     p.rect_filled(thumb, CornerRadius::same(4), SURFACE());
@@ -3050,7 +3129,7 @@ impl App {
                 p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
             }
             let thumb = Rect::from_min_size(pos2(row.left() + 4.0, row.top() + 4.0), vec2(28.0, 32.0));
-            match self.covers.get(&e.id).and_then(|t| t.as_ref()) {
+            match self.covers.get(e.id) {
                 Some(tex) => draw_cover(p, tex, thumb),
                 None => {
                     p.rect_filled(thumb, CornerRadius::same(4), SURFACE_ELEVATED());
@@ -3595,7 +3674,7 @@ impl App {
                 StrokeKind::Inside,
             );
             let cover = Rect::from_min_size(card.min, vec2(card_w, cover_h));
-            match self.covers.get(&entry.id).and_then(|c| c.as_ref()) {
+            match self.covers.get(entry.id) {
                 Some(tex) => draw_cover(cp, tex, cover),
                 None => {
                     cp.rect_filled(cover, CornerRadius { nw: RADIUS_CARD, ne: RADIUS_CARD, sw: 0, se: 0 }, SURFACE_ELEVATED());
@@ -7840,5 +7919,18 @@ mod tests {
         job.record_progress(210_000_000, 500_000_000, t1);
         assert!((job.speed_bps - 10_000_000.0).abs() < 1.0, "got {}", job.speed_bps);
         assert_eq!(format_speed(10_485_760.0), "10.0 MB/s (83.9 Mbps)");
+    }
+
+    #[test]
+    fn cover_cache_evicts_lru_above_budget() {
+        let mut cache = CoverCache::new(100);
+        cache.insert_loaded(1, "a", 40);
+        cache.insert_loaded(2, "b", 40);
+        assert_eq!(cache.get(1), Some(&"a"));
+        // Inserir 40 passa de 100 -> deve evictar id 2 (menos recentemente usado), mantendo 1 e 3.
+        cache.insert_loaded(3, "c", 40);
+        assert_eq!(cache.get(1), Some(&"a"));
+        assert_eq!(cache.get(2), None);
+        assert_eq!(cache.get(3), Some(&"c"));
     }
 }
