@@ -1,0 +1,17 @@
+name: Security Audit
+
+on:
+  schedule:
+    # Verifica vulnerabilidades do RustSec a cada 2 dias (12:00 UTC).
+    - cron: '0 12 */2 * *'
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          lockfile: desktopApp/Cargo.lock
