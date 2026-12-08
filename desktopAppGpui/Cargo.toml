@@ -19,6 +19,5 @@ rand = "0.9"
 sha2 = "0.10"
 smallvec = "1"
 url = "2.5.9"
-webbrowser = { version = "1.2.2", features = ["hardened"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 discordipc = "0.1.2"

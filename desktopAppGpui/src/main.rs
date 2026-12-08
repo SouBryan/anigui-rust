@@ -671,9 +671,10 @@ impl AppView {
         if self.covers.contains(entry.id) || self.covers.pending_count() >= 6 {
             return;
         }
-        let Some(url) = entry.cover.clone() else {
+        if entry.image.is_empty() {
             return;
-        };
+        }
+        let url = entry.image.clone();
         let id = entry.id;
         self.covers.insert_pending(id);
         let tx = self.tx.clone();
@@ -716,7 +717,14 @@ impl AppView {
     fn enqueue_file(&mut self, file: &FileInfo, cx: &mut Context<Self>) {
         let remote = media::join_path(&self.current_path, &file.name);
         let dir = PathBuf::from(&self.settings.download_dir);
-        if downloads::enqueue_download(&self.jobs, remote, file.name.clone(), &dir, file.size).is_some() {
+        let added = self
+            .jobs
+            .lock()
+            .map(|mut g| {
+                downloads::enqueue_download(&mut g, &dir, remote, file.name.clone(), file.size)
+            })
+            .unwrap_or(false);
+        if added {
             self.show_transfers = true;
             self.status_toast = Some(format!("Adicionado à fila: {}", file.name));
         } else {
