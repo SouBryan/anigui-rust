@@ -1,0 +1,86 @@
+name: gpui-check
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            arch: x64
+          - target: aarch64-pc-windows-msvc
+            arch: arm64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gpuiSpike
+          key: gpui-${{ matrix.arch }}
+      - name: Cross tools ARM64
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $root = & $vswhere -latest -products * -property installationPath
+          $msvc = Get-ChildItem "$root\VC\Tools\MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $bin = Join-Path $msvc.FullName "bin\Hostx64\arm64"
+          if (-not (Test-Path "$bin\cl.exe")) { throw "cl.exe arm64 nao encontrado em $bin" }
+          Add-Content $env:GITHUB_PATH $bin
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }} --manifest-path gpuiSpike/Cargo.toml
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x64
+          - runner: ubuntu-22.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gpuiSpike
+          key: gpui-${{ matrix.arch }}
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxi-dev libxcursor-dev \
+            libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev pkg-config
+      - name: Build
+        run: cargo build --release --manifest-path gpuiSpike/Cargo.toml
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x64
+          - runner: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gpuiSpike
+          key: gpui-${{ matrix.arch }}
+      - name: Build
+        run: cargo build --release --manifest-path gpuiSpike/Cargo.toml
