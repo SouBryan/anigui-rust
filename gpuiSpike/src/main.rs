@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    App, Application, Bounds, Context, ImageSource, RenderImage, SharedString,
+    App, Bounds, Context, ImageSource, RenderImage, SharedString,
     Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, size,
 };
 use smallvec::smallvec;
@@ -378,7 +378,7 @@ impl Render for SpikeView {
 
 fn main() {
     let media = std::env::args().nth(1);
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1100.0), px(700.0)), cx);
         let mpv_res = media.as_deref().map(MpvHandle::open);
         let (mpv, status) = match mpv_res {

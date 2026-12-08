@@ -5,7 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-gpui = "0.2.2"
+gpui = { git = "https://github.com/zed-industries/zed", rev = "9c4be0217f90527a842a388200f8ef0bd88dacdd" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "9c4be0217f90527a842a388200f8ef0bd88dacdd" }
 image = { version = "0.25", default-features = false }
 libloading = "0.8"
 smallvec = "1"
