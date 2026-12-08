@@ -1,6 +1,7 @@
-//! AniGUI Desktop (GPUI) — v0.7.0-dev.2
-//! Shell principal 1:1 com DESIGN.md (Anitsu Dark/Light) e DESIGN-TWICESTANS.md (Twice Stans),
-//! reutilizando os módulos puros de `desktopApp/src/`.
+//! AniGUI Desktop (GPUI) — v0.7.0-dev.3
+//! Layout 2 painéis fiel ao desktopApp (`browser_panel` + `transfer_panel`) com visual 1:1
+//! de DESIGN.md (Anitsu Dark/Light) e DESIGN-TWICESTANS.md (Twice Stans),
+//! player libmpv embutido, fila de downloads, CoverCache + catálogo e leitor .cbz.
 
 #![cfg_attr(all(not(debug_assertions), not(test)), windows_subsystem = "windows")]
 
@@ -44,24 +45,28 @@ pub fn downloads_dir() -> std::path::PathBuf {
     base.join("AniGUI")
 }
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use anitsu::{DirectoryListing, FileInfo, SearchResponse};
 use gpui::{
     App, AsyncApp, Bounds, Context, FocusHandle, ImageSource, KeyDownEvent, RenderImage,
     SharedString, WeakEntity, Window, WindowBounds, WindowOptions, div, img, prelude::*, px,
-    rgb, size,
+    rgb, rgba, size,
 };
+use image::Frame;
 use serde_json::Value;
+use smallvec::smallvec;
 use theme::{Palette, ThemeMode};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NavSection {
     Browse,
+    Catalog,
     Favorites,
-    Settings,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,6 +93,25 @@ enum Msg {
     SessionExpired(String),
     Failed(String),
     Searched(Result<SearchResponse, String>),
+    CatalogReady(Vec<catalog::Entry>),
+    CatalogFailed(String),
+    CoverReady {
+        id: i64,
+        image: Option<Arc<RenderImage>>,
+        weight: u64,
+    },
+    ReaderReady {
+        remote: String,
+        title: String,
+        path: PathBuf,
+        pages: Vec<String>,
+        first_page: Arc<RenderImage>,
+    },
+    ReaderPage {
+        index: usize,
+        image: Arc<RenderImage>,
+    },
+    ReaderFailed(String),
 }
 
 fn client_for(session: &mut Value) -> Result<anitsu::Client, String> {
@@ -137,6 +161,26 @@ fn stream_url_for(remote: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
+fn decode_render_image(bytes: &[u8]) -> Option<(Arc<RenderImage>, u64)> {
+    let dyn_img = image::load_from_memory(bytes).ok()?;
+    let mut rgba = dyn_img.into_rgba8();
+    // GPUI espera BGRA8 em RenderImage.
+    for px_chunk in rgba.chunks_exact_mut(4) {
+        px_chunk.swap(0, 2);
+    }
+    let weight = rgba.as_raw().len() as u64;
+    let frame = Frame::new(rgba);
+    Some((Arc::new(RenderImage::new(smallvec![frame])), weight))
+}
+
+fn rgba_to_render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
+    for px_chunk in rgba.chunks_exact_mut(4) {
+        px_chunk.swap(0, 2);
+    }
+    let frame = Frame::new(rgba);
+    Arc::new(RenderImage::new(smallvec![frame]))
+}
+
 struct PlayerSession {
     mpv: player::MpvPlayer,
     remote: String,
@@ -156,6 +200,15 @@ struct PlayerSession {
     tick_count: u32,
 }
 
+struct ReaderSession {
+    remote: String,
+    title: String,
+    path: PathBuf,
+    pages: Vec<String>,
+    index: usize,
+    image: Option<Arc<RenderImage>>,
+}
+
 struct AppView {
     phase: Phase,
     nav: NavSection,
@@ -170,10 +223,18 @@ struct AppView {
     search_query: String,
     search_focus: FocusHandle,
     search_results: Option<SearchResponse>,
-    search_busy: bool,
     favorites: Vec<String>,
+    catalog: Vec<catalog::Entry>,
+    catalog_busy: bool,
+    covers: downloads::CoverCache<Arc<RenderImage>>,
+    jobs: downloads::Jobs,
+    gate: downloads::Gate,
+    show_transfers: bool,
+    show_settings_modal: bool,
     player: Option<PlayerSession>,
     player_focus: FocusHandle,
+    reader: Option<ReaderSession>,
+    reader_focus: FocusHandle,
     external_streams: Vec<external::Stream>,
     status_toast: Option<String>,
     tx: Sender<Msg>,
@@ -186,6 +247,12 @@ impl AppView {
         let mode = ThemeMode::parse(&loaded_settings.theme);
         let palette = Palette::for_mode(mode);
         let favorites = downloads::load_favorites();
+        let dl_dir = PathBuf::from(&loaded_settings.download_dir);
+        let initial_jobs = downloads::load_queue(&dl_dir);
+        let jobs = Arc::new(Mutex::new(initial_jobs));
+        let gate = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let cached_catalog = catalog::load_cache(catalog::CACHE_SECS).unwrap_or_default();
+
         let (tx, rx) = channel();
         let mut presence = presence::Presence::start();
         if !loaded_settings.discord_presence {
@@ -206,10 +273,18 @@ impl AppView {
             search_query: String::new(),
             search_focus: cx.focus_handle(),
             search_results: None,
-            search_busy: false,
             favorites,
+            catalog: cached_catalog,
+            catalog_busy: false,
+            covers: downloads::CoverCache::new(downloads::COVER_BUDGET),
+            jobs,
+            gate,
+            show_transfers: true,
+            show_settings_modal: false,
             player: None,
             player_focus: cx.focus_handle(),
+            reader: None,
+            reader_focus: cx.focus_handle(),
             external_streams: Vec::new(),
             status_toast: None,
             tx,
@@ -231,7 +306,8 @@ impl AppView {
                     .update(cx, |view, cx| {
                         let msg_changed = view.poll_messages();
                         let player_changed = view.poll_player();
-                        if msg_changed || player_changed {
+                        let dl_changed = view.pump_downloads();
+                        if msg_changed || player_changed || dl_changed {
                             cx.notify();
                         }
                     })
@@ -284,16 +360,57 @@ impl AppView {
                                 self.phase = Phase::Ready;
                             }
                         }
-                        Msg::Searched(res) => {
-                            self.search_busy = false;
-                            match res {
-                                Ok(resp) => {
-                                    self.search_results = Some(resp);
-                                }
-                                Err(err) => {
-                                    self.status_toast = Some(format!("Erro na busca: {err}"));
+                        Msg::Searched(res) => match res {
+                            Ok(resp) => {
+                                self.search_results = Some(resp);
+                                self.sync_presence();
+                            }
+                            Err(err) => {
+                                self.status_toast = Some(format!("Erro na busca: {err}"));
+                            }
+                        },
+                        Msg::CatalogReady(entries) => {
+                            self.catalog_busy = false;
+                            self.catalog = entries;
+                        }
+                        Msg::CatalogFailed(err) => {
+                            self.catalog_busy = false;
+                            self.status_toast = Some(format!("Catálogo: {err}"));
+                        }
+                        Msg::CoverReady { id, image, weight } => {
+                            if let Some(img) = image {
+                                self.covers.insert_loaded(id, img, weight);
+                            } else {
+                                self.covers.remove(id);
+                            }
+                        }
+                        Msg::ReaderReady {
+                            remote,
+                            title,
+                            path,
+                            pages,
+                            first_page,
+                        } => {
+                            self.status_toast = None;
+                            self.reader = Some(ReaderSession {
+                                remote,
+                                title,
+                                path,
+                                pages,
+                                index: 0,
+                                image: Some(first_page),
+                            });
+                            self.sync_presence();
+                        }
+                        Msg::ReaderPage { index, image } => {
+                            if let Some(r) = &mut self.reader {
+                                if r.index == index {
+                                    r.image = Some(image);
                                 }
                             }
+                        }
+                        Msg::ReaderFailed(err) => {
+                            self.status_toast = Some(format!("Leitor .cbz: {err}"));
                         }
                     }
                 }
@@ -302,6 +419,80 @@ impl AppView {
             }
         }
         changed
+    }
+
+    fn pump_downloads(&mut self) -> bool {
+        let Some(mut session) = self.session.clone() else {
+            return false;
+        };
+        let max_conc = self.settings.concurrency.max(1) as usize;
+        let threads = self.settings.threads.max(1);
+        let mut to_start: Vec<(u64, String, PathBuf, Arc<std::sync::atomic::AtomicBool>, Arc<std::sync::atomic::AtomicBool>)> = Vec::new();
+        let mut any_running = false;
+
+        if let Ok(mut guard) = self.jobs.lock() {
+            let active_count = guard.iter().filter(|j| j.started && !j.finished && !j.cancelled).count();
+            any_running = active_count > 0;
+            let mut slots = max_conc.saturating_sub(active_count);
+            for job in guard.iter_mut() {
+                if slots == 0 {
+                    break;
+                }
+                if !job.started && !job.finished && !job.cancelled && !job.pause.load(Ordering::Relaxed) {
+                    job.started = true;
+                    job.waiting = true;
+                    slots -= 1;
+                    to_start.push((
+                        job.id,
+                        job.remote.clone(),
+                        job.dest.clone(),
+                        job.cancel.clone(),
+                        job.pause.clone(),
+                    ));
+                }
+            }
+        }
+
+        for (id, remote, dest, cancel, pause) in to_start {
+            let jobs = self.jobs.clone();
+            let gate = self.gate.clone();
+            let mut sess = session.clone();
+            std::thread::spawn(move || {
+                downloads::acquire(&gate, max_conc);
+                if let Ok(mut g) = jobs.lock() {
+                    if let Some(j) = downloads::find_job_mut(&mut g, id) {
+                        j.waiting = false;
+                        j.reset_speed();
+                    }
+                }
+                let res = match client_for(&mut sess) {
+                    Ok(client) => {
+                        if let Some(parent) = dest.parent() {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                        let mut on_prog = |done: u64, total: u64| {
+                            if let Ok(mut g) = jobs.lock() {
+                                downloads::apply_job_progress(&mut g, id, done, total);
+                            }
+                        };
+                        let r = if threads > 1 {
+                            client.download_parallel(&remote, &dest, threads, &mut on_prog, &cancel, &pause)
+                        } else {
+                            client.download(&remote, &dest, &mut on_prog, &cancel, &pause)
+                        };
+                        r.map(|_| ()).map_err(|e| e.to_string())
+                    }
+                    Err(e) => Err(e),
+                };
+                if let Ok(mut g) = jobs.lock() {
+                    downloads::finish_job(&mut g, id, res);
+                }
+                downloads::release(&gate);
+            });
+            any_running = true;
+        }
+        let _ = &mut session;
+        any_running
     }
 
     fn spawn_restore(&self) {
@@ -378,6 +569,7 @@ impl AppView {
     fn logout(&mut self, cx: &mut Context<Self>) {
         vault::clear();
         self.player = None;
+        self.reader = None;
         self.external_streams.clear();
         self.session = None;
         self.listing = None;
@@ -395,14 +587,30 @@ impl AppView {
     }
 
     fn navigate_back(&mut self, cx: &mut Context<Self>) {
-        if let Some(history::Spot::Folder(path)) = self.history.back() {
-            self.load_folder(path, cx);
+        if let Some(spot) = self.history.back() {
+            match spot {
+                history::Spot::Folder(path) => self.load_folder(path, cx),
+                history::Spot::Catalog => {
+                    self.nav = NavSection::Catalog;
+                    self.ensure_catalog(cx);
+                    cx.notify();
+                }
+                _ => {}
+            }
         }
     }
 
     fn navigate_forward(&mut self, cx: &mut Context<Self>) {
-        if let Some(history::Spot::Folder(path)) = self.history.forward() {
-            self.load_folder(path, cx);
+        if let Some(spot) = self.history.forward() {
+            match spot {
+                history::Spot::Folder(path) => self.load_folder(path, cx),
+                history::Spot::Catalog => {
+                    self.nav = NavSection::Catalog;
+                    self.ensure_catalog(cx);
+                    cx.notify();
+                }
+                _ => {}
+            }
         }
     }
 
@@ -439,6 +647,49 @@ impl AppView {
         });
     }
 
+    fn ensure_catalog(&mut self, cx: &mut Context<Self>) {
+        if !self.catalog.is_empty() || self.catalog_busy {
+            return;
+        }
+        self.catalog_busy = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let mut noop = |_: usize, _: usize| {};
+            match catalog::fetch(&mut noop) {
+                Ok(entries) => {
+                    let _ = tx.send(Msg::CatalogReady(entries));
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::CatalogFailed(e));
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    fn request_cover(&mut self, entry: &catalog::Entry) {
+        if self.covers.contains(entry.id) || self.covers.pending_count() >= 6 {
+            return;
+        }
+        let Some(url) = entry.cover.clone() else {
+            return;
+        };
+        let id = entry.id;
+        self.covers.insert_pending(id);
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let res = reqwest::blocking::get(&url)
+                .ok()
+                .and_then(|r| r.bytes().ok())
+                .and_then(|b| decode_render_image(&b));
+            let (image, weight) = match res {
+                Some((img, w)) => (Some(img), w),
+                None => (None, 0),
+            };
+            let _ = tx.send(Msg::CoverReady { id, image, weight });
+        });
+    }
+
     fn run_search(&mut self, cx: &mut Context<Self>) {
         let query = self.search_query.trim().to_owned();
         if query.is_empty() {
@@ -450,7 +701,6 @@ impl AppView {
             return;
         };
         self.nav = NavSection::Browse;
-        self.search_busy = true;
         cx.notify();
 
         let tx = self.tx.clone();
@@ -461,6 +711,18 @@ impl AppView {
             };
             let _ = tx.send(Msg::Searched(res));
         });
+    }
+
+    fn enqueue_file(&mut self, file: &FileInfo, cx: &mut Context<Self>) {
+        let remote = media::join_path(&self.current_path, &file.name);
+        let dir = PathBuf::from(&self.settings.download_dir);
+        if downloads::enqueue_download(&self.jobs, remote, file.name.clone(), &dir, file.size).is_some() {
+            self.show_transfers = true;
+            self.status_toast = Some(format!("Adicionado à fila: {}", file.name));
+        } else {
+            self.status_toast = Some(format!("Já está na fila: {}", file.name));
+        }
+        cx.notify();
     }
 
     fn cycle_theme(&mut self, cx: &mut Context<Self>) {
@@ -499,9 +761,7 @@ impl AppView {
                 }
                 cx.notify();
             }
-            "enter" => {
-                self.run_search(cx);
-            }
+            "enter" => self.run_search(cx),
             "escape" => {
                 self.search_query.clear();
                 self.search_results = None;
@@ -523,8 +783,17 @@ impl AppView {
             self.presence.update(presence::State::Disabled);
             return;
         }
+        if let Some(r) = &self.reader {
+            self.presence.update(presence::State::Reading {
+                title: r.title.clone(),
+                page: r.index + 1,
+                pages: r.pages.len().max(1),
+            });
+            return;
+        }
         if let Some(p) = &self.player {
-            let info = presence::resolve_media(Some(&p.remote), &p.title, None);
+            let cat = (!self.catalog.is_empty()).then_some(self.catalog.as_slice());
+            let info = presence::resolve_media(Some(&p.remote), &p.title, cat);
             let (start, end) = if !p.paused && p.duration > 0.0 {
                 let now = presence::now();
                 let start = now - p.time_pos.max(0.0) as i64;
@@ -548,6 +817,9 @@ impl AppView {
         } else if self.search_results.is_some() {
             self.presence
                 .update(presence::State::Idle(presence::IdleArea::Busca));
+        } else if self.nav == NavSection::Catalog {
+            self.presence
+                .update(presence::State::Idle(presence::IdleArea::Catalogo));
         } else {
             self.presence
                 .update(presence::State::Idle(presence::IdleArea::Acervo));
@@ -611,14 +883,13 @@ impl AppView {
         changed
     }
 
-    fn open_file_preview(&mut self, file: &FileInfo, cx: &mut Context<Self>) {
+    fn open_file_item(&mut self, file: &FileInfo, cx: &mut Context<Self>) {
+        if media::ext_of(&file.name) == "cbz" {
+            self.open_cbz(file, cx);
+            return;
+        }
         if !media::is_media(&file.name) {
-            self.status_toast = Some(format!(
-                "Arquivo {} ({}) — suporte a .cbz e downloads chega na v0.7.0-dev.3",
-                file.name,
-                media::format_size(file.size)
-            ));
-            cx.notify();
+            self.enqueue_file(file, cx);
             return;
         }
 
@@ -633,12 +904,112 @@ impl AppView {
                     .collect()
             })
             .unwrap_or_else(|| vec![file.clone()]);
-        let queue_pos = queue
-            .iter()
-            .position(|f| f.name == file.name)
-            .unwrap_or(0);
-
+        let queue_pos = queue.iter().position(|f| f.name == file.name).unwrap_or(0);
         self.open_from_queue(queue, queue_pos, cx);
+    }
+
+    fn open_cbz(&mut self, file: &FileInfo, cx: &mut Context<Self>) {
+        let Some(mut session) = self.session.clone() else {
+            return;
+        };
+        let remote = media::join_path(&self.current_path, &file.name);
+        let title = file.name.clone();
+        self.status_toast = Some(format!("Abrindo mangá: {}...", title));
+        cx.notify();
+
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let cache_path = media::reader_cache_file(&remote, &title);
+            if !cache_path.exists() {
+                if let Some(parent) = cache_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let pause = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let mut noop = |_: u64, _: u64| {};
+                match client_for(&mut session) {
+                    Ok(client) => {
+                        if let Err(e) = client.download(&remote, &cache_path, &mut noop, &cancel, &pause) {
+                            let _ = tx.send(Msg::ReaderFailed(e.to_string()));
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Msg::ReaderFailed(e));
+                        return;
+                    }
+                }
+            }
+            match media::cbz_pages(&cache_path) {
+                Ok(pages) if !pages.is_empty() => match media::cbz_page(&cache_path, &pages[0]) {
+                    Ok(rgba) => {
+                        let _ = tx.send(Msg::ReaderReady {
+                            remote,
+                            title,
+                            path: cache_path,
+                            pages,
+                            first_page: rgba_to_render_image(rgba),
+                        });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Msg::ReaderFailed(e));
+                    }
+                },
+                Ok(_) => {
+                    let _ = tx.send(Msg::ReaderFailed("Nenhuma página encontrada no .cbz".into()));
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::ReaderFailed(e));
+                }
+            }
+        });
+    }
+
+    fn reader_goto(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(r) = &mut self.reader else {
+            return;
+        };
+        if index >= r.pages.len() {
+            return;
+        }
+        r.index = index;
+        let path = r.path.clone();
+        let page_name = r.pages[index].clone();
+        self.sync_presence();
+        cx.notify();
+
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            if let Ok(rgba) = media::cbz_page(&path, &page_name) {
+                let _ = tx.send(Msg::ReaderPage {
+                    index,
+                    image: rgba_to_render_image(rgba),
+                });
+            }
+        });
+    }
+
+    fn close_reader(&mut self, cx: &mut Context<Self>) {
+        self.reader = None;
+        self.sync_presence();
+        cx.notify();
+    }
+
+    fn handle_reader_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(r) = &self.reader else {
+            return;
+        };
+        let idx = r.index;
+        match event.keystroke.key.as_str() {
+            "escape" => self.close_reader(cx),
+            "left" => {
+                if idx > 0 {
+                    self.reader_goto(idx - 1, cx);
+                }
+            }
+            "right" => self.reader_goto(idx + 1, cx),
+            _ => {}
+        }
     }
 
     fn open_from_queue(&mut self, queue: Vec<FileInfo>, queue_pos: usize, cx: &mut Context<Self>) {
@@ -816,7 +1187,7 @@ impl AppView {
         cx.notify();
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_browser_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let is_ready = matches!(self.phase, Phase::Ready);
         let user_label: SharedString = self
@@ -827,31 +1198,24 @@ impl AppView {
             .into();
 
         div()
-            .h(px(64.0))
+            .h(px(60.0))
             .w_full()
-            .px_5()
+            .px_4()
             .flex()
             .items_center()
             .justify_between()
-            .gap_4()
-            .bg(p.surface)
+            .gap_3()
             .border_b_1()
             .border_color(p.border)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
+                    .child(div().w(px(10.0)).h(px(10.0)).rounded_full().bg(p.primary))
                     .child(
                         div()
-                            .w(px(10.0))
-                            .h(px(10.0))
-                            .rounded_full()
-                            .bg(p.primary),
-                    )
-                    .child(
-                        div()
-                            .text_lg()
+                            .text_base()
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(p.fg_bright)
                             .child("AniGUI"),
@@ -865,100 +1229,191 @@ impl AppView {
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.primary)
-                            .child("v0.7.0-dev.2"),
+                            .child("v0.7.0-dev.3"),
                     ),
             )
             .child(
-                div()
-                    .flex_1()
-                    .max_w(px(460.0))
-                    .child(if is_ready {
-                        let query_empty = self.search_query.is_empty();
-                        let search_text: SharedString = if query_empty {
-                            "Buscar animes, pastas ou episódios... (Enter)".into()
-                        } else {
-                            self.search_query.clone().into()
-                        };
-                        div()
-                            .id("search-box")
-                            .track_focus(&self.search_focus)
-                            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                                this.handle_search_key(ev, cx);
-                            }))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.search_focus.focus(window, cx);
-                            }))
-                            .h(px(38.0))
-                            .px_4()
-                            .rounded_full()
-                            .bg(p.bg)
-                            .border_1()
-                            .border_color(p.border)
-                            .hover(|s| s.border_color(p.border_hover))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .cursor_text()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(if query_empty { p.fg_muted } else { p.fg_bright })
-                                    .truncate()
-                                    .child(search_text),
-                            )
-                            .when(!query_empty, |el| {
-                                el.child(
-                                    div()
-                                        .id("clear-search")
-                                        .px_2()
-                                        .py(px(2.0))
-                                        .rounded_full()
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(p.surface_hover))
-                                        .text_xs()
-                                        .text_color(p.fg_muted)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.search_query.clear();
-                                            this.search_results = None;
-                                            cx.notify();
-                                        }))
-                                        .child("×"),
-                                )
-                            })
-                            .into_any_element()
+                div().flex_1().max_w(px(420.0)).child(if is_ready {
+                    let query_empty = self.search_query.is_empty();
+                    let search_text: SharedString = if query_empty {
+                        "Buscar na nuvem... (Enter)".into()
                     } else {
-                        div().into_any_element()
-                    }),
+                        self.search_query.clone().into()
+                    };
+                    div()
+                        .id("search-box")
+                        .track_focus(&self.search_focus)
+                        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                            this.handle_search_key(ev, cx);
+                        }))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.search_focus.focus(window, cx);
+                        }))
+                        .h(px(34.0))
+                        .px_3()
+                        .rounded_lg()
+                        .bg(p.bg)
+                        .border_1()
+                        .border_color(p.border)
+                        .hover(|s| s.border_color(p.border_hover))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .cursor_text()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if query_empty { p.fg_muted } else { p.fg_bright })
+                                .truncate()
+                                .child(search_text),
+                        )
+                        .when(!query_empty, |el| {
+                            el.child(
+                                div()
+                                    .id("clear-search")
+                                    .px_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(p.fg_muted)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.search_query.clear();
+                                        this.search_results = None;
+                                        cx.notify();
+                                    }))
+                                    .child("×"),
+                            )
+                        })
+                        .into_any_element()
+                } else {
+                    div().into_any_element()
+                }),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
+                    .when(is_ready, |el| {
+                        el.child(
+                            div()
+                                .id("view-grid")
+                                .px_2()
+                                .py(px(5.0))
+                                .rounded_md()
+                                .cursor_pointer()
+                                .bg(if self.view_mode == ViewMode::Grid {
+                                    p.primary
+                                } else {
+                                    p.surface_elevated
+                                })
+                                .text_xs()
+                                .text_color(if self.view_mode == ViewMode::Grid {
+                                    p.primary_fg
+                                } else {
+                                    p.fg
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.view_mode = ViewMode::Grid;
+                                    cx.notify();
+                                }))
+                                .child("Grid"),
+                        )
+                        .child(
+                            div()
+                                .id("view-list")
+                                .px_2()
+                                .py(px(5.0))
+                                .rounded_md()
+                                .cursor_pointer()
+                                .bg(if self.view_mode == ViewMode::List {
+                                    p.primary
+                                } else {
+                                    p.surface_elevated
+                                })
+                                .text_xs()
+                                .text_color(if self.view_mode == ViewMode::List {
+                                    p.primary_fg
+                                } else {
+                                    p.fg
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.view_mode = ViewMode::List;
+                                    cx.notify();
+                                }))
+                                .child("Lista"),
+                        )
+                        .child(
+                            div()
+                                .id("toggle-transfers")
+                                .px_2()
+                                .py(px(5.0))
+                                .rounded_md()
+                                .cursor_pointer()
+                                .bg(if self.show_transfers {
+                                    p.primary_soft
+                                } else {
+                                    p.surface_elevated
+                                })
+                                .border_1()
+                                .border_color(if self.show_transfers {
+                                    p.primary
+                                } else {
+                                    p.border
+                                })
+                                .text_xs()
+                                .text_color(if self.show_transfers {
+                                    p.primary
+                                } else {
+                                    p.fg
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.show_transfers = !this.show_transfers;
+                                    cx.notify();
+                                }))
+                                .child("Fila"),
+                        )
+                    })
                     .child(
                         div()
                             .id("theme-toggle")
                             .px_3()
-                            .py(px(6.0))
-                            .rounded_full()
+                            .py(px(5.0))
+                            .rounded_md()
                             .bg(p.surface_elevated)
                             .border_1()
                             .border_color(p.border)
-                            .hover(|s| s.border_color(p.border_hover))
                             .cursor_pointer()
                             .text_xs()
-                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(p.fg)
                             .on_click(cx.listener(|this, _, _, cx| this.cycle_theme(cx)))
-                            .child(format!("Tema: {}", p.mode.label())),
+                            .child(p.mode.label()),
+                    )
+                    .child(
+                        div()
+                            .id("open-settings")
+                            .px_2()
+                            .py(px(5.0))
+                            .rounded_md()
+                            .bg(p.surface_elevated)
+                            .border_1()
+                            .border_color(p.border)
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(p.fg)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_settings_modal = !this.show_settings_modal;
+                                cx.notify();
+                            }))
+                            .child("Config"),
                     )
                     .when(is_ready, |el| {
                         el.child(
                             div()
-                                .px_3()
-                                .py(px(6.0))
-                                .rounded_full()
+                                .px_2()
+                                .py(px(5.0))
+                                .rounded_md()
                                 .bg(p.bg)
                                 .border_1()
                                 .border_color(p.border)
@@ -969,11 +1424,10 @@ impl AppView {
                         .child(
                             div()
                                 .id("logout-btn")
-                                .px_3()
-                                .py(px(6.0))
-                                .rounded_full()
+                                .px_2()
+                                .py(px(5.0))
+                                .rounded_md()
                                 .bg(p.primary_soft)
-                                .hover(|s| s.bg(p.primary).text_color(p.primary_fg))
                                 .cursor_pointer()
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -995,20 +1449,22 @@ impl AppView {
             div()
                 .id(id)
                 .px_3()
-                .py_2()
-                .rounded_xl()
+                .py(px(7.0))
+                .rounded_lg()
                 .cursor_pointer()
-                .bg(if active { p.primary_soft } else { gpui::transparent_black() })
-                .border_1()
-                .border_color(if active { p.primary } else { gpui::transparent_black() })
-                .hover(|s| {
-                    if active {
-                        s
-                    } else {
-                        s.bg(p.surface_hover)
-                    }
+                .bg(if active {
+                    p.primary_soft
+                } else {
+                    gpui::transparent_black()
                 })
-                .text_sm()
+                .border_1()
+                .border_color(if active {
+                    p.primary
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(|s| if active { s } else { s.bg(p.surface_hover) })
+                .text_xs()
                 .font_weight(if active {
                     gpui::FontWeight::SEMIBOLD
                 } else {
@@ -1017,33 +1473,61 @@ impl AppView {
                 .text_color(if active { p.primary } else { p.fg })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.nav = section;
+                    if section == NavSection::Catalog {
+                        this.history.push(history::Spot::Catalog);
+                        this.ensure_catalog(cx);
+                    }
+                    this.sync_presence();
                     cx.notify();
                 }))
                 .child(label)
         };
 
+        let mut fav_items = Vec::new();
+        for (i, fav) in self.favorites.iter().take(16).enumerate() {
+            let path = fav.clone();
+            let leaf: SharedString = fav
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(fav)
+                .to_owned()
+                .into();
+            fav_items.push(
+                div()
+                    .id(("side-fav", i))
+                    .px_2()
+                    .py(px(5.0))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .text_xs()
+                    .text_color(p.fg)
+                    .truncate()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.navigate_to(path.clone(), cx);
+                    }))
+                    .child(format!("★ {leaf}"))
+                    .into_any_element(),
+            );
+        }
+
         div()
-            .w(px(232.0))
+            .w(px(224.0))
             .h_full()
-            .p_4()
+            .p_3()
             .flex()
             .flex_col()
-            .gap_2()
-            .bg(p.surface)
+            .gap_1()
             .border_r_1()
             .border_color(p.border)
-            .child(nav_item("nav-browse", "Explorar Nuvem", NavSection::Browse, cx))
+            .child(nav_item("nav-browse", "Início / Pastas", NavSection::Browse, cx))
+            .child(nav_item("nav-catalog", "Catálogo (Capas)", NavSection::Catalog, cx))
             .child(nav_item("nav-favs", "Favoritos", NavSection::Favorites, cx))
-            .child(nav_item(
-                "nav-settings",
-                "Configurações",
-                NavSection::Settings,
-                cx,
-            ))
             .child(
                 div()
-                    .mt_4()
-                    .pt_4()
+                    .mt_3()
+                    .pt_3()
                     .border_t_1()
                     .border_color(p.border)
                     .flex()
@@ -1054,34 +1538,11 @@ impl AppView {
                             .px_2()
                             .pb_1()
                             .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(gpui::FontWeight::BOLD)
                             .text_color(p.fg_muted)
                             .child(format!("FAVORITOS ({})", self.favorites.len())),
                     )
-                    .children(self.favorites.iter().take(12).enumerate().map(|(i, fav)| {
-                        let path = fav.clone();
-                        let leaf: SharedString = fav
-                            .rsplit('/')
-                            .next()
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or(fav)
-                            .to_owned()
-                            .into();
-                        div()
-                            .id(("side-fav", i))
-                            .px_2()
-                            .py(px(5.0))
-                            .rounded_lg()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.surface_hover))
-                            .text_xs()
-                            .text_color(p.fg)
-                            .truncate()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.navigate_to(path.clone(), cx);
-                            }))
-                            .child(format!("★ {leaf}"))
-                    })),
+                    .children(fav_items),
             )
     }
 
@@ -1125,10 +1586,10 @@ impl AppView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(440.0))
+                    .max_w(px(420.0))
                     .p_8()
                     .rounded_2xl()
-                    .bg(p.surface)
+                    .bg(p.surface_elevated)
                     .border_1()
                     .border_color(p.border)
                     .flex()
@@ -1136,23 +1597,18 @@ impl AppView {
                     .gap_4()
                     .child(
                         div()
-                            .text_2xl()
+                            .text_xl()
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(p.fg_bright)
                             .child(title),
                     )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(p.fg_muted)
-                            .child(subtitle),
-                    )
+                    .child(div().text_sm().text_color(p.fg_muted).child(subtitle))
                     .when_some(err_text, |el, err| {
                         el.child(
                             div()
                                 .p_3()
                                 .rounded_xl()
-                                .bg(p.surface_elevated)
+                                .bg(p.bg)
                                 .border_1()
                                 .border_color(p.destructive)
                                 .text_xs()
@@ -1165,7 +1621,7 @@ impl AppView {
                             div()
                                 .id("discord-login-btn")
                                 .mt_2()
-                                .h(px(44.0))
+                                .h(px(42.0))
                                 .rounded_xl()
                                 .bg(p.primary)
                                 .hover(|s| s.bg(p.primary_hover))
@@ -1183,18 +1639,193 @@ impl AppView {
             )
     }
 
+    fn render_catalog(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        if self.catalog_busy && self.catalog.is_empty() {
+            return div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(p.fg_muted)
+                .child("Carregando catálogo e capas...")
+                .into_any_element();
+        }
+
+        let entries: Vec<catalog::Entry> = if self.search_query.trim().is_empty() {
+            self.catalog.iter().take(60).cloned().collect()
+        } else {
+            catalog::search(&self.catalog, &self.search_query)
+                .into_iter()
+                .take(60)
+                .cloned()
+                .collect()
+        };
+
+        for e in &entries {
+            if !self.covers.contains(e.id) {
+                self.request_cover(e);
+            }
+        }
+
+        let mut cards = Vec::with_capacity(entries.len());
+        for (i, entry) in entries.iter().enumerate() {
+            let folder = entry.folder();
+            let cover_img = self.covers.get(entry.id).cloned();
+            let title = if entry.title.is_empty() {
+                entry.name.clone()
+            } else {
+                entry.title.clone()
+            };
+            let (bg, fg, _, border) = p.folder_card_colors(i);
+            cards.push(
+                div()
+                    .id(("cat-card", i))
+                    .w(px(172.0))
+                    .p_3()
+                    .rounded_xl()
+                    .bg(bg)
+                    .border_1()
+                    .border_color(border)
+                    .hover(|s| s.border_color(p.primary))
+                    .cursor_pointer()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.navigate_to(folder.clone(), cx);
+                    }))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(210.0))
+                            .rounded_lg()
+                            .overflow_hidden()
+                            .bg(p.bg)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(if let Some(frame) = cover_img {
+                                img(ImageSource::Render(frame))
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Cover)
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .text_xs()
+                                    .text_color(p.fg_muted)
+                                    .child("Sem capa")
+                                    .into_any_element()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .line_clamp(2)
+                            .child(title),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .id("catalog-scroll")
+            .flex_1()
+            .h_full()
+            .p_4()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(p.fg_bright)
+                            .child(format!("Catálogo ({} séries)", self.catalog.len())),
+                    ),
+            )
+            .child(div().flex().flex_wrap().gap_3().children(cards))
+            .into_any_element()
+    }
+
     fn render_browse(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
 
         if let Some(search) = &self.search_results {
+            let mut rows = Vec::with_capacity(search.results.len());
+            for (i, r) in search.results.iter().enumerate() {
+                let target = r.path.clone();
+                let is_dir = r.kind.eq_ignore_ascii_case("directory")
+                    || r.kind.eq_ignore_ascii_case("dir");
+                rows.push(
+                    div()
+                        .id(("search-res", i))
+                        .px_4()
+                        .py_3()
+                        .rounded_xl()
+                        .bg(p.bg)
+                        .border_1()
+                        .border_color(p.border)
+                        .hover(|s| s.border_color(p.primary))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if is_dir {
+                                this.navigate_to(target.clone(), cx);
+                            } else {
+                                let parent = target
+                                    .rsplit_once('/')
+                                    .map(|(a, _)| a.to_owned())
+                                    .unwrap_or_default();
+                                this.navigate_to(parent, cx);
+                            }
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(p.fg_bright)
+                                        .child(r.name.clone()),
+                                )
+                                .child(div().text_xs().text_color(p.fg_muted).child(r.path.clone())),
+                        )
+                        .child(
+                            div()
+                                .px_2()
+                                .py(px(2.0))
+                                .rounded_md()
+                                .bg(p.primary_soft)
+                                .text_xs()
+                                .text_color(p.primary)
+                                .child(if is_dir { "Pasta" } else { "Arquivo" }),
+                        )
+                        .into_any_element(),
+                );
+            }
             return div()
                 .id("search-scroll")
                 .flex_1()
                 .h_full()
-                .p_6()
+                .p_4()
                 .flex()
                 .flex_col()
-                .gap_4()
+                .gap_3()
                 .overflow_y_scroll()
                 .child(
                     div()
@@ -1203,7 +1834,7 @@ impl AppView {
                         .justify_between()
                         .child(
                             div()
-                                .text_lg()
+                                .text_sm()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.fg_bright)
                                 .child(format!(
@@ -1216,9 +1847,9 @@ impl AppView {
                             div()
                                 .id("back-from-search")
                                 .px_3()
-                                .py(px(6.0))
-                                .rounded_full()
-                                .bg(p.surface)
+                                .py(px(5.0))
+                                .rounded_md()
+                                .bg(p.surface_elevated)
                                 .border_1()
                                 .border_color(p.border)
                                 .cursor_pointer()
@@ -1228,72 +1859,10 @@ impl AppView {
                                     this.search_results = None;
                                     cx.notify();
                                 }))
-                                .child("Voltar à pasta"),
+                                .child("Limpar busca"),
                         ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(search.results.iter().enumerate().map(|(i, r)| {
-                            let target = r.path.clone();
-                            let is_dir = r.kind.eq_ignore_ascii_case("directory")
-                                || r.kind.eq_ignore_ascii_case("dir");
-                            div()
-                                .id(("search-res", i))
-                                .px_4()
-                                .py_3()
-                                .rounded_xl()
-                                .bg(p.surface)
-                                .border_1()
-                                .border_color(p.border)
-                                .hover(|s| s.bg(p.surface_hover).border_color(p.border_hover))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if is_dir {
-                                        this.navigate_to(target.clone(), cx);
-                                    } else {
-                                        let parent = target
-                                            .rsplit_once('/')
-                                            .map(|(a, _)| a.to_owned())
-                                            .unwrap_or_default();
-                                        this.navigate_to(parent, cx);
-                                    }
-                                }))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(p.fg_bright)
-                                                .child(r.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(p.fg_muted)
-                                                .child(r.path.clone()),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .px_2()
-                                        .py(px(2.0))
-                                        .rounded_full()
-                                        .bg(p.primary_soft)
-                                        .text_xs()
-                                        .text_color(p.primary)
-                                        .child(if is_dir { "Pasta" } else { "Arquivo" }),
-                                )
-                        })),
-                )
+                .child(div().flex().flex_col().gap_2().children(rows))
                 .into_any_element();
         }
 
@@ -1312,11 +1881,7 @@ impl AppView {
 
         let mut crumbs: Vec<(String, String)> = vec![("Início".into(), String::new())];
         let mut acc = String::new();
-        for seg in self
-            .current_path
-            .split('/')
-            .filter(|s| !s.is_empty())
-        {
+        for seg in self.current_path.split('/').filter(|s| !s.is_empty()) {
             if !acc.is_empty() {
                 acc.push('/');
             }
@@ -1325,43 +1890,62 @@ impl AppView {
         }
 
         let parent_path = listing.parent.clone();
+        let mut crumb_els = Vec::with_capacity(crumbs.len());
+        for (i, (label, path)) in crumbs.into_iter().enumerate() {
+            crumb_els.push(
+                div()
+                    .id(("crumb", i))
+                    .px_2()
+                    .py(px(4.0))
+                    .rounded_md()
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .hover(|s| s.border_color(p.primary))
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(p.fg)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.navigate_to(path.clone(), cx);
+                    }))
+                    .child(label)
+                    .into_any_element(),
+            );
+        }
 
         div()
             .flex_1()
             .h_full()
-            .p_6()
+            .p_4()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_3()
+                    .gap_2()
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_1()
                             .flex_wrap()
                             .when(self.history.can_back(), |el| {
                                 el.child(
                                     div()
                                         .id("hist-back")
-                                        .px_3()
-                                        .py(px(5.0))
-                                        .rounded_full()
-                                        .bg(p.surface)
+                                        .px_2()
+                                        .py(px(4.0))
+                                        .rounded_md()
+                                        .bg(p.surface_elevated)
                                         .border_1()
                                         .border_color(p.border)
-                                        .hover(|s| s.border_color(p.border_hover))
                                         .cursor_pointer()
                                         .text_xs()
                                         .text_color(p.fg)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.navigate_back(cx);
-                                        }))
+                                        .on_click(cx.listener(|this, _, _, cx| this.navigate_back(cx)))
                                         .child("←"),
                                 )
                             })
@@ -1369,13 +1953,12 @@ impl AppView {
                                 el.child(
                                     div()
                                         .id("hist-fwd")
-                                        .px_3()
-                                        .py(px(5.0))
-                                        .rounded_full()
-                                        .bg(p.surface)
+                                        .px_2()
+                                        .py(px(4.0))
+                                        .rounded_md()
+                                        .bg(p.surface_elevated)
                                         .border_1()
                                         .border_color(p.border)
-                                        .hover(|s| s.border_color(p.border_hover))
                                         .cursor_pointer()
                                         .text_xs()
                                         .text_color(p.fg)
@@ -1389,113 +1972,28 @@ impl AppView {
                                 el.child(
                                     div()
                                         .id("nav-up")
-                                        .px_3()
-                                        .py(px(5.0))
-                                        .rounded_full()
-                                        .bg(p.surface)
+                                        .px_2()
+                                        .py(px(4.0))
+                                        .rounded_md()
+                                        .bg(p.surface_elevated)
                                         .border_1()
                                         .border_color(p.border)
-                                        .hover(|s| s.border_color(p.border_hover))
                                         .cursor_pointer()
                                         .text_xs()
                                         .text_color(p.fg)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.navigate_to(parent.clone(), cx);
                                         }))
-                                        .child("↑ Pasta acima"),
+                                        .child("↑"),
                                 )
                             })
-                            .children(crumbs.into_iter().enumerate().map(|(i, (label, path))| {
-                                div()
-                                    .id(("crumb", i))
-                                    .px_3()
-                                    .py(px(5.0))
-                                    .rounded_full()
-                                    .bg(p.surface)
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .hover(|s| s.border_color(p.primary))
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(p.fg)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.navigate_to(path.clone(), cx);
-                                    }))
-                                    .child(label)
-                            })),
+                            .children(crumb_els),
                     )
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.fg_muted)
-                                    .child(format!("{} itens", listing.files.len())),
-                            )
-                            .child(
-                                div()
-                                    .id("view-grid")
-                                    .px_3()
-                                    .py(px(5.0))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .bg(if self.view_mode == ViewMode::Grid {
-                                        p.primary_soft
-                                    } else {
-                                        p.surface
-                                    })
-                                    .border_1()
-                                    .border_color(if self.view_mode == ViewMode::Grid {
-                                        p.primary
-                                    } else {
-                                        p.border
-                                    })
-                                    .text_xs()
-                                    .text_color(if self.view_mode == ViewMode::Grid {
-                                        p.primary
-                                    } else {
-                                        p.fg
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.view_mode = ViewMode::Grid;
-                                        cx.notify();
-                                    }))
-                                    .child("Grid"),
-                            )
-                            .child(
-                                div()
-                                    .id("view-list")
-                                    .px_3()
-                                    .py(px(5.0))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .bg(if self.view_mode == ViewMode::List {
-                                        p.primary_soft
-                                    } else {
-                                        p.surface
-                                    })
-                                    .border_1()
-                                    .border_color(if self.view_mode == ViewMode::List {
-                                        p.primary
-                                    } else {
-                                        p.border
-                                    })
-                                    .text_xs()
-                                    .text_color(if self.view_mode == ViewMode::List {
-                                        p.primary
-                                    } else {
-                                        p.fg
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.view_mode = ViewMode::List;
-                                        cx.notify();
-                                    }))
-                                    .child("Lista"),
-                            ),
+                            .text_xs()
+                            .text_color(p.fg_muted)
+                            .child(format!("{} itens", listing.files.len())),
                     ),
             )
             .child(
@@ -1508,23 +2006,13 @@ impl AppView {
                         for (i, item) in listing.files.iter().enumerate() {
                             cards.push(self.render_grid_card(i, item, cx).into_any_element());
                         }
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_4()
-                            .children(cards)
-                            .into_any_element()
+                        div().flex().flex_wrap().gap_3().children(cards).into_any_element()
                     } else {
                         let mut rows = Vec::with_capacity(listing.files.len());
                         for (i, item) in listing.files.iter().enumerate() {
                             rows.push(self.render_list_row(i, item, cx).into_any_element());
                         }
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .children(rows)
-                            .into_any_element()
+                        div().flex().flex_col().gap_2().children(rows).into_any_element()
                     }),
             )
             .into_any_element()
@@ -1543,7 +2031,7 @@ impl AppView {
         let (card_bg, title_fg, meta_fg, card_border) = if item.is_directory {
             p.folder_card_colors(index)
         } else {
-            (p.surface, p.fg_bright, p.fg_muted, p.border)
+            (p.bg, p.fg_bright, p.fg_muted, p.border)
         };
 
         let badge: SharedString = if item.is_directory {
@@ -1563,15 +2051,16 @@ impl AppView {
             media::format_size(item.size).into()
         };
 
-        let item_clone = item.clone();
+        let item_click = item.clone();
+        let item_dl = item.clone();
         let nav_path = full_path.clone();
         let fav_path = full_path;
 
         div()
             .id(("grid-card", index))
-            .w(px(216.0))
-            .p_4()
-            .rounded_2xl()
+            .w(px(196.0))
+            .p_3()
+            .rounded_xl()
             .bg(card_bg)
             .border_1()
             .border_color(card_border)
@@ -1580,12 +2069,12 @@ impl AppView {
             .flex()
             .flex_col()
             .justify_between()
-            .gap_3()
+            .gap_2()
             .on_click(cx.listener(move |this, _, _, cx| {
-                if item_clone.is_directory {
+                if item_click.is_directory {
                     this.navigate_to(nav_path.clone(), cx);
                 } else {
-                    this.open_file_preview(&item_clone, cx);
+                    this.open_file_item(&item_click, cx);
                 }
             }))
             .child(
@@ -1596,35 +2085,50 @@ impl AppView {
                     .child(
                         div()
                             .px_2()
-                            .py(px(3.0))
-                            .rounded_full()
+                            .py(px(2.0))
+                            .rounded_md()
                             .bg(p.primary_soft)
                             .text_xs()
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(p.primary)
                             .child(badge),
                     )
-                    .when(item.is_directory, |el| {
-                        el.child(
-                            div()
-                                .id(("fav-btn", index))
-                                .px_2()
-                                .py(px(2.0))
-                                .rounded_full()
-                                .cursor_pointer()
-                                .text_sm()
-                                .text_color(if is_fav { p.primary } else { meta_fg })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.toggle_favorite(&fav_path, cx);
-                                }))
-                                .child(if is_fav { "★" } else { "☆" }),
-                        )
+                    .child(if item.is_directory {
+                        div()
+                            .id(("fav-btn", index))
+                            .px_2()
+                            .py(px(2.0))
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_sm()
+                            .text_color(if is_fav { p.primary } else { meta_fg })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_favorite(&fav_path, cx);
+                            }))
+                            .child(if is_fav { "★" } else { "☆" })
+                            .into_any_element()
+                    } else {
+                        div()
+                            .id(("dl-btn", index))
+                            .px_2()
+                            .py(px(2.0))
+                            .rounded_md()
+                            .bg(p.surface_elevated)
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(p.fg)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.enqueue_file(&item_dl, cx);
+                            }))
+                            .child("⬇")
+                            .into_any_element()
                     }),
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(title_fg)
                     .line_clamp(2)
@@ -1641,28 +2145,29 @@ impl AppView {
     ) -> impl IntoElement {
         let p = self.palette;
         let full_path = media::join_path(&self.current_path, &item.name);
-        let item_clone = item.clone();
+        let item_click = item.clone();
+        let item_dl = item.clone();
         let nav_path = full_path.clone();
 
         div()
             .id(("list-row", index))
-            .px_4()
-            .py(px(10.0))
-            .rounded_xl()
-            .bg(p.surface)
+            .px_3()
+            .py(px(8.0))
+            .rounded_lg()
+            .bg(p.bg)
             .border_1()
             .border_color(p.border)
-            .hover(|s| s.bg(p.surface_hover).border_color(p.border_hover))
+            .hover(|s| s.border_color(p.primary))
             .cursor_pointer()
             .flex()
             .items_center()
             .justify_between()
             .gap_3()
             .on_click(cx.listener(move |this, _, _, cx| {
-                if item_clone.is_directory {
+                if item_click.is_directory {
                     this.navigate_to(nav_path.clone(), cx);
                 } else {
-                    this.open_file_preview(&item_clone, cx);
+                    this.open_file_item(&item_click, cx);
                 }
             }))
             .child(
@@ -1674,7 +2179,7 @@ impl AppView {
                         div()
                             .px_2()
                             .py(px(2.0))
-                            .rounded_full()
+                            .rounded_md()
                             .bg(p.primary_soft)
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -1687,7 +2192,7 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .text_sm()
+                            .text_xs()
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(p.fg_bright)
                             .child(item.name.clone()),
@@ -1695,284 +2200,634 @@ impl AppView {
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(p.fg_muted)
-                    .child(if item.is_directory {
-                        "Pasta".to_owned()
-                    } else {
-                        media::format_size(item.size)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.fg_muted)
+                            .child(if item.is_directory {
+                                "Pasta".to_owned()
+                            } else {
+                                media::format_size(item.size)
+                            }),
+                    )
+                    .when(!item.is_directory, |el| {
+                        el.child(
+                            div()
+                                .id(("list-dl", index))
+                                .px_2()
+                                .py(px(2.0))
+                                .rounded_md()
+                                .bg(p.surface_elevated)
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(p.fg)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.enqueue_file(&item_dl, cx);
+                                }))
+                                .child("⬇"),
+                        )
                     }),
             )
     }
 
     fn render_favorites(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
+        let mut rows = Vec::with_capacity(self.favorites.len());
+        for (i, fav) in self.favorites.iter().enumerate() {
+            let open_path = fav.clone();
+            let rm_path = fav.clone();
+            rows.push(
+                div()
+                    .id(("fav-row", i))
+                    .px_4()
+                    .py_3()
+                    .rounded_xl()
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .hover(|s| s.border_color(p.primary))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.navigate_to(open_path.clone(), cx);
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(p.fg_bright)
+                            .child(fav.clone()),
+                    )
+                    .child(
+                        div()
+                            .id(("fav-rm", i))
+                            .px_3()
+                            .py(px(4.0))
+                            .rounded_md()
+                            .bg(p.primary_soft)
+                            .text_xs()
+                            .text_color(p.primary)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_favorite(&rm_path, cx);
+                            }))
+                            .child("Remover"),
+                    )
+                    .into_any_element(),
+            );
+        }
+
         div()
             .flex_1()
             .h_full()
-            .p_6()
+            .p_4()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .child(
                 div()
-                    .text_xl()
+                    .text_base()
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(p.fg_bright)
                     .child("Favoritos"),
             )
             .child(if self.favorites.is_empty() {
                 div()
-                    .p_6()
-                    .rounded_2xl()
-                    .bg(p.surface)
+                    .p_5()
+                    .rounded_xl()
+                    .bg(p.bg)
                     .border_1()
                     .border_color(p.border)
-                    .text_sm()
+                    .text_xs()
                     .text_color(p.fg_muted)
-                    .child("Nenhuma pasta favoritada ainda. Clique em ☆ em qualquer pasta para salvar.")
+                    .child("Nenhuma pasta favoritada ainda. Clique em ☆ em qualquer pasta.")
                     .into_any_element()
             } else {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(self.favorites.iter().enumerate().map(|(i, fav)| {
-                        let open_path = fav.clone();
-                        let rm_path = fav.clone();
-                        div()
-                            .id(("fav-row", i))
-                            .px_4()
-                            .py_3()
-                            .rounded_xl()
-                            .bg(p.surface)
-                            .border_1()
-                            .border_color(p.border)
-                            .hover(|s| s.bg(p.surface_hover))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.navigate_to(open_path.clone(), cx);
-                            }))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(p.fg_bright)
-                                    .child(fav.clone()),
-                            )
-                            .child(
-                                div()
-                                    .id(("fav-rm", i))
-                                    .px_3()
-                                    .py(px(4.0))
-                                    .rounded_full()
-                                    .bg(p.primary_soft)
-                                    .text_xs()
-                                    .text_color(p.primary)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.toggle_favorite(&rm_path, cx);
-                                    }))
-                                    .child("Remover"),
-                            )
-                    }))
-                    .into_any_element()
+                div().flex().flex_col().gap_2().children(rows).into_any_element()
             })
     }
 
-    fn render_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_transfer_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let theme_btn = |id: &'static str, mode: ThemeMode, cx: &mut Context<Self>| {
-            let active = p.mode == mode;
-            div()
-                .id(id)
-                .px_4()
-                .py_2()
-                .rounded_xl()
-                .cursor_pointer()
-                .bg(if active { p.primary } else { p.surface_elevated })
-                .border_1()
-                .border_color(if active { p.primary } else { p.border })
-                .text_sm()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(if active { p.primary_fg } else { p.fg })
-                .on_click(cx.listener(move |this, _, _, cx| this.set_theme(mode, cx)))
-                .child(mode.label())
-        };
+        let jobs = self.jobs.lock().map(|g| g.clone()).unwrap_or_default();
+        let active_count = jobs.iter().filter(|j| j.is_active()).count();
 
-        div()
-            .flex_1()
-            .h_full()
-            .p_6()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(
+        let mut job_cards = Vec::with_capacity(jobs.len());
+        for (i, job) in jobs.iter().enumerate() {
+            let pct = if job.total > 0 {
+                (job.done as f64 / job.total as f64).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let status_txt = if job.cancelled {
+                "Cancelado".to_owned()
+            } else if let Some(err) = &job.error {
+                format!("Erro: {err}")
+            } else if job.finished {
+                "Concluído".to_owned()
+            } else if job.pause.load(Ordering::Relaxed) {
+                "Pausado".to_owned()
+            } else if job.waiting {
+                "Na fila...".to_owned()
+            } else {
+                format!(
+                    "{:.0}% · {}",
+                    pct * 100.0,
+                    downloads::format_speed(job.speed_bps)
+                )
+            };
+            let job_id = job.id;
+            let is_paused = job.pause.load(Ordering::Relaxed);
+            let is_active = job.is_active();
+            let filled_bars = (pct * 20.0).round() as usize;
+            let mut bar_segs = Vec::with_capacity(20);
+            for s in 0..20 {
+                bar_segs.push(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .bg(if s < filled_bars {
+                            p.primary
+                        } else {
+                            p.surface_elevated
+                        })
+                        .into_any_element(),
+                );
+            }
+
+            job_cards.push(
                 div()
-                    .text_xl()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(p.fg_bright)
-                    .child("Configurações"),
-            )
-            .child(
-                div()
-                    .p_5()
-                    .rounded_2xl()
-                    .bg(p.surface)
+                    .id(("job-card", i))
+                    .p_3()
+                    .rounded_xl()
+                    .bg(p.bg)
                     .border_1()
                     .border_color(p.border)
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap_2()
                     .child(
                         div()
-                            .text_sm()
+                            .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(p.fg_bright)
-                            .child("Tema da Interface"),
+                            .truncate()
+                            .child(job.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .h(px(6.0))
+                            .w_full()
+                            .rounded_full()
+                            .overflow_hidden()
+                            .flex()
+                            .children(bar_segs),
                     )
                     .child(
                         div()
                             .flex()
-                            .gap_3()
-                            .child(theme_btn("st-dark", ThemeMode::Dark, cx))
-                            .child(theme_btn("st-light", ThemeMode::Light, cx))
-                            .child(theme_btn("st-twice", ThemeMode::Twice, cx)),
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_xs().text_color(p.fg_muted).child(status_txt))
+                            .when(is_active, |el| {
+                                el.child(
+                                    div()
+                                        .flex()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .id(("job-pause", i))
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_md()
+                                                .bg(p.surface_elevated)
+                                                .cursor_pointer()
+                                                .text_xs()
+                                                .text_color(p.fg)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if let Ok(mut g) = this.jobs.lock() {
+                                                        if let Some(j) = downloads::find_job_mut(&mut g, job_id) {
+                                                            let cur = j.pause.load(Ordering::Relaxed);
+                                                            j.pause.store(!cur, Ordering::Relaxed);
+                                                        }
+                                                    }
+                                                    cx.notify();
+                                                }))
+                                                .child(if is_paused { "▶" } else { "⏸" }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(("job-cancel", i))
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded_md()
+                                                .bg(p.primary_soft)
+                                                .cursor_pointer()
+                                                .text_xs()
+                                                .text_color(p.primary)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if let Ok(mut g) = this.jobs.lock() {
+                                                        if let Some(j) = downloads::find_job_mut(&mut g, job_id) {
+                                                            j.cancelled = true;
+                                                            j.cancel.store(true, Ordering::Relaxed);
+                                                        }
+                                                    }
+                                                    cx.notify();
+                                                }))
+                                                .child("×"),
+                                        ),
+                                )
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .w(px(310.0))
+            .h_full()
+            .rounded_2xl()
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(
+                div()
+                    .h(px(60.0))
+                    .px_4()
+                    .border_b_1()
+                    .border_color(p.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(p.fg_bright)
+                            .child(format!("Transferências ({active_count})")),
+                    )
+                    .child(
+                        div()
+                            .id("clear-done-jobs")
+                            .px_2()
+                            .py(px(4.0))
+                            .rounded_md()
+                            .bg(p.surface_elevated)
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(p.fg)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Ok(mut g) = this.jobs.lock() {
+                                    downloads::clear_done_jobs(&mut g);
+                                }
+                                cx.notify();
+                            }))
+                            .child("Limpar"),
                     ),
             )
             .child(
                 div()
-                    .p_5()
-                    .rounded_2xl()
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.border)
+                    .id("transfers-scroll")
+                    .flex_1()
+                    .p_3()
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(
+                    .child(if job_cards.is_empty() {
                         div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(p.fg_bright)
-                            .child("Pasta de Downloads"),
-                    )
-                    .child(
-                        div()
-                            .px_3()
-                            .py_2()
+                            .p_4()
                             .rounded_xl()
                             .bg(p.bg)
                             .border_1()
                             .border_color(p.border)
                             .text_xs()
                             .text_color(p.fg_muted)
-                            .child(self.settings.download_dir.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.fg_muted)
-                            .child(format!(
-                                "Threads: {} · Concorrência: {} · Player padrão: {}",
-                                self.settings.threads,
-                                self.settings.concurrency,
-                                self.settings.player
-                            )),
-                    ),
+                            .child("Nenhum download na fila. Clique em ⬇ em qualquer arquivo.")
+                            .into_any_element()
+                    } else {
+                        div().flex().flex_col().gap_2().children(job_cards).into_any_element()
+                    }),
             )
-            .child({
-                let player_opt = |id: &'static str, key: &'static str, label: &'static str, cx: &mut Context<Self>| {
-                    let active = self.settings.player.eq_ignore_ascii_case(key);
-                    div()
-                        .id(id)
-                        .px_4()
-                        .py_2()
-                        .rounded_xl()
-                        .cursor_pointer()
-                        .bg(if active { p.primary } else { p.surface_elevated })
-                        .border_1()
-                        .border_color(if active { p.primary } else { p.border })
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(if active { p.primary_fg } else { p.fg })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.settings.player = key.to_owned();
-                            let _ = settings::save(&this.settings);
-                            cx.notify();
-                        }))
-                        .child(label)
-                };
+    }
+
+    fn render_settings_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let theme_btn = |id: &'static str, mode: ThemeMode, cx: &mut Context<Self>| {
+            let active = p.mode == mode;
+            div()
+                .id(id)
+                .px_3()
+                .py(px(6.0))
+                .rounded_lg()
+                .cursor_pointer()
+                .bg(if active { p.primary } else { p.surface_elevated })
+                .border_1()
+                .border_color(if active { p.primary } else { p.border })
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(if active { p.primary_fg } else { p.fg })
+                .on_click(cx.listener(move |this, _, _, cx| this.set_theme(mode, cx)))
+                .child(mode.label())
+        };
+        let player_btn = |id: &'static str, key: &'static str, label: &'static str, cx: &mut Context<Self>| {
+            let active = self.settings.player.eq_ignore_ascii_case(key);
+            div()
+                .id(id)
+                .px_3()
+                .py(px(6.0))
+                .rounded_lg()
+                .cursor_pointer()
+                .bg(if active { p.primary } else { p.surface_elevated })
+                .border_1()
+                .border_color(if active { p.primary } else { p.border })
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(if active { p.primary_fg } else { p.fg })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.player = key.to_owned();
+                    let _ = settings::save(&this.settings);
+                    cx.notify();
+                }))
+                .child(label)
+        };
+
+        div()
+            .id("settings-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(rgba(0x00000099))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_settings_modal = false;
+                cx.notify();
+            }))
+            .child(
                 div()
-                    .p_5()
+                    .id("settings-dialog")
+                    .w(px(520.0))
+                    .p_6()
                     .rounded_2xl()
                     .bg(p.surface)
                     .border_1()
                     .border_color(p.border)
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap_4()
+                    .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                     .child(
                         div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(p.fg_bright)
-                            .child("Player e Integrações"),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(p.fg_bright)
+                                    .child("Configurações"),
+                            )
+                            .child(
+                                div()
+                                    .id("close-settings")
+                                    .px_3()
+                                    .py(px(4.0))
+                                    .rounded_md()
+                                    .bg(p.surface_elevated)
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(p.fg)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_settings_modal = false;
+                                        cx.notify();
+                                    }))
+                                    .child("Fechar"),
+                            ),
                     )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(div().text_xs().font_weight(gpui::FontWeight::BOLD).text_color(p.fg_muted).child("TEMA"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(theme_btn("st-dark", ThemeMode::Dark, cx))
+                                    .child(theme_btn("st-light", ThemeMode::Light, cx))
+                                    .child(theme_btn("st-twice", ThemeMode::Twice, cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(div().text_xs().font_weight(gpui::FontWeight::BOLD).text_color(p.fg_muted).child("PLAYER"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .flex_wrap()
+                                    .child(player_btn("pl-emb", "embedded", "Embutido (libmpv)", cx))
+                                    .child(player_btn("pl-mpv", "mpv", "MPV Externo", cx))
+                                    .child(player_btn("pl-vlc", "vlc", "VLC Externo", cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("discord-rpc-toggle")
+                            .px_3()
+                            .py(px(8.0))
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .bg(if self.settings.discord_presence {
+                                p.primary_soft
+                            } else {
+                                p.surface_elevated
+                            })
+                            .border_1()
+                            .border_color(if self.settings.discord_presence {
+                                p.primary
+                            } else {
+                                p.border
+                            })
+                            .text_xs()
+                            .text_color(if self.settings.discord_presence {
+                                p.primary
+                            } else {
+                                p.fg_muted
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.settings.discord_presence = !this.settings.discord_presence;
+                                let _ = settings::save(&this.settings);
+                                this.sync_presence();
+                                cx.notify();
+                            }))
+                            .child(if self.settings.discord_presence {
+                                "Discord Rich Presence: Ativo"
+                            } else {
+                                "Discord Rich Presence: Desligado"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .p_3()
+                            .rounded_lg()
+                            .bg(p.bg)
+                            .border_1()
+                            .border_color(p.border)
+                            .text_xs()
+                            .text_color(p.fg_muted)
+                            .child(format!("Downloads: {}", self.settings.download_dir)),
+                    ),
+            )
+    }
+
+    fn render_reader_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let Some(r) = &self.reader else {
+            return div().into_any_element();
+        };
+        let total = r.pages.len().max(1);
+        let idx = r.index;
+
+        div()
+            .id("reader-overlay")
+            .track_focus(&self.reader_focus)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                this.handle_reader_key(ev, cx);
+            }))
+            .absolute()
+            .inset_0()
+            .bg(p.bg)
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .h(px(48.0))
+                    .px_4()
+                    .rounded_xl()
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_3()
-                            .flex_wrap()
-                            .child(player_opt("pl-emb", "embedded", "Embutido (libmpv)", cx))
-                            .child(player_opt("pl-mpv", "mpv", "MPV Externo", cx))
-                            .child(player_opt("pl-vlc", "vlc", "VLC Externo", cx))
                             .child(
                                 div()
-                                    .id("discord-rpc-toggle")
-                                    .px_4()
-                                    .py_2()
-                                    .rounded_xl()
+                                    .id("reader-close")
+                                    .px_3()
+                                    .py(px(5.0))
+                                    .rounded_md()
+                                    .bg(p.surface_elevated)
                                     .cursor_pointer()
-                                    .bg(if self.settings.discord_presence {
-                                        p.primary_soft
-                                    } else {
-                                        p.surface_elevated
-                                    })
-                                    .border_1()
-                                    .border_color(if self.settings.discord_presence {
-                                        p.primary
-                                    } else {
-                                        p.border
-                                    })
+                                    .text_xs()
+                                    .text_color(p.fg)
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_reader(cx)))
+                                    .child("← Fechar"),
+                            )
+                            .child(
+                                div()
                                     .text_sm()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(if self.settings.discord_presence {
-                                        p.primary
-                                    } else {
-                                        p.fg_muted
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.settings.discord_presence = !this.settings.discord_presence;
-                                        let _ = settings::save(&this.settings);
-                                        this.sync_presence();
-                                        cx.notify();
-                                    }))
-                                    .child(if self.settings.discord_presence {
-                                        "Discord Rich Presence: Ativo"
-                                    } else {
-                                        "Discord Rich Presence: Desligado"
-                                    }),
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(p.fg_bright)
+                                    .child(r.title.clone()),
                             ),
                     )
-            })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("reader-prev")
+                                    .px_3()
+                                    .py(px(5.0))
+                                    .rounded_md()
+                                    .bg(p.surface_elevated)
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(p.fg)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if idx > 0 {
+                                            this.reader_goto(idx - 1, cx);
+                                        }
+                                    }))
+                                    .child("← Página"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.fg_muted)
+                                    .child(format!("{} / {}", idx + 1, total)),
+                            )
+                            .child(
+                                div()
+                                    .id("reader-next")
+                                    .px_3()
+                                    .py(px(5.0))
+                                    .rounded_md()
+                                    .bg(p.primary)
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(p.primary_fg)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.reader_goto(idx + 1, cx);
+                                    }))
+                                    .child("Próxima →"),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .rounded_2xl()
+                    .bg(rgb(0x000000))
+                    .border_1()
+                    .border_color(p.border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
+                    .child(if let Some(frame) = r.image.clone() {
+                        img(ImageSource::Render(frame))
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Contain)
+                            .into_any_element()
+                    } else {
+                        div()
+                            .text_sm()
+                            .text_color(p.fg_muted)
+                            .child("Carregando página...")
+                            .into_any_element()
+                    }),
+            )
+            .into_any_element()
     }
 
-    fn render_player(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_player_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let Some(ps) = &self.player else {
             return div().into_any_element();
@@ -2053,12 +2908,13 @@ impl AppView {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 this.handle_player_key(ev, cx);
             }))
-            .flex_1()
-            .h_full()
-            .p_5()
+            .absolute()
+            .inset_0()
+            .bg(p.bg)
+            .p_4()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .child(
                 div()
                     .flex()
@@ -2075,7 +2931,7 @@ impl AppView {
                                     .id("player-back")
                                     .px_3()
                                     .py(px(6.0))
-                                    .rounded_full()
+                                    .rounded_lg()
                                     .bg(p.surface)
                                     .border_1()
                                     .border_color(p.border)
@@ -2107,7 +2963,7 @@ impl AppView {
                                         .id("ep-prev")
                                         .px_3()
                                         .py(px(6.0))
-                                        .rounded_full()
+                                        .rounded_lg()
                                         .bg(p.surface)
                                         .border_1()
                                         .border_color(p.border)
@@ -2127,7 +2983,7 @@ impl AppView {
                                         .id("ep-next")
                                         .px_3()
                                         .py(px(6.0))
-                                        .rounded_full()
+                                        .rounded_lg()
                                         .bg(p.surface)
                                         .border_1()
                                         .border_color(p.border)
@@ -2146,7 +3002,7 @@ impl AppView {
                                     .id("tracks-toggle")
                                     .px_3()
                                     .py(px(6.0))
-                                    .rounded_full()
+                                    .rounded_lg()
                                     .bg(if ps.show_tracks { p.primary_soft } else { p.surface })
                                     .border_1()
                                     .border_color(if ps.show_tracks { p.primary } else { p.border })
@@ -2237,7 +3093,7 @@ impl AppView {
                 el.child(
                     div()
                         .p_4()
-                        .rounded_2xl()
+                        .rounded_xl()
                         .bg(p.surface)
                         .border_1()
                         .border_color(p.border)
@@ -2249,13 +3105,7 @@ impl AppView {
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(p.fg_muted)
-                                        .child("ÁUDIO"),
-                                )
+                                .child(div().text_xs().font_weight(gpui::FontWeight::BOLD).text_color(p.fg_muted).child("ÁUDIO"))
                                 .child(div().flex().gap_2().flex_wrap().children(audio_rows)),
                         )
                         .child(
@@ -2263,13 +3113,7 @@ impl AppView {
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(p.fg_muted)
-                                        .child("LEGENDAS"),
-                                )
+                                .child(div().text_xs().font_weight(gpui::FontWeight::BOLD).text_color(p.fg_muted).child("LEGENDAS"))
                                 .child(
                                     div()
                                         .flex()
@@ -2302,17 +3146,17 @@ impl AppView {
             })
             .child(
                 div()
-                    .p_4()
-                    .rounded_2xl()
+                    .p_3()
+                    .rounded_xl()
                     .bg(p.surface)
                     .border_1()
                     .border_color(p.border)
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap_2()
                     .child(
                         div()
-                            .h(px(10.0))
+                            .h(px(8.0))
                             .w_full()
                             .rounded_full()
                             .overflow_hidden()
@@ -2333,9 +3177,9 @@ impl AppView {
                                     .child(
                                         div()
                                             .id("play-pause-btn")
-                                            .px_4()
-                                            .py(px(6.0))
-                                            .rounded_full()
+                                            .px_3()
+                                            .py(px(5.0))
+                                            .rounded_lg()
                                             .bg(p.primary)
                                             .hover(|s| s.bg(p.primary_hover))
                                             .cursor_pointer()
@@ -2353,9 +3197,9 @@ impl AppView {
                                     .child(
                                         div()
                                             .id("skip-back-10")
-                                            .px_3()
-                                            .py(px(6.0))
-                                            .rounded_full()
+                                            .px_2()
+                                            .py(px(5.0))
+                                            .rounded_lg()
                                             .bg(p.surface_elevated)
                                             .cursor_pointer()
                                             .text_xs()
@@ -2371,9 +3215,9 @@ impl AppView {
                                     .child(
                                         div()
                                             .id("skip-fwd-10")
-                                            .px_3()
-                                            .py(px(6.0))
-                                            .rounded_full()
+                                            .px_2()
+                                            .py(px(5.0))
+                                            .rounded_lg()
                                             .bg(p.surface_elevated)
                                             .cursor_pointer()
                                             .text_xs()
@@ -2406,9 +3250,9 @@ impl AppView {
                                     .child(
                                         div()
                                             .id("vol-mute")
-                                            .px_3()
-                                            .py(px(6.0))
-                                            .rounded_full()
+                                            .px_2()
+                                            .py(px(5.0))
+                                            .rounded_lg()
                                             .bg(p.surface_elevated)
                                             .cursor_pointer()
                                             .text_xs()
@@ -2425,8 +3269,8 @@ impl AppView {
                                         div()
                                             .id("vol-down")
                                             .px_2()
-                                            .py(px(6.0))
-                                            .rounded_full()
+                                            .py(px(5.0))
+                                            .rounded_lg()
                                             .bg(p.surface_elevated)
                                             .cursor_pointer()
                                             .text_xs()
@@ -2447,18 +3291,13 @@ impl AppView {
                                             }))
                                             .child("-"),
                                     )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.fg_muted)
-                                            .child(format!("{:.0}%", ps.volume)),
-                                    )
+                                    .child(div().text_xs().text_color(p.fg_muted).child(format!("{:.0}%", ps.volume)))
                                     .child(
                                         div()
                                             .id("vol-up")
                                             .px_2()
-                                            .py(px(6.0))
-                                            .rounded_full()
+                                            .py(px(5.0))
+                                            .rounded_lg()
                                             .bg(p.surface_elevated)
                                             .cursor_pointer()
                                             .text_xs()
@@ -2491,7 +3330,7 @@ impl Render for AppView {
         if let Some(ps) = &mut self.player {
             if let Some(next_frame) = ps.mpv.render_frame(1280, 720) {
                 if let Some(prev) = ps.frame.replace(next_frame) {
-                    window.drop_image(prev);
+                    let _ = window.drop_image(prev);
                 }
             }
             if !ps.paused {
@@ -2500,16 +3339,15 @@ impl Render for AppView {
         }
 
         let p = self.palette;
+        let is_ready = matches!(self.phase, Phase::Ready);
 
-        let body = if !matches!(self.phase, Phase::Ready) {
+        let browser_body = if !is_ready {
             self.render_auth_card(cx).into_any_element()
-        } else if self.player.is_some() {
-            self.render_player(cx).into_any_element()
         } else {
             let main_content = match self.nav {
                 NavSection::Browse => self.render_browse(cx).into_any_element(),
+                NavSection::Catalog => self.render_catalog(cx).into_any_element(),
                 NavSection::Favorites => self.render_favorites(cx).into_any_element(),
-                NavSection::Settings => self.render_settings(cx).into_any_element(),
             };
             div()
                 .flex_1()
@@ -2520,35 +3358,64 @@ impl Render for AppView {
                 .into_any_element()
         };
 
-        div()
-            .size_full()
+        let footer_text: SharedString = self
+            .status_toast
+            .clone()
+            .unwrap_or_else(|| "AniGUI Desktop GPUI · v0.7.0-dev.3".to_owned())
+            .into();
+
+        let browser_panel = div()
+            .flex_1()
+            .h_full()
+            .rounded_2xl()
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .overflow_hidden()
             .flex()
             .flex_col()
+            .child(self.render_browser_header(cx))
+            .child(browser_body)
+            .child(
+                div()
+                    .h(px(36.0))
+                    .px_4()
+                    .border_t_1()
+                    .border_color(p.border)
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(p.fg_muted)
+                    .child(footer_text),
+            );
+
+        div()
+            .relative()
+            .size_full()
+            .p_4()
+            .flex()
+            .gap_4()
             .bg(p.bg)
             .text_color(p.fg)
-            .child(self.render_header(cx))
-            .child(body)
-            .when_some(self.status_toast.clone(), |el, msg| {
-                el.child(
-                    div()
-                        .h(px(28.0))
-                        .px_4()
-                        .bg(p.surface)
-                        .border_t_1()
-                        .border_color(p.border)
-                        .flex()
-                        .items_center()
-                        .text_xs()
-                        .text_color(p.fg_muted)
-                        .child(msg),
-                )
+            .child(browser_panel)
+            .when(is_ready && self.show_transfers, |el| {
+                el.child(self.render_transfer_panel(cx))
+            })
+            .when(self.show_settings_modal, |el| {
+                el.child(self.render_settings_modal(cx))
+            })
+            .when(self.player.is_some(), |el| {
+                el.child(self.render_player_overlay(cx))
+            })
+            .when(self.reader.is_some(), |el| {
+                el.child(self.render_reader_overlay(cx))
             })
     }
 }
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1220.0), px(780.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1360.0), px(820.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
