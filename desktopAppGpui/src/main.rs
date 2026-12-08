@@ -1108,22 +1108,26 @@ impl AppView {
                     .flex_1()
                     .overflow_y_scroll()
                     .child(if self.view_mode == ViewMode::Grid {
+                        let mut cards = Vec::with_capacity(listing.files.len());
+                        for (i, item) in listing.files.iter().enumerate() {
+                            cards.push(self.render_grid_card(i, item, cx).into_any_element());
+                        }
                         div()
                             .flex()
                             .flex_wrap()
                             .gap_4()
-                            .children(listing.files.iter().enumerate().map(|(i, item)| {
-                                self.render_grid_card(i, item, cx)
-                            }))
+                            .children(cards)
                             .into_any_element()
                     } else {
+                        let mut rows = Vec::with_capacity(listing.files.len());
+                        for (i, item) in listing.files.iter().enumerate() {
+                            rows.push(self.render_list_row(i, item, cx).into_any_element());
+                        }
                         div()
                             .flex()
                             .flex_col()
                             .gap_2()
-                            .children(listing.files.iter().enumerate().map(|(i, item)| {
-                                self.render_list_row(i, item, cx)
-                            }))
+                            .children(rows)
                             .into_any_element()
                     }),
             )
