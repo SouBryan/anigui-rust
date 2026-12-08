@@ -24,7 +24,7 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: gpuiSpike
+          workspaces: desktopAppGpui
           key: gpui-${{ matrix.arch }}
       - name: Cross tools ARM64
         if: matrix.arch == 'arm64'
@@ -37,7 +37,7 @@ jobs:
           if (-not (Test-Path "$bin\cl.exe")) { throw "cl.exe arm64 nao encontrado em $bin" }
           Add-Content $env:GITHUB_PATH $bin
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }} --manifest-path gpuiSpike/Cargo.toml
+        run: cargo build --release --target ${{ matrix.target }} --manifest-path desktopAppGpui/Cargo.toml
 
   linux:
     strategy:
@@ -54,7 +54,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: gpuiSpike
+          workspaces: desktopAppGpui
           key: gpui-${{ matrix.arch }}
       - name: Dependencies
         run: |
@@ -63,7 +63,7 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxi-dev libxcursor-dev \
             libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev libfontconfig1-dev libfreetype-dev pkg-config
       - name: Build
-        run: cargo build --release --manifest-path gpuiSpike/Cargo.toml
+        run: cargo build --release --manifest-path desktopAppGpui/Cargo.toml
 
   macos:
     strategy:
@@ -80,7 +80,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: gpuiSpike
+          workspaces: desktopAppGpui
           key: gpui-${{ matrix.arch }}
       - name: Build
-        run: cargo build --release --manifest-path gpuiSpike/Cargo.toml
+        run: cargo build --release --manifest-path desktopAppGpui/Cargo.toml
