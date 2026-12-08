@@ -1,0 +1,11 @@
+[package]
+name = "anigui-gpui-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = "0.2.2"
+image = { version = "0.25", default-features = false }
+libloading = "0.8"
+smallvec = "1"
