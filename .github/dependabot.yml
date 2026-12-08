@@ -1,19 +1,8 @@
+# Desativa PRs automáticos de Version Updates, mantendo apenas Dependabot Alerts e Security Updates.
 version: 2
 updates:
   - package-ecosystem: "cargo"
     directory: "/desktopApp"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
-    labels:
-      - "dependencies"
-      - "rust"
-
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "ci"
+    open-pull-requests-limit: 0
