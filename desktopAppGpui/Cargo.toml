@@ -21,3 +21,6 @@ smallvec = "1"
 url = "2.5.9"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 discordipc = "0.1.2"
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+webbrowser = { version = "1.2.2", features = ["hardened"] }
