@@ -1,0 +1,59 @@
+//! Histórico de telas visitadas (navegação estilo navegador).
+
+/// Uma tela que o histórico sabe restaurar. A playlist, o catálogo e a busca não são pastas, então
+/// precisam entrar no histórico com a própria identidade: guardar só o caminho fazia o voltar/
+/// avançar cair na pasta errada (ou trocar de tela por trás do usuário).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Folder(String),
+    Playlist(u64),
+    Catalog,
+    /// Guarda a consulta daquela busca, para restaurar a mesma página.
+    Search(String),
+}
+
+/// Pilha de telas visitadas, no formato de navegador: voltar/avançar andam no índice e uma
+/// navegação nova descarta o que estava à frente.
+pub struct History {
+    spots: Vec<Spot>,
+    idx: usize,
+}
+
+impl History {
+    pub fn new(spot: Spot) -> Self {
+        Self { spots: vec![spot], idx: 0 }
+    }
+
+    pub fn push(&mut self, spot: Spot) {
+        if self.spots.get(self.idx) == Some(&spot) {
+            return;
+        }
+        self.spots.truncate(self.idx + 1);
+        self.spots.push(spot);
+        self.idx = self.spots.len() - 1;
+    }
+
+    pub fn back(&mut self) -> Option<Spot> {
+        if self.idx == 0 {
+            return None;
+        }
+        self.idx -= 1;
+        self.spots.get(self.idx).cloned()
+    }
+
+    pub fn forward(&mut self) -> Option<Spot> {
+        if self.idx + 1 >= self.spots.len() {
+            return None;
+        }
+        self.idx += 1;
+        self.spots.get(self.idx).cloned()
+    }
+
+    pub fn can_back(&self) -> bool {
+        self.idx > 0
+    }
+
+    pub fn can_forward(&self) -> bool {
+        self.idx + 1 < self.spots.len()
+    }
+}

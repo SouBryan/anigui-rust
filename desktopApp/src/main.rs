@@ -8,8 +8,11 @@ mod anitsu;
 mod auth;
 mod catalog;
 mod config;
+mod downloads;
 mod external;
+mod history;
 mod icons;
+mod media;
 mod player;
 mod presence;
 mod playlist;
@@ -17,15 +20,17 @@ mod settings;
 mod theme;
 mod vault;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
 
+use downloads::*;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
 };
+use history::*;
 use icons::Icon;
-use serde::{Deserialize, Serialize};
+use media::*;
 use serde_json::Value;
 use theme::*;
 
@@ -84,225 +89,6 @@ enum CtxTarget {
 
 /// Tempo de espera antes de abrir o player, para um duplo clique (baixar) não tocar o episódio.
 const PLAY_CLICK_DELAY: f64 = 0.32;
-
-static NEXT_JOB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-fn next_job_id() -> u64 {
-    NEXT_JOB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-}
-
-#[derive(Clone)]
-struct Job {
-    id: u64,
-    name: String,
-    remote: String,
-    dest: std::path::PathBuf,
-    done: u64,
-    total: u64,
-    speed_bps: f64,
-    speed_last_done: Option<u64>,
-    speed_sample_at: Option<std::time::Instant>,
-    speed_accum_bytes: u64,
-    error: Option<String>,
-    waiting: bool,
-    cancelled: bool,
-    started: bool,
-    finished: bool,
-    cancel: Arc<std::sync::atomic::AtomicBool>,
-    pause: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl Job {
-    fn is_active(&self) -> bool {
-        !self.finished && !self.cancelled && self.error.is_none()
-    }
-
-    fn reset_speed(&mut self) {
-        self.speed_bps = 0.0;
-        self.speed_last_done = None;
-        self.speed_sample_at = None;
-        self.speed_accum_bytes = 0;
-    }
-
-    /// Calcula velocidade real a partir dos bytes baixados desde a amostra anterior.
-    /// A primeira amostra da sessão apenas ancora o offset (evita pico falso ao retomar).
-    fn record_progress(&mut self, done: u64, total: u64, now: std::time::Instant) {
-        self.done = done;
-        self.total = total;
-        let Some(prev) = self.speed_last_done else {
-            self.speed_last_done = Some(done);
-            self.speed_sample_at = Some(now);
-            self.speed_accum_bytes = 0;
-            return;
-        };
-        let delta = done.saturating_sub(prev);
-        self.speed_last_done = Some(done);
-        self.speed_accum_bytes += delta;
-        let Some(since) = self.speed_sample_at else {
-            self.speed_sample_at = Some(now);
-            return;
-        };
-        let dt = now.saturating_duration_since(since).as_secs_f64();
-        if dt >= 0.4 {
-            let instant = self.speed_accum_bytes as f64 / dt;
-            self.speed_bps = if self.speed_bps <= 0.0 {
-                instant
-            } else {
-                self.speed_bps * 0.65 + instant * 0.35
-            };
-            self.speed_sample_at = Some(now);
-            self.speed_accum_bytes = 0;
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct QueueItem {
-    name: String,
-    remote: String,
-    dest: String,
-    done: u64,
-    total: u64,
-}
-
-type Jobs = Arc<Mutex<Vec<Job>>>;
-type Gate = Arc<(Mutex<usize>, Condvar)>;
-
-/// Uma tela que o histórico sabe restaurar. A playlist, o catálogo e a busca não são pastas, então
-/// precisam entrar no histórico com a própria identidade: guardar só o caminho fazia o voltar/
-/// avançar cair na pasta errada (ou trocar de tela por trás do usuário).
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Spot {
-    Folder(String),
-    Playlist(u64),
-    Catalog,
-    /// Guarda a consulta daquela busca, para restaurar a mesma página.
-    Search(String),
-}
-
-/// Pilha de telas visitadas, no formato de navegador: voltar/avançar andam no índice e uma
-/// navegação nova descarta o que estava à frente.
-struct History {
-    spots: Vec<Spot>,
-    idx: usize,
-}
-
-impl History {
-    fn new(spot: Spot) -> Self {
-        Self { spots: vec![spot], idx: 0 }
-    }
-
-    fn push(&mut self, spot: Spot) {
-        if self.spots.get(self.idx) == Some(&spot) {
-            return;
-        }
-        self.spots.truncate(self.idx + 1);
-        self.spots.push(spot);
-        self.idx = self.spots.len() - 1;
-    }
-
-    fn back(&mut self) -> Option<Spot> {
-        if self.idx == 0 {
-            return None;
-        }
-        self.idx -= 1;
-        self.spots.get(self.idx).cloned()
-    }
-
-    fn forward(&mut self) -> Option<Spot> {
-        if self.idx + 1 >= self.spots.len() {
-            return None;
-        }
-        self.idx += 1;
-        self.spots.get(self.idx).cloned()
-    }
-
-    fn can_back(&self) -> bool {
-        self.idx > 0
-    }
-
-    fn can_forward(&self) -> bool {
-        self.idx + 1 < self.spots.len()
-    }
-}
-
-const COVER_BUDGET: u64 = 64 * 1024 * 1024;
-
-struct CoverEntry<T> {
-    tex: Option<T>,
-    weight: u64,
-    last: std::cell::Cell<u64>,
-}
-
-struct CoverCache<T> {
-    map: HashMap<i64, CoverEntry<T>>,
-    clock: std::cell::Cell<u64>,
-    total: u64,
-    budget: u64,
-}
-
-impl<T> CoverCache<T> {
-    fn new(budget: u64) -> Self {
-        Self { map: HashMap::new(), clock: std::cell::Cell::new(0), total: 0, budget }
-    }
-
-    fn tick(&self) -> u64 {
-        let next = self.clock.get() + 1;
-        self.clock.set(next);
-        next
-    }
-
-    fn contains(&self, id: i64) -> bool {
-        self.map.contains_key(&id)
-    }
-
-    fn pending_count(&self) -> usize {
-        self.map.values().filter(|e| e.tex.is_none()).count()
-    }
-
-    fn has_pending(&self) -> bool {
-        self.map.values().any(|e| e.tex.is_none())
-    }
-
-    fn insert_pending(&mut self, id: i64) {
-        let now = self.tick();
-        if let Some(old) = self.map.insert(id, CoverEntry { tex: None, weight: 0, last: std::cell::Cell::new(now) }) {
-            self.total = self.total.saturating_sub(old.weight);
-        }
-    }
-
-    fn insert_loaded(&mut self, id: i64, tex: T, weight: u64) {
-        let now = self.tick();
-        if let Some(old) = self.map.insert(id, CoverEntry { tex: Some(tex), weight, last: std::cell::Cell::new(now) }) {
-            self.total = self.total.saturating_sub(old.weight);
-        }
-        self.total += weight;
-        while self.total > self.budget {
-            let victim = self
-                .map
-                .iter()
-                .filter(|(k, e)| **k != id && e.tex.is_some())
-                .min_by_key(|(_, e)| e.last.get())
-                .map(|(k, _)| *k);
-            let Some(victim) = victim else { break };
-            if let Some(removed) = self.map.remove(&victim) {
-                self.total = self.total.saturating_sub(removed.weight);
-            }
-        }
-    }
-
-    fn remove(&mut self, id: i64) {
-        if let Some(removed) = self.map.remove(&id) {
-            self.total = self.total.saturating_sub(removed.weight);
-        }
-    }
-
-    fn get(&self, id: i64) -> Option<&T> {
-        let e = self.map.get(&id)?;
-        e.last.set(self.tick());
-        e.tex.as_ref()
-    }
-}
 
 struct ExternalSession {
     child: std::process::Child,
@@ -5586,50 +5372,6 @@ fn sub_pos_for(video_h: f32) -> f64 {
     (105.0 - 12400.0 / video_h.max(1.0) as f64).clamp(50.0, 100.0)
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum SkipKind {
-    Opening,
-    Ending,
-}
-
-/// Capítulo de abertura/encerramento que cobre `pos` e o instante para onde pular (o começo do
-/// próximo capítulo, ou o fim do arquivo quando é o último).
-fn skip_chapter_at(chapters: &[player::Chapter], duration: f64, pos: f64) -> Option<(SkipKind, f64)> {
-    if duration <= 0.0 {
-        return None;
-    }
-    chapters.iter().enumerate().find_map(|(i, ch)| {
-        let kind = skip_kind(&ch.title)?;
-        let end = chapters.get(i + 1).map_or(duration, |next| next.start).min(duration);
-        // De 15 s a 7 min: fora disso é marcação de cena, não abertura/encerramento.
-        if !(15.0..=420.0).contains(&(end - ch.start)) || pos < ch.start || pos >= end {
-            return None;
-        }
-        Some((kind, end))
-    })
-}
-
-/// Título de capítulo que indica abertura ou encerramento; cada fonte escreve de um jeito, então
-/// vale a palavra (`OP 1`, `Opening`, `Abertura`, `ED`, `Ending`, `Encerramento`, `Créditos`...).
-fn skip_kind(title: &str) -> Option<SkipKind> {
-    for word in title
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(|w| w.trim_end_matches(|c: char| c.is_ascii_digit()))
-    {
-        match word {
-            "op" | "opening" | "intro" | "introducao" | "introdução" | "abertura" | "オープニング" => {
-                return Some(SkipKind::Opening)
-            }
-            "ed" | "ending" | "outro" | "encerramento" | "creditos" | "créditos" | "credits"
-            | "エンディング" => return Some(SkipKind::Ending),
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Barra do player: 116 px de altura, 20 px de margem lateral, linha de transporte de 44 px em
 /// cima e tempo + linha do tempo embaixo (medidas do player de referência a 1889x816).
 struct PlayerBar {
@@ -5980,65 +5722,6 @@ fn load_saved() -> Result<Option<Value>, String> {
     Ok(Some(session))
 }
 
-fn queue_file() -> std::path::PathBuf {
-    vault::data_dir().join("queue.json")
-}
-
-fn load_queue(dir: &std::path::Path) -> Vec<Job> {
-    let Ok(raw) = std::fs::read_to_string(queue_file()) else { return Vec::new() };
-    let items: Vec<QueueItem> = serde_json::from_str(&raw).unwrap_or_default();
-    dedup_loaded_queue(dir, items)
-}
-
-fn dedup_loaded_queue(dir: &std::path::Path, items: Vec<QueueItem>) -> Vec<Job> {
-    let mut out = Vec::new();
-    let mut reserved: Vec<std::path::PathBuf> = Vec::new();
-    for i in items {
-        // Destino já completo não volta para a fila.
-        if std::path::Path::new(&i.dest).exists() {
-            continue;
-        }
-        let mut dest = queue_dest(dir, &i);
-        if dest.exists() || reserved.iter().any(|p| same_dest(p, &dest)) {
-            let parent = dest.parent().unwrap_or(dir);
-            let leaf = dest.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
-            dest = unique_dest_with(parent, leaf, &reserved, false);
-        }
-        reserved.push(dest.clone());
-        out.push(Job {
-            id: next_job_id(),
-            name: i.name,
-            remote: i.remote,
-            dest,
-            done: i.done,
-            total: i.total,
-            speed_bps: 0.0,
-            speed_last_done: None,
-            speed_sample_at: None,
-            speed_accum_bytes: 0,
-            error: None,
-            waiting: false,
-            cancelled: false,
-            started: false,
-            finished: false,
-            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            pause: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-        });
-    }
-    out
-}
-
-/// Destino de um job salvo em disco: reaproveita se ainda está dentro da pasta de downloads
-/// e sem `..`; senão refaz o nome pela regra segura (fila pode ser editada à mão).
-fn queue_dest(dir: &std::path::Path, i: &QueueItem) -> std::path::PathBuf {
-    let old = std::path::Path::new(&i.dest);
-    let inside = old.starts_with(dir) && !old.components().any(|c| matches!(c, std::path::Component::ParentDir));
-    match old.file_name().and_then(|n| n.to_str()) {
-        Some(leaf) if inside && safe_name(leaf) == leaf => old.to_path_buf(),
-        _ => dir.join(safe_name(&i.name)),
-    }
-}
-
 /// Nome de exibição do Discord (`global_name`), não o @.
 fn discord_name(session: &Value) -> Option<String> {
     let token = session["provider_token"].as_str()?;
@@ -6142,14 +5825,6 @@ fn mmss(seconds: f64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
-fn join_path(base: &str, name: &str) -> String {
-    if base.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{base}/{name}")
-    }
-}
-
 /// Pasta do episódio: `Animes/B/Naruto/01.mkv` -> `Animes/B/Naruto`.
 fn anime_of(path: &str) -> Option<String> {
     path.rsplit_once('/').map(|(dir, _)| dir.to_owned())
@@ -6231,134 +5906,10 @@ fn apply_reader_msg(
     true
 }
 
-/// Cache dos cbz abertos no leitor (não é a pasta de downloads do usuário).
-fn reader_cache_dir() -> std::path::PathBuf {
-    vault::data_dir().join("leitor")
-}
-
-/// Inclui hash do caminho remoto para capítulos homônimos de pastas diferentes não colidirem.
-fn reader_cache_file(remote: &str, title: &str) -> std::path::PathBuf {
-    use sha2::{Digest, Sha256};
-    use std::fmt::Write as _;
-
-    let digest = Sha256::digest(remote.as_bytes());
-    let mut prefix = String::with_capacity(16);
-    for b in &digest[..8] {
-        let _ = write!(prefix, "{b:02x}");
-    }
-    let clean = safe_name(title);
-    let suffix = if clean.chars().count() > 100 {
-        let ext = std::path::Path::new(&clean)
-            .extension()
-            .and_then(|e| e.to_str())
-            .filter(|e| e.chars().count() <= 12)
-            .map(|e| format!(".{e}"))
-            .unwrap_or_default();
-        let keep = 100usize.saturating_sub(ext.chars().count());
-        format!("{}{ext}", clean.chars().take(keep).collect::<String>())
-    } else {
-        clean
-    };
-    reader_cache_dir().join(format!("{prefix}-{suffix}"))
-}
-
-/// Nomes das páginas de imagem dentro do cbz, em ordem natural (1, 2, 10).
-fn cbz_pages(path: &std::path::Path) -> Result<Vec<String>, String> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("cbz inválido: {e}"))?;
-    let mut names = Vec::new();
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.name().map_err(|e| e.to_string())?.into_owned();
-        if matches!(ext_of(&name).as_str(), "jpg" | "jpeg" | "png" | "webp")
-            && !name.starts_with("__MACOSX")
-        {
-            names.push(name);
-        }
-    }
-    names.sort_by(|a, b| natural_cmp(a, b));
-    if names.is_empty() {
-        return Err("cbz sem imagens dentro".to_owned());
-    }
-    Ok(names)
-}
-
-fn cbz_page(path: &std::path::Path, name: &str) -> Result<image::RgbaImage, String> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("cbz inválido: {e}"))?;
-    let mut entry = zip.by_name(name).map_err(|e| format!("página {name}: {e}"))?;
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut entry, &mut bytes).map_err(|e| e.to_string())?;
-    Ok(image::load_from_memory(&bytes)
-        .map_err(|e| format!("página {name}: {e}"))?
-        .to_rgba8())
-}
-
 fn texture_from(ctx: &egui::Context, name: &str, image: &image::RgbaImage) -> egui::TextureHandle {
     let size = [image.width() as usize, image.height() as usize];
     let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
     ctx.load_texture(name, color, egui::TextureOptions::LINEAR)
-}
-
-/// Extensão em minúsculas, sem o ponto (`Ep 01.MKV` -> `mkv`).
-fn ext_of(name: &str) -> String {
-    name.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
-}
-
-fn is_video(name: &str) -> bool {
-    matches!(ext_of(name).as_str(), "mkv" | "mp4" | "avi" | "m4v" | "webm" | "mov" | "ts" | "wmv" | "flv")
-}
-
-fn is_audio(name: &str) -> bool {
-    matches!(ext_of(name).as_str(), "mp3" | "flac" | "ogg" | "m4a" | "wav" | "opus" | "aac" | "wma")
-}
-
-/// O que o player embutido consegue abrir hoje (vídeo e áudio; mangá não tem leitor).
-fn is_media(name: &str) -> bool {
-    is_video(name) || is_audio(name)
-}
-
-/// O que "Baixar a pasta" leva junto: mídia e mangá (cbz). Legendas ficam de fora.
-fn is_downloadable(name: &str) -> bool {
-    is_media(name) || ext_of(name) == "cbz"
-}
-
-/// Ordem humana: `E2` antes de `E10`, e maiúsculas/minúsculas empatam.
-fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    let mut a = a.chars().peekable();
-    let mut b = b.chars().peekable();
-    loop {
-        match (a.peek().copied(), b.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
-                let na = take_number(&mut a);
-                let nb = take_number(&mut b);
-                if na != nb {
-                    return na.cmp(&nb);
-                }
-            }
-            (Some(ca), Some(cb)) => {
-                let (la, lb) = (ca.to_ascii_lowercase(), cb.to_ascii_lowercase());
-                if la != lb {
-                    return la.cmp(&lb);
-                }
-                a.next();
-                b.next();
-            }
-        }
-    }
-}
-
-fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> u64 {
-    let mut n: u64 = 0;
-    while let Some(c) = it.peek().copied().filter(|c| c.is_ascii_digit()) {
-        n = n.saturating_mul(10).saturating_add((c as u8 - b'0') as u64);
-        it.next();
-    }
-    n
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -6399,22 +5950,6 @@ fn downloads_dir() -> std::path::PathBuf {
     base.join("AniGUI")
 }
 
-fn acquire(gate: &Gate, max: usize) {
-    let (count, cv) = &**gate;
-    let mut active = count.lock().unwrap();
-    while *active >= max.max(1) {
-        active = cv.wait(active).unwrap();
-    }
-    *active += 1;
-}
-
-fn release(gate: &Gate) {
-    let (count, cv) = &**gate;
-    let mut active = count.lock().unwrap();
-    *active = active.saturating_sub(1);
-    cv.notify_one();
-}
-
 /// Segundo clique do duplo clique numa pasta: a pasta já abriu no primeiro, então o
 /// segundo cai na tela de carregamento e só o relógio diz que era duplo clique.
 fn is_folder_double(elapsed: f64, any_click: bool) -> bool {
@@ -6447,270 +5982,6 @@ fn scan_folder(
     // De cima para baixo, como a pasta aparece no AniGUI.
     files.sort_by(|a, b| natural_cmp(&a.1, &b.1));
     Ok((dirs, files))
-}
-
-/// Caminho relativo da nuvem → caminho local, um `safe_name` por componente.
-/// Componentes `..` e vazios não sobrevivem, então nada escapa da pasta de downloads.
-fn local_rel(rel: &str) -> std::path::PathBuf {
-    let mut out = std::path::PathBuf::new();
-    for part in rel.split('/').filter(|p| !p.is_empty() && *p != "." && *p != "..") {
-        let safe = safe_name(part);
-        if !safe.is_empty() {
-            out.push(safe);
-        }
-    }
-    out
-}
-
-/// Nome seguro para gravar: só o último componente, sem caractere inválido do Windows,
-/// sem ponto/espaço no fim e sem nome reservado (CON, NUL, COM1…).
-fn safe_name(name: &str) -> String {
-    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let mut out: String = base
-        .chars()
-        .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || (c as u32) < 0x20 { '_' } else { c })
-        .collect();
-    out = out.trim_end_matches([' ', '.']).to_owned();
-    if out.is_empty() || out == "." || out == ".." {
-        return "arquivo".to_owned();
-    }
-    // MAX_PATH conta a pasta de destino e o " (n)" do unique_dest.
-    if out.chars().count() > 150 {
-        let path = std::path::Path::new(&out);
-        let ext = path.extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
-        let ext = if ext.chars().count() > 12 { String::new() } else { ext };
-        let keep = 150usize.saturating_sub(ext.chars().count());
-        out = format!("{}{ext}", out.chars().take(keep).collect::<String>());
-    }
-    let head = out.split('.').next().unwrap_or(&out).trim_end().to_ascii_uppercase();
-    const RESERVED: [&str; 22] = [
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
-        "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    ];
-    if RESERVED.contains(&head.as_str()) {
-        out.insert(0, '_');
-    }
-    out
-}
-
-fn same_dest(a: &std::path::Path, b: &std::path::Path) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        a == b
-    }
-}
-
-fn dest_taken(candidate: &std::path::Path, reserved: &[std::path::PathBuf], check_partials: bool) -> bool {
-    candidate.exists()
-        || (check_partials && anitsu::has_partial_files(candidate))
-        || reserved.iter().any(|p| same_dest(p, candidate))
-}
-
-fn unique_dest_with(
-    dir: &std::path::Path,
-    name: &str,
-    reserved: &[std::path::PathBuf],
-    check_partials: bool,
-) -> std::path::PathBuf {
-    let candidate = dir.join(name);
-    if !dest_taken(&candidate, reserved, check_partials) {
-        return candidate;
-    }
-    let path = std::path::Path::new(name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("arquivo");
-    let ext = path.extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
-    for n in 1..1000 {
-        let candidate = dir.join(format!("{stem} ({n}){ext}"));
-        if !dest_taken(&candidate, reserved, check_partials) {
-            return candidate;
-        }
-    }
-    candidate
-}
-
-fn favorites_file() -> std::path::PathBuf {
-    vault::data_dir().join("favorites.json")
-}
-
-fn load_favorites() -> Vec<String> {
-    load_favorites_from(&favorites_file())
-}
-
-fn load_favorites_from(path: &std::path::Path) -> Vec<String> {
-    let Ok(raw) = std::fs::read_to_string(path) else { return Vec::new() };
-    let list: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
-    let mut out = Vec::new();
-    for item in list {
-        if !item.is_empty() && !out.iter().any(|existing| existing == &item) {
-            out.push(item);
-        }
-    }
-    out
-}
-
-fn save_favorites(favorites: &[String]) -> Result<(), String> {
-    save_favorites_to(&favorites_file(), favorites)
-}
-
-fn save_favorites_to(path: &std::path::Path, favorites: &[String]) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("criar {dir:?}: {e}"))?;
-    }
-    let text = serde_json::to_string_pretty(favorites).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("gravar favoritos: {e}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("trocar favoritos: {e}"))
-}
-
-fn format_speed(bytes_per_sec: f64) -> String {
-    if !bytes_per_sec.is_finite() || bytes_per_sec <= 0.0 {
-        return "0 KB/s (0.0 Mbps)".to_owned();
-    }
-    let mbps = (bytes_per_sec * 8.0) / 1_000_000.0;
-    if bytes_per_sec >= 1_048_576.0 {
-        format!("{:.1} MB/s ({mbps:.1} Mbps)", bytes_per_sec / 1_048_576.0)
-    } else {
-        format!("{:.0} KB/s ({mbps:.1} Mbps)", bytes_per_sec / 1024.0)
-    }
-}
-
-fn new_job(remote: String, name: String, dest: std::path::PathBuf, size: i64) -> Job {
-    Job {
-        id: next_job_id(),
-        name,
-        remote,
-        dest,
-        done: 0,
-        total: size.max(0) as u64,
-        speed_bps: 0.0,
-        speed_last_done: None,
-        speed_sample_at: None,
-        speed_accum_bytes: 0,
-        error: None,
-        waiting: true,
-        cancelled: false,
-        started: false,
-        finished: false,
-        cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        pause: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-    }
-}
-
-fn find_job_mut(jobs: &mut [Job], id: u64) -> Option<&mut Job> {
-    jobs.iter_mut().find(|j| j.id == id)
-}
-
-fn clear_done_jobs(jobs: &mut Vec<Job>) {
-    jobs.retain(|j| j.is_active());
-}
-
-fn apply_job_progress(jobs: &mut [Job], id: u64, done: u64, total: u64) {
-    if let Some(job) = find_job_mut(jobs, id) {
-        job.record_progress(done, total, std::time::Instant::now());
-    }
-}
-
-fn finish_job(jobs: &mut [Job], id: u64, result: Result<(), String>) {
-    if let Some(job) = find_job_mut(jobs, id) {
-        job.started = false;
-        job.reset_speed();
-        match result {
-            Ok(()) => {
-                job.done = job.total;
-                job.finished = true;
-            }
-            Err(e) if e == "__cancelled__" => {
-                job.cancelled = true;
-                job.pause.store(false, std::sync::atomic::Ordering::Relaxed);
-            }
-            Err(e) => job.error = Some(e),
-        }
-    }
-}
-
-/// Reserva destino único considerando disco, fila ativa e parciais órfãos.
-/// Ignora se o mesmo `remote` já estiver ativo na fila.
-fn enqueue_download(
-    jobs: &mut Vec<Job>,
-    dir: &std::path::Path,
-    remote: String,
-    name: String,
-    size: i64,
-) -> bool {
-    if jobs.iter().any(|j| j.is_active() && j.remote == remote) {
-        return false;
-    }
-    let reserved: Vec<std::path::PathBuf> = jobs.iter().filter(|j| j.is_active()).map(|j| j.dest.clone()).collect();
-    let dest = unique_dest_with(dir, &safe_name(&name), &reserved, true);
-    jobs.push(new_job(remote, name, dest, size));
-    true
-}
-
-fn enqueue_plan_files(
-    jobs: &mut Vec<Job>,
-    base: &std::path::Path,
-    files: Vec<(String, String, i64)>,
-) {
-    let mut reserved: Vec<std::path::PathBuf> = jobs.iter().filter(|j| j.is_active()).map(|j| j.dest.clone()).collect();
-    for (remote, rel, size) in files {
-        if jobs.iter().any(|j| j.is_active() && j.remote == remote) {
-            continue;
-        }
-        let raw_dest = base.join(local_rel(&rel));
-        if raw_dest.exists() {
-            continue;
-        }
-        let dest = if reserved.iter().any(|p| same_dest(p, &raw_dest)) {
-            let parent = raw_dest.parent().unwrap_or(base);
-            let leaf = raw_dest.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
-            unique_dest_with(parent, leaf, &reserved, true)
-        } else {
-            raw_dest
-        };
-        reserved.push(dest.clone());
-        let leaf = rel.rsplit('/').next().unwrap_or(&rel).to_owned();
-        jobs.push(new_job(remote, leaf, dest, size));
-    }
-}
-
-fn format_date(s: &str) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let date = s.get(0..10).unwrap_or(s);
-    let parts: Vec<&str> = date.split('-').collect();
-    if parts.len() == 3 {
-        if let (Ok(y), Ok(m), Ok(d)) = (
-            parts[0].parse::<i32>(),
-            parts[1].parse::<usize>(),
-            parts[2].parse::<u32>(),
-        ) {
-            if (1..=12).contains(&m) {
-                return format!("{} {}, {}", MONTHS[m - 1], d, y);
-            }
-        }
-    }
-    s.to_owned()
-}
-
-fn format_size(bytes: i64) -> String {
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let units = ["KB", "MB", "GB", "TB"];
-    let mut v = bytes as f64 / 1024.0;
-    let mut i = 0;
-    while v >= 1024.0 && i + 1 < units.len() {
-        v /= 1024.0;
-        i += 1;
-    }
-    if v >= 10.0 {
-        format!("{v:.0} {}", units[i])
-    } else {
-        format!("{v:.1} {}", units[i])
-    }
 }
 
 fn centered(p: &egui::Painter, cx: f32, y: f32, msg: &str) {
