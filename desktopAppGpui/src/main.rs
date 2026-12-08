@@ -524,7 +524,7 @@ impl AppView {
             return;
         }
         if let Some(p) = &self.player {
-            let info = presence::resolve_media(&p.remote, None);
+            let info = presence::resolve_media(Some(&p.remote), &p.title, None);
             let (start, end) = if !p.paused && p.duration > 0.0 {
                 let now = presence::now();
                 let start = now - p.time_pos.max(0.0) as i64;
