@@ -1,7 +1,7 @@
 //! Tokens visuais 1:1 para GPUI baseados em `DESIGN.md` (Anitsu Dark/Light)
 //! e `DESIGN-TWICESTANS.md` (Twice Stans Galeria).
 
-use gpui::{Hsla, rgb, rgba};
+use gpui_kit::{Hsla, rgb, rgba};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ThemeMode {
