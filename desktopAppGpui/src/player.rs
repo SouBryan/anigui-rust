@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::RenderImage;
+use gpui_kit::RenderImage;
 use image::{Frame, ImageBuffer, Rgba};
 use smallvec::smallvec;
 
