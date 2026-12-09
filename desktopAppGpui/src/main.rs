@@ -30,6 +30,7 @@ mod settings;
 #[path = "../../desktopApp/src/vault.rs"]
 mod vault;
 
+mod icons;
 mod player;
 mod theme;
 
@@ -52,27 +53,31 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anitsu::{DirectoryListing, FileInfo, SearchResponse};
-use gpui_kit::assets::{Assets, IconName};
-use gpui_kit::component::Root;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Root, Theme as KitTheme, ThemeMode as KitThemeMode};
 use gpui_kit::{
-    AsyncApp, Bounds, Context, Entity, FocusHandle, Hsla, ImageSource, KeyDownEvent, RenderImage,
-    SharedString, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, div, img,
-    prelude::*, px, rgb, rgba, size,
+    App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, ImageSource, KeyDownEvent,
+    MouseButton, MouseDownEvent, Pixels, Point, RenderImage, SharedString, Subscription,
+    WeakEntity, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, rgba, size,
 };
+use icons::{AniAssets, AniIcon, icon};
 use image::Frame;
 use serde_json::Value;
 use smallvec::smallvec;
 use theme::{Palette, ThemeMode};
 
-fn icon(name: IconName, px_size: f32, color: Hsla) -> impl IntoElement {
-    div()
-        .text_size(px(px_size))
-        .text_color(color)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(name)
+fn sync_kit_theme(mode: ThemeMode, p: Palette, window: Option<&mut Window>, cx: &mut App) {
+    let kit_mode = match mode {
+        ThemeMode::Dark => KitThemeMode::Dark,
+        ThemeMode::Light | ThemeMode::Twice => KitThemeMode::Light,
+    };
+    KitTheme::change(kit_mode, window, cx);
+    let th = KitTheme::global_mut(cx);
+    th.background = p.bg;
+    th.foreground = p.fg_bright;
+    th.input = p.bg;
+    th.muted_foreground = p.fg_muted;
+    th.ring = p.primary;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -80,6 +85,26 @@ enum NavSection {
     Browse,
     Catalog,
     Favorites,
+    Playlist(u64),
+}
+
+#[derive(Clone)]
+enum CtxTarget {
+    File {
+        remote: String,
+        name: String,
+        size: i64,
+    },
+    Folder {
+        path: String,
+        name: String,
+    },
+}
+
+#[derive(Clone)]
+struct CtxMenu {
+    target: CtxTarget,
+    pos: Point<Pixels>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,6 +159,10 @@ enum Msg {
     ProfileReady {
         avatar: Option<Arc<RenderImage>>,
         discord_name: Option<String>,
+    },
+    FolderFiles {
+        folder_name: String,
+        files: Vec<(String, String, i64)>,
     },
 }
 
@@ -302,6 +331,7 @@ struct AppView {
     show_transfers: bool,
     modal: Option<ModalKind>,
     show_user_menu: bool,
+    ctx_menu: Option<CtxMenu>,
     player: Option<PlayerSession>,
     player_focus: FocusHandle,
     reader: Option<ReaderSession>,
@@ -318,6 +348,7 @@ impl AppView {
         let loaded_settings = settings::load();
         let mode = ThemeMode::parse(&loaded_settings.theme);
         let palette = Palette::for_mode(mode);
+        sync_kit_theme(mode, palette, Some(window), cx);
         let favorites = downloads::load_favorites();
         let dl_dir = PathBuf::from(&loaded_settings.download_dir);
         let initial_jobs = downloads::load_queue(&dl_dir);
@@ -384,6 +415,7 @@ impl AppView {
             show_transfers: true,
             modal: None,
             show_user_menu: false,
+            ctx_menu: None,
             player: None,
             player_focus: cx.focus_handle(),
             reader: None,
@@ -483,6 +515,19 @@ impl AppView {
                             if discord_name.is_some() {
                                 self.discord_name = discord_name;
                             }
+                        }
+                        Msg::FolderFiles { folder_name, files } => {
+                            let dir = PathBuf::from(&self.settings.download_dir).join(media::safe_name(&folder_name));
+                            let mut count = 0usize;
+                            if let Ok(mut g) = self.jobs.lock() {
+                                for (remote, name, size) in files {
+                                    if downloads::enqueue_download(&mut g, &dir, remote, name, size) {
+                                        count += 1;
+                                    }
+                                }
+                            }
+                            self.show_transfers = true;
+                            self.status_toast = Some(format!("Adicionados {count} arquivos de {folder_name} à fila"));
                         }
                         Msg::LoggedOut => {
                             self.session = None;
@@ -900,13 +945,67 @@ impl AppView {
         cx.notify();
     }
 
-    fn cycle_theme(&mut self, cx: &mut Context<Self>) {
-        let next = self.palette.mode.next();
-        self.set_theme(next, cx);
+    fn enqueue_folder(&mut self, folder_path: String, folder_name: String, cx: &mut Context<Self>) {
+        let Some(mut session) = self.session.clone() else {
+            return;
+        };
+        self.status_toast = Some(format!("Listando pasta {folder_name}..."));
+        cx.notify();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || match client_for(&mut session) {
+            Ok(client) => match client.list(&folder_path) {
+                Ok(listing) => {
+                    let files: Vec<(String, String, i64)> = listing
+                        .files
+                        .into_iter()
+                        .filter(|f| !f.is_directory)
+                        .map(|f| (media::join_path(&folder_path, &f.name), f.name, f.size))
+                        .collect();
+                    let _ = tx.send(Msg::FolderFiles { folder_name, files });
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::Failed(format!("Erro ao listar pasta: {e}")));
+                }
+            },
+            Err(e) => {
+                let _ = tx.send(Msg::SessionExpired(e));
+            }
+        });
     }
 
-    fn set_theme(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
+    fn add_to_playlist(
+        &mut self,
+        pl_id: u64,
+        remote: String,
+        name: String,
+        size: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let added = self.playlists.add(
+            pl_id,
+            vec![playlist::Item {
+                path: remote,
+                name: name.clone(),
+                size,
+            }],
+        );
+        let _ = playlist::save(&self.playlists);
+        self.status_toast = Some(if added > 0 {
+            format!("Adicionado à playlist: {name}")
+        } else {
+            format!("Já está na playlist: {name}")
+        });
+        cx.notify();
+    }
+
+    fn cycle_theme(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let next = self.palette.mode.next();
+        self.set_theme(next, window, cx);
+    }
+
+    fn set_theme(&mut self, mode: ThemeMode, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.palette = Palette::for_mode(mode);
+        sync_kit_theme(mode, self.palette, window, cx);
         self.settings.theme = mode.as_str().to_owned();
         let _ = settings::save(&self.settings);
         cx.notify();
@@ -1432,7 +1531,7 @@ impl AppView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(icon(IconName::Cloud, 16.0, p.primary_fg)),
+                                    .child(icon(AniIcon::Cloud, 16.0, p.primary_fg)),
                             )
                             .child(
                                 div()
@@ -1466,7 +1565,7 @@ impl AppView {
                                                 this.navigate_back(cx);
                                             }))
                                             .child(icon(
-                                                IconName::ArrowLeft,
+                                                AniIcon::ArrowLeft,
                                                 14.0,
                                                 if self.history.can_back() {
                                                     p.fg
@@ -1490,7 +1589,7 @@ impl AppView {
                                                 this.navigate_forward(cx);
                                             }))
                                             .child(icon(
-                                                IconName::ArrowRight,
+                                                AniIcon::ArrowRight,
                                                 14.0,
                                                 if self.history.can_forward() {
                                                     p.fg
@@ -1517,7 +1616,7 @@ impl AppView {
                                                 }
                                             }))
                                             .child(icon(
-                                                IconName::ArrowUp,
+                                                AniIcon::ArrowUp,
                                                 14.0,
                                                 if has_parent {
                                                     p.fg
@@ -1540,7 +1639,7 @@ impl AppView {
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.load_folder(reload_path.clone(), cx);
                                             }))
-                                            .child(icon(IconName::RotateCw, 14.0, p.fg)),
+                                            .child(icon(AniIcon::Refresh, 14.0, p.fg)),
                                     ),
                             )
                             .child(div().flex().items_center().gap_1().children(crumb_els))
@@ -1564,7 +1663,7 @@ impl AppView {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(icon(IconName::Search, 14.0, p.fg_muted))
+                                .child(icon(AniIcon::Search, 14.0, p.fg_muted))
                                 .child(
                                     div()
                                         .flex_1()
@@ -1603,7 +1702,7 @@ impl AppView {
                                             cx.notify();
                                         }))
                                         .child(icon(
-                                            IconName::LayoutGrid,
+                                            AniIcon::Grid,
                                             14.0,
                                             if self.view_mode == ViewMode::Grid {
                                                 p.primary_fg
@@ -1632,7 +1731,7 @@ impl AppView {
                                             cx.notify();
                                         }))
                                         .child(icon(
-                                            IconName::List,
+                                            AniIcon::List,
                                             14.0,
                                             if self.view_mode == ViewMode::List {
                                                 p.primary_fg
@@ -1744,7 +1843,7 @@ impl AppView {
                                 .cursor_pointer()
                                 .text_xs()
                                 .text_color(p.fg)
-                                .on_click(cx.listener(|this, _, _, cx| this.cycle_theme(cx)))
+                                .on_click(cx.listener(|this, _, _, cx| this.cycle_theme(None, cx)))
                                 .child(p.mode.label()),
                         )
                     }),
@@ -1787,7 +1886,7 @@ impl AppView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.navigate_to(name.clone(), cx);
                     }))
-                    .child(icon(IconName::Folder, 14.0, p.fg_muted))
+                    .child(icon(AniIcon::Folder, 14.0, p.fg_muted))
                     .child(div().truncate().child(dir.name.clone()))
                     .into_any_element(),
             );
@@ -1796,7 +1895,7 @@ impl AppView {
         let mut pl_items = Vec::new();
         for (i, pl) in self.playlists.playlists.iter().take(8).enumerate() {
             let pid = pl.id;
-            let pname = pl.name.clone();
+            let active = self.nav == NavSection::Playlist(pid);
             pl_items.push(
                 div()
                     .id(("side-pl", i))
@@ -1804,17 +1903,28 @@ impl AppView {
                     .py(px(5.0))
                     .rounded_lg()
                     .cursor_pointer()
-                    .hover(|s| s.bg(p.surface_hover))
+                    .bg(if active {
+                        p.primary_soft
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .hover(|s| if active { s } else { s.bg(p.surface_hover) })
                     .flex()
                     .items_center()
                     .gap_2()
                     .text_xs()
-                    .text_color(p.fg_muted)
+                    .font_weight(if active {
+                        gpui_kit::FontWeight::SEMIBOLD
+                    } else {
+                        gpui_kit::FontWeight::NORMAL
+                    })
+                    .text_color(if active { p.fg_bright } else { p.fg_muted })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.status_toast = Some(format!("Playlist #{pid}: {pname}"));
+                        this.nav = NavSection::Playlist(pid);
+                        this.sync_presence();
                         cx.notify();
                     }))
-                    .child(icon(IconName::List, 13.0, p.fg_muted))
+                    .child(icon(AniIcon::List, 13.0, if active { p.primary } else { p.fg_muted }))
                     .child(div().truncate().child(pl.name.clone()))
                     .into_any_element(),
             );
@@ -1846,7 +1956,7 @@ impl AppView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.navigate_to(path.clone(), cx);
                     }))
-                    .child(icon(IconName::Star, 12.0, p.warning))
+                    .child(icon(AniIcon::Star, 12.0, p.warning))
                     .child(div().truncate().child(leaf))
                     .into_any_element(),
             );
@@ -1903,7 +2013,7 @@ impl AppView {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.navigate_to(String::new(), cx);
                             }))
-                            .child(icon(IconName::Cloud, 14.0, p.primary))
+                            .child(icon(AniIcon::Cloud, 14.0, p.primary))
                             .child("Acervo"),
                     )
                     .children(dir_items),
@@ -1944,7 +2054,7 @@ impl AppView {
                                         let _ = playlist::save(&this.playlists);
                                         cx.notify();
                                     }))
-                                    .child(icon(IconName::Plus, 13.0, p.fg_muted)),
+                                    .child(icon(AniIcon::Plus, 13.0, p.fg_muted)),
                             ),
                     )
                     .child(if pl_items.is_empty() {
@@ -1982,7 +2092,7 @@ impl AppView {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(icon(IconName::Star, 13.0, p.warning))
+                                    .child(icon(AniIcon::Star, 13.0, p.warning))
                                     .child(
                                         div()
                                             .text_xs()
@@ -1991,7 +2101,7 @@ impl AppView {
                                             .child("Favoritos"),
                                     ),
                             )
-                            .child(icon(IconName::ChevronDown, 13.0, p.fg_muted)),
+                            .child(icon(AniIcon::ChevronDown, 13.0, p.fg_muted)),
                     )
                     .child(if fav_items.is_empty() {
                         div()
@@ -2174,7 +2284,7 @@ impl AppView {
                                     .object_fit(gpui_kit::ObjectFit::Cover)
                                     .into_any_element()
                             } else {
-                                icon(IconName::Folder, 24.0, p.fg_muted).into_any_element()
+                                icon(AniIcon::Folder, 24.0, p.fg_muted).into_any_element()
                             }),
                     )
                     .child(
@@ -2249,7 +2359,7 @@ impl AppView {
                                 .items_center()
                                 .gap_3()
                                 .child(icon(
-                                    if is_dir { IconName::Folder } else { IconName::File },
+                                    if is_dir { AniIcon::Folder } else { AniIcon::File },
                                     16.0,
                                     p.primary,
                                 ))
@@ -2413,9 +2523,22 @@ impl AppView {
         };
 
         let item_click = item.clone();
+        let item_dbl = item.clone();
         let item_dl = item.clone();
         let nav_path = full_path.clone();
-        let fav_path = full_path;
+        let fav_path = full_path.clone();
+        let ctx_target = if item.is_directory {
+            CtxTarget::Folder {
+                path: full_path,
+                name: item.name.clone(),
+            }
+        } else {
+            CtxTarget::File {
+                remote: full_path,
+                name: item.name.clone(),
+                size: item.size,
+            }
+        };
 
         div()
             .id(("grid-card", index))
@@ -2432,9 +2555,22 @@ impl AppView {
             .items_center()
             .justify_between()
             .gap_3()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.ctx_menu = Some(CtxMenu {
+                        target: ctx_target.clone(),
+                        pos: ev.position,
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 if item_click.is_directory {
                     this.navigate_to(nav_path.clone(), cx);
+                } else if ev.click_count() >= 2 {
+                    this.enqueue_file(&item_dbl, cx);
                 } else {
                     this.open_file_item(&item_click, cx);
                 }
@@ -2460,9 +2596,9 @@ impl AppView {
                             .items_center()
                             .justify_center()
                             .child(if item.is_directory {
-                                icon(IconName::Folder, 20.0, p.primary_fg).into_any_element()
+                                icon(AniIcon::Folder, 20.0, p.primary_fg).into_any_element()
                             } else {
-                                icon(IconName::File, 20.0, p.primary).into_any_element()
+                                icon(AniIcon::File, 20.0, p.primary).into_any_element()
                             }),
                     )
                     .child(
@@ -2499,7 +2635,7 @@ impl AppView {
                         this.toggle_favorite(&fav_path, cx);
                     }))
                     .child(icon(
-                        IconName::Star,
+                        AniIcon::Star,
                         15.0,
                         if is_fav { p.warning } else { meta_fg },
                     ))
@@ -2519,7 +2655,7 @@ impl AppView {
                         cx.stop_propagation();
                         this.enqueue_file(&item_dl, cx);
                     }))
-                    .child(icon(IconName::Download, 14.0, p.fg))
+                    .child(icon(AniIcon::Download, 14.0, p.fg))
                     .into_any_element()
             })
     }
@@ -2533,8 +2669,21 @@ impl AppView {
         let p = self.palette;
         let full_path = media::join_path(&self.current_path, &item.name);
         let item_click = item.clone();
+        let item_dbl = item.clone();
         let item_dl = item.clone();
         let nav_path = full_path.clone();
+        let ctx_target = if item.is_directory {
+            CtxTarget::Folder {
+                path: full_path,
+                name: item.name.clone(),
+            }
+        } else {
+            CtxTarget::File {
+                remote: full_path,
+                name: item.name.clone(),
+                size: item.size,
+            }
+        };
 
         div()
             .id(("list-row", index))
@@ -2550,9 +2699,22 @@ impl AppView {
             .items_center()
             .justify_between()
             .gap_3()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.ctx_menu = Some(CtxMenu {
+                        target: ctx_target.clone(),
+                        pos: ev.position,
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 if item_click.is_directory {
                     this.navigate_to(nav_path.clone(), cx);
+                } else if ev.click_count() >= 2 {
+                    this.enqueue_file(&item_dbl, cx);
                 } else {
                     this.open_file_item(&item_click, cx);
                 }
@@ -2564,9 +2726,9 @@ impl AppView {
                     .gap_3()
                     .child(icon(
                         if item.is_directory {
-                            IconName::Folder
+                            AniIcon::Folder
                         } else {
-                            IconName::File
+                            AniIcon::File
                         },
                         16.0,
                         p.primary,
@@ -2610,7 +2772,7 @@ impl AppView {
                                     cx.stop_propagation();
                                     this.enqueue_file(&item_dl, cx);
                                 }))
-                                .child(icon(IconName::Download, 13.0, p.fg)),
+                                .child(icon(AniIcon::Download, 13.0, p.fg)),
                         )
                     }),
             )
@@ -2644,7 +2806,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(icon(IconName::Star, 14.0, p.warning))
+                            .child(icon(AniIcon::Star, 14.0, p.warning))
                             .child(
                                 div()
                                     .text_xs()
@@ -2813,9 +2975,9 @@ impl AppView {
                                                 }))
                                                 .child(icon(
                                                     if is_paused {
-                                                        IconName::Play
+                                                        AniIcon::Play
                                                     } else {
-                                                        IconName::Pause
+                                                        AniIcon::Pause
                                                     },
                                                     12.0,
                                                     p.fg,
@@ -2843,7 +3005,7 @@ impl AppView {
                                                     }
                                                     cx.notify();
                                                 }))
-                                                .child(icon(IconName::X, 12.0, p.primary)),
+                                                .child(icon(AniIcon::X, 12.0, p.primary)),
                                         ),
                                 )
                             }),
@@ -2876,7 +3038,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(icon(IconName::Download, 16.0, p.primary))
+                            .child(icon(AniIcon::Download, 16.0, p.primary))
                             .child(
                                 div()
                                     .text_sm()
@@ -2911,7 +3073,7 @@ impl AppView {
                                         }
                                         cx.notify();
                                     }))
-                                    .child(icon(IconName::Check, 14.0, p.fg_muted)),
+                                    .child(icon(AniIcon::Check, 14.0, p.fg_muted)),
                             )
                             .child(
                                 div()
@@ -2934,7 +3096,7 @@ impl AppView {
                                         }
                                         cx.notify();
                                     }))
-                                    .child(icon(IconName::Pause, 14.0, p.fg_muted)),
+                                    .child(icon(AniIcon::Pause, 14.0, p.fg_muted)),
                             )
                             .child(
                                 div()
@@ -2951,7 +3113,7 @@ impl AppView {
                                         this.show_transfers = false;
                                         cx.notify();
                                     }))
-                                    .child(icon(IconName::X, 14.0, p.fg_muted)),
+                                    .child(icon(AniIcon::X, 14.0, p.fg_muted)),
                             ),
                     ),
             )
@@ -2964,7 +3126,7 @@ impl AppView {
                     .items_center()
                     .justify_center()
                     .gap_2()
-                    .child(icon(IconName::Download, 24.0, p.fg_muted))
+                    .child(icon(AniIcon::Download, 24.0, p.fg_muted))
                     .child(
                         div()
                             .text_sm()
@@ -3009,7 +3171,7 @@ impl AppView {
                 .text_xs()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(if active { p.primary_fg } else { p.fg })
-                .on_click(cx.listener(move |this, _, _, cx| this.set_theme(mode, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_theme(mode, None, cx)))
                 .child(mode.label())
         };
         let player_btn =
@@ -3072,8 +3234,8 @@ impl AppView {
                                     .gap_2()
                                     .child(icon(
                                         match kind {
-                                            ModalKind::Settings => IconName::Settings,
-                                            ModalKind::About => IconName::Info,
+                                            ModalKind::Settings => AniIcon::Settings,
+                                            ModalKind::About => AniIcon::Info,
                                         },
                                         18.0,
                                         p.primary,
@@ -3104,7 +3266,7 @@ impl AppView {
                                         this.modal = None;
                                         cx.notify();
                                     }))
-                                    .child(icon(IconName::X, 14.0, p.fg)),
+                                    .child(icon(AniIcon::X, 14.0, p.fg)),
                             ),
                     )
                     .child(match kind {
@@ -3354,7 +3516,7 @@ impl AppView {
                                     .text_xs()
                                     .text_color(p.fg)
                                     .on_click(cx.listener(|this, _, _, cx| this.close_reader(cx)))
-                                    .child(icon(IconName::ArrowLeft, 13.0, p.fg))
+                                    .child(icon(AniIcon::ArrowLeft, 13.0, p.fg))
                                     .child("Fechar"),
                             )
                             .child(
@@ -3388,7 +3550,7 @@ impl AppView {
                                             this.reader_goto(idx - 1, cx);
                                         }
                                     }))
-                                    .child(icon(IconName::ArrowLeft, 13.0, p.fg))
+                                    .child(icon(AniIcon::ArrowLeft, 13.0, p.fg))
                                     .child("Página"),
                             )
                             .child(
@@ -3414,7 +3576,7 @@ impl AppView {
                                         this.reader_goto(idx + 1, cx);
                                     }))
                                     .child("Próxima")
-                                    .child(icon(IconName::ArrowRight, 13.0, p.primary_fg)),
+                                    .child(icon(AniIcon::ArrowRight, 13.0, p.primary_fg)),
                             ),
                     ),
             )
@@ -3567,7 +3729,7 @@ impl AppView {
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(p.fg)
                                     .on_click(cx.listener(|this, _, _, cx| this.close_player(cx)))
-                                    .child(icon(IconName::ArrowLeft, 14.0, p.fg))
+                                    .child(icon(AniIcon::ArrowLeft, 14.0, p.fg))
                                     .child("Voltar ao acervo"),
                             )
                             .child(
@@ -3604,7 +3766,7 @@ impl AppView {
                                             this.step_episode_internal(-1);
                                             cx.notify();
                                         }))
-                                        .child(icon(IconName::SkipBack, 13.0, p.fg))
+                                        .child(icon(AniIcon::SkipBack, 13.0, p.fg))
                                         .child("Anterior"),
                                 )
                             })
@@ -3629,7 +3791,7 @@ impl AppView {
                                             cx.notify();
                                         }))
                                         .child("Próximo")
-                                        .child(icon(IconName::SkipForward, 13.0, p.fg)),
+                                        .child(icon(AniIcon::SkipForward, 13.0, p.fg)),
                                 )
                             })
                             .child(
@@ -3732,7 +3894,7 @@ impl AppView {
                                     cx.notify();
                                 }))
                                 .child(label)
-                                .child(icon(IconName::SkipForward, 13.0, p.primary_fg)),
+                                .child(icon(AniIcon::SkipForward, 13.0, p.primary_fg)),
                         )
                     }),
             )
@@ -3856,9 +4018,9 @@ impl AppView {
                                             }))
                                             .child(icon(
                                                 if ps.paused {
-                                                    IconName::Play
+                                                    AniIcon::Play
                                                 } else {
-                                                    IconName::Pause
+                                                    AniIcon::Pause
                                                 },
                                                 13.0,
                                                 p.primary_fg,
@@ -3937,9 +4099,9 @@ impl AppView {
                                             }))
                                             .child(icon(
                                                 if ps.muted {
-                                                    IconName::VolumeX
+                                                    AniIcon::VolumeX
                                                 } else {
-                                                    IconName::Volume2
+                                                    AniIcon::Volume
                                                 },
                                                 14.0,
                                                 p.fg,
@@ -4008,6 +4170,505 @@ impl AppView {
             )
             .into_any_element()
     }
+    fn open_playlist_item(&mut self, pl_id: u64, pos: usize, cx: &mut Context<Self>) {
+        let Some(pl) = self.playlists.get(pl_id) else {
+            return;
+        };
+        let Some(item) = pl.items.get(pos).cloned() else {
+            return;
+        };
+        let Some(mut session) = self.session.clone() else {
+            return;
+        };
+        let cookie = client_for(&mut session)
+            .ok()
+            .and_then(|_| auth::cookie_from_session(&session).ok());
+        let Ok(url) = stream_url_for(&item.path) else {
+            return;
+        };
+        let is_audio = media::is_audio(&item.name);
+        let init_vol = if is_audio {
+            self.settings.volume_audio as f64
+        } else {
+            self.settings.volume_video as f64
+        };
+        let queue: Vec<FileInfo> = pl
+            .items
+            .iter()
+            .map(|it| FileInfo {
+                name: it.name.clone(),
+                is_directory: false,
+                size: it.size,
+                modified: String::new(),
+                extension: None,
+            })
+            .collect();
+        self.player = None;
+        match player::MpvPlayer::open(&url, cookie.as_deref(), init_vol) {
+            Ok(mpv) => {
+                self.player = Some(PlayerSession {
+                    mpv,
+                    remote: item.path,
+                    title: item.name,
+                    is_audio,
+                    frame: None,
+                    queue,
+                    queue_pos: pos,
+                    chapters: Vec::new(),
+                    tracks: Vec::new(),
+                    show_tracks: false,
+                    time_pos: 0.0,
+                    duration: 0.0,
+                    paused: false,
+                    volume: init_vol,
+                    muted: false,
+                    tick_count: 0,
+                });
+                self.sync_presence();
+            }
+            Err(e) => {
+                self.status_toast = Some(format!("Player: {e}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_playlist(&self, pid: u64, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let Some(pl) = self.playlists.get(pid) else {
+            return div()
+                .flex_1()
+                .h_full()
+                .p_4()
+                .text_xs()
+                .text_color(p.fg_muted)
+                .child("Playlist não encontrada.")
+                .into_any_element();
+        };
+        let name = pl.name.clone();
+        let count = pl.items.len();
+        let mut rows = Vec::with_capacity(count);
+        for (i, item) in pl.items.iter().enumerate() {
+            let it_path = item.path.clone();
+            let it_name = item.name.clone();
+            let it_size = item.size;
+            rows.push(
+                div()
+                    .id(("pl-row", i))
+                    .px_4()
+                    .py(px(10.0))
+                    .rounded_xl()
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .hover(|s| s.border_color(p.primary))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_playlist_item(pid, i, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .min_w_0()
+                            .flex_1()
+                            .child(icon(AniIcon::Play, 14.0, p.primary))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(p.fg_bright)
+                                            .truncate()
+                                            .child(it_name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.fg_muted)
+                                            .truncate()
+                                            .child(it_path.clone()),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id(("pl-dl", i))
+                                    .w(px(26.0))
+                                    .h(px(26.0))
+                                    .rounded_md()
+                                    .bg(p.surface_elevated)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        let dir = PathBuf::from(&this.settings.download_dir);
+                                        if let Ok(mut g) = this.jobs.lock() {
+                                            downloads::enqueue_download(
+                                                &mut g,
+                                                &dir,
+                                                it_path.clone(),
+                                                it_name.clone(),
+                                                it_size,
+                                            );
+                                        }
+                                        this.show_transfers = true;
+                                        cx.notify();
+                                    }))
+                                    .child(icon(AniIcon::Download, 13.0, p.fg)),
+                            )
+                            .child(
+                                div()
+                                    .id(("pl-rm", i))
+                                    .w(px(26.0))
+                                    .h(px(26.0))
+                                    .rounded_md()
+                                    .bg(p.primary_soft)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.playlists.remove_item(pid, i);
+                                        let _ = playlist::save(&this.playlists);
+                                        cx.notify();
+                                    }))
+                                    .child(icon(AniIcon::X, 13.0, p.primary)),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .flex_1()
+            .h_full()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(p.fg_bright)
+                            .child(format!("{name} ({count} itens)")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(count > 0, |el| {
+                                el.child(
+                                    div()
+                                        .id("pl-play-all")
+                                        .px_3()
+                                        .py(px(5.0))
+                                        .rounded_lg()
+                                        .bg(p.primary)
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(p.primary_fg)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_playlist_item(pid, 0, cx);
+                                        }))
+                                        .child(icon(AniIcon::Play, 12.0, p.primary_fg))
+                                        .child("Tocar tudo"),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("pl-delete")
+                                    .px_3()
+                                    .py(px(5.0))
+                                    .rounded_lg()
+                                    .bg(p.surface_elevated)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(p.destructive)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.playlists.remove(pid);
+                                        let _ = playlist::save(&this.playlists);
+                                        this.nav = NavSection::Browse;
+                                        cx.notify();
+                                    }))
+                                    .child("Excluir playlist"),
+                            ),
+                    ),
+            )
+            .child(if rows.is_empty() {
+                div()
+                    .p_5()
+                    .rounded_xl()
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .text_xs()
+                    .text_color(p.fg_muted)
+                    .child("Playlist vazia. Clique com o botão direito em qualquer arquivo para adicionar.")
+                    .into_any_element()
+            } else {
+                div()
+                    .id("playlist-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(rows)
+                    .into_any_element()
+            })
+            .into_any_element()
+    }
+
+    fn render_ctx_menu(&self, menu: CtxMenu, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let x = menu.pos.x.max(px(12.0));
+        let y = menu.pos.y.max(px(12.0));
+
+        let mut items: Vec<gpui_kit::AnyElement> = Vec::new();
+        match &menu.target {
+            CtxTarget::Folder { path, name } => {
+                let open_path = path.clone();
+                let dl_path = path.clone();
+                let dl_name = name.clone();
+                let fav_path = path.clone();
+                let is_fav = self.is_favorite(path);
+                items.push(
+                    div()
+                        .id("ctx-open-dir")
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_md()
+                        .hover(|s| s.bg(p.surface_hover))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(p.fg)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ctx_menu = None;
+                            this.navigate_to(open_path.clone(), cx);
+                        }))
+                        .child(icon(AniIcon::Folder, 13.0, p.primary))
+                        .child("Abrir pasta")
+                        .into_any_element(),
+                );
+                items.push(
+                    div()
+                        .id("ctx-dl-dir")
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_md()
+                        .hover(|s| s.bg(p.surface_hover))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(p.fg)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ctx_menu = None;
+                            this.enqueue_folder(dl_path.clone(), dl_name.clone(), cx);
+                        }))
+                        .child(icon(AniIcon::Download, 13.0, p.fg_muted))
+                        .child("Baixar pasta")
+                        .into_any_element(),
+                );
+                items.push(
+                    div()
+                        .id("ctx-fav-dir")
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_md()
+                        .hover(|s| s.bg(p.surface_hover))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(p.fg)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ctx_menu = None;
+                            this.toggle_favorite(&fav_path, cx);
+                        }))
+                        .child(icon(AniIcon::Star, 13.0, p.warning))
+                        .child(if is_fav {
+                            "Remover favorito"
+                        } else {
+                            "Adicionar aos favoritos"
+                        })
+                        .into_any_element(),
+                );
+            }
+            CtxTarget::File { remote, name, size } => {
+                let info = FileInfo {
+                    name: name.clone(),
+                    is_directory: false,
+                    size: *size,
+                    modified: String::new(),
+                    extension: None,
+                };
+                let info_play = info.clone();
+                let info_dl = info;
+                items.push(
+                    div()
+                        .id("ctx-play-file")
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_md()
+                        .hover(|s| s.bg(p.surface_hover))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(p.fg)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ctx_menu = None;
+                            this.open_file_item(&info_play, cx);
+                        }))
+                        .child(icon(AniIcon::Play, 13.0, p.primary))
+                        .child("Tocar / Abrir")
+                        .into_any_element(),
+                );
+                items.push(
+                    div()
+                        .id("ctx-dl-file")
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded_md()
+                        .hover(|s| s.bg(p.surface_hover))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(p.fg)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ctx_menu = None;
+                            this.enqueue_file(&info_dl, cx);
+                        }))
+                        .child(icon(AniIcon::Download, 13.0, p.fg_muted))
+                        .child("Baixar")
+                        .into_any_element(),
+                );
+                if !self.playlists.playlists.is_empty() {
+                    items.push(div().my_1().h(px(1.0)).bg(p.border).into_any_element());
+                    items.push(
+                        div()
+                            .px_3()
+                            .py(px(3.0))
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(p.fg_muted)
+                            .child("ADICIONAR À PLAYLIST")
+                            .into_any_element(),
+                    );
+                    for (idx, pl) in self.playlists.playlists.iter().take(6).enumerate() {
+                        let pid = pl.id;
+                        let r_path = remote.clone();
+                        let r_name = name.clone();
+                        let r_size = *size;
+                        items.push(
+                            div()
+                                .id(("ctx-pl", idx))
+                                .px_3()
+                                .py(px(5.0))
+                                .rounded_md()
+                                .hover(|s| s.bg(p.surface_hover))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_xs()
+                                .text_color(p.fg)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.ctx_menu = None;
+                                    this.add_to_playlist(
+                                        pid,
+                                        r_path.clone(),
+                                        r_name.clone(),
+                                        r_size,
+                                        cx,
+                                    );
+                                }))
+                                .child(icon(AniIcon::Plus, 12.0, p.primary))
+                                .child(pl.name.clone())
+                                .into_any_element(),
+                        );
+                    }
+                }
+            }
+        }
+
+        div()
+            .id("ctx-backdrop")
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.ctx_menu = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    this.ctx_menu = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .id("ctx-card")
+                    .absolute()
+                    .left(x)
+                    .top(y)
+                    .w(px(230.0))
+                    .p_2()
+                    .rounded_xl()
+                    .bg(p.surface_elevated)
+                    .border_1()
+                    .border_color(p.border)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                    .children(items),
+            )
+    }
 }
 
 impl Render for AppView {
@@ -4033,6 +4694,7 @@ impl Render for AppView {
                 NavSection::Browse => self.render_browse(cx).into_any_element(),
                 NavSection::Catalog => self.render_catalog(cx).into_any_element(),
                 NavSection::Favorites => self.render_favorites(cx).into_any_element(),
+                NavSection::Playlist(pid) => self.render_playlist(pid, cx).into_any_element(),
             };
             div()
                 .flex_1()
@@ -4092,7 +4754,7 @@ impl Render for AppView {
                                         .gap_2()
                                         .text_xs()
                                         .text_color(p.fg_muted)
-                                        .child(icon(IconName::Folder, 13.0, p.fg_muted))
+                                        .child(icon(AniIcon::Folder, 13.0, p.fg_muted))
                                         .child(format!("{dir_count} pastas")),
                                 )
                                 .child(
@@ -4108,7 +4770,7 @@ impl Render for AppView {
                                         .gap_2()
                                         .text_xs()
                                         .text_color(p.fg_muted)
-                                        .child(icon(IconName::File, 13.0, p.fg_muted))
+                                        .child(icon(AniIcon::File, 13.0, p.fg_muted))
                                         .child(format!("{file_count} arquivos")),
                                 )
                                 .when_some(self.status_toast.clone(), |el, msg| {
@@ -4242,7 +4904,7 @@ impl Render for AppView {
                                         .text_xs()
                                         .text_color(p.fg)
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.cycle_theme(cx);
+                                            this.cycle_theme(None, cx);
                                         }))
                                         .child(format!("Tema: {}", p.mode.label())),
                                 )
@@ -4264,7 +4926,7 @@ impl Render for AppView {
                                             this.modal = Some(ModalKind::Settings);
                                             cx.notify();
                                         }))
-                                        .child(icon(IconName::Settings, 13.0, p.fg_muted))
+                                        .child(icon(AniIcon::Settings, 13.0, p.fg_muted))
                                         .child("Configurações"),
                                 )
                                 .child(
@@ -4285,7 +4947,7 @@ impl Render for AppView {
                                             this.modal = Some(ModalKind::About);
                                             cx.notify();
                                         }))
-                                        .child(icon(IconName::Info, 13.0, p.fg_muted))
+                                        .child(icon(AniIcon::Info, 13.0, p.fg_muted))
                                         .child("Sobre"),
                                 )
                                 .child(div().h(px(1.0)).bg(p.border))
@@ -4312,6 +4974,9 @@ impl Render for AppView {
             .when_some(self.modal, |el, kind| {
                 el.child(self.render_modal(kind, cx))
             })
+            .when_some(self.ctx_menu.clone(), |el, menu| {
+                el.child(self.render_ctx_menu(menu, cx))
+            })
             .when(self.player.is_some(), |el| {
                 el.child(self.render_player_overlay(cx))
             })
@@ -4323,7 +4988,7 @@ impl Render for AppView {
 
 fn main() {
     gpui_kit::application()
-        .with_assets(Assets)
+        .with_assets(AniAssets)
         .run(|cx| {
             gpui_kit::init(cx);
             let bounds = Bounds::centered(None, size(px(1360.0), px(820.0)), cx);
