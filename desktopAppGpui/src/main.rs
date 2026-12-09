@@ -1499,7 +1499,8 @@ impl AppView {
                                                 },
                                             )),
                                     )
-                                    .child(
+                                    .child({
+                                        let has_parent = parent_path.is_some();
                                         div()
                                             .id("hdr-up")
                                             .w(px(26.0))
@@ -1518,13 +1519,13 @@ impl AppView {
                                             .child(icon(
                                                 IconName::ArrowUp,
                                                 14.0,
-                                                if parent_path.is_some() {
+                                                if has_parent {
                                                     p.fg
                                                 } else {
                                                     p.fg_muted
                                                 },
-                                            )),
-                                    )
+                                            ))
+                                    })
                                     .child(
                                         div()
                                             .id("hdr-reload")
