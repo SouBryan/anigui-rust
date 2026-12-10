@@ -189,6 +189,46 @@ impl Client {
     }
 
     /// Baixa para `dest` com `.part` e retomada sequencial. Sem hash: só tamanho.
+    /// No Windows, antivírus/indexador pode segurar o `.part` recém-criado por instantes
+    /// (PermissionDenied transitório): tenta de novo por até ~2 s antes de falhar.
+    fn create_part_retry(path: &std::path::Path, append: bool) -> Result<std::fs::File, Error> {
+        let mut last: Option<std::io::Error> = None;
+        for _ in 0..10 {
+            let opened = if append {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+            } else {
+                std::fs::File::create(path)
+            };
+            match opened {
+                Ok(f) => return Ok(f),
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    last = Some(e);
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(e) => return Err(Error::Io(e.to_string())),
+            }
+        }
+        Err(Error::Io(last.expect("o loop sempre roda ao menos uma vez").to_string()))
+    }
+
+    fn rename_retry(from: &std::path::Path, to: &std::path::Path) -> Result<(), Error> {
+        let mut last: Option<std::io::Error> = None;
+        for _ in 0..10 {
+            match std::fs::rename(from, to) {
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    last = Some(e);
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(e) => return Err(Error::Io(e.to_string())),
+            }
+        }
+        Err(Error::Io(last.expect("o loop sempre roda ao menos uma vez").to_string()))
+    }
+
     pub fn download(
         &self,
         path: &str,
@@ -208,7 +248,7 @@ impl Client {
                 if meta.path == path && meta.total == total {
                     let p0 = part_path(dest, 0);
                     if std::fs::metadata(&p0).map(|m| m.len() <= total).unwrap_or(false) {
-                        let _ = std::fs::rename(&p0, &part);
+                        let _ = Self::rename_retry(&p0, &part);
                     }
                 }
             }
@@ -216,7 +256,7 @@ impl Client {
         clear_parallel_parts(dest);
         let existing = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
         if existing == total && total > 0 {
-            std::fs::rename(&part, dest)?;
+            Self::rename_retry(&part, dest)?;
             progress(total, total);
             return Ok(total);
         }
@@ -248,14 +288,11 @@ impl Client {
             if from != start {
                 return Err(Error::Body(format!("range começou em {from}, esperado {start}")));
             }
-            let f = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&part)?;
+            let f = Self::create_part_retry(&part, true)?;
             (start, f)
         } else {
             // Servidor ignorou o Range: recomeça do zero para não misturar bytes.
-            (0, std::fs::File::create(&part)?)
+            (0, Self::create_part_retry(&part, false)?)
         };
 
         let mut buf = [0u8; 64 * 1024];
@@ -277,7 +314,7 @@ impl Client {
         if done != total {
             return Err(Error::Body(format!("tamanho final {done} != {total}")));
         }
-        std::fs::rename(&part, dest)?;
+        Self::rename_retry(&part, dest)?;
         Ok(done)
     }
 
@@ -362,7 +399,7 @@ impl Client {
                     if cr != from {
                         return Err(Error::Body(format!("range começou em {cr}, esperado {from}")));
                     }
-                    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&part)?;
+                    let mut file = Self::create_part_retry(&part, true)?;
                     let mut buf = [0u8; 64 * 1024];
                     let mut got = have;
                     loop {
@@ -406,7 +443,7 @@ impl Client {
 
         let joined = suffix_path(dest, ".part.final");
         {
-            let mut out = std::fs::File::create(&joined)?;
+            let mut out = Self::create_part_retry(&joined, false)?;
             for (i, (s, e)) in chunks.iter().copied().enumerate() {
                 let part = part_path(dest, i);
                 let len = std::fs::metadata(&part)?.len();
@@ -425,7 +462,7 @@ impl Client {
         if dest.exists() {
             std::fs::remove_file(dest)?;
         }
-        std::fs::rename(&joined, dest)?;
+        Self::rename_retry(&joined, dest)?;
         let _ = std::fs::remove_file(suffix_path(dest, ".part.meta"));
         Ok(total)
     }
