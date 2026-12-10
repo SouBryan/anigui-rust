@@ -393,6 +393,7 @@ fn checkbox_visual(p: Palette, checked: bool) -> gpui_kit::AnyElement {
         .w(px(20.0))
         .h(px(20.0))
         .rounded_sm()
+        .when(p.mode == ThemeMode::Twice, |el| el.rounded(px(6.0)))
         .flex()
         .items_center()
         .justify_center()
@@ -3073,8 +3074,23 @@ impl AppView {
                         )
                         .child(
                             div()
-                                .h(px(34.0))
-                                .p(px(2.0))
+                                .relative()
+                                .when(p.mode == ThemeMode::Twice, |el| {
+                                    el.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(3.0))
+                                            .left(px(3.0))
+                                            .right(px(0.0))
+                                            .bottom(px(0.0))
+                                            .rounded_full()
+                                            .bg(gpui_kit::rgb(0x2a0f22)),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .h(px(34.0))
+                                        .p(px(2.0))
                                 .rounded_lg()
                                 .bg(p.bg)
                                 .border_1()
@@ -3153,6 +3169,7 @@ impl AppView {
                                             },
                                         )),
                                 ),
+                            )
                         )
                         .child(
                             div()
@@ -5003,6 +5020,7 @@ impl AppView {
                                         .w(px(20.0))
                                         .h(px(20.0))
                                         .rounded_sm()
+                                        .rounded(px(6.0))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -5336,7 +5354,7 @@ impl AppView {
             .id(("grid-card", index))
             .relative()
             .w(px(card_w))
-            .h(px(82.0))
+            .h(px(if twice { 80.0 } else { 82.0 }))
             .px_4()
             .rounded_xl()
             .bg(card_bg)
@@ -5429,7 +5447,7 @@ impl AppView {
             let mut wrap = div()
                 .relative()
                 .w(px(card_w))
-                .h(px(82.0))
+                .h(px(80.0))
                 .flex_shrink_0()
                 .mt(if hovered { px(-2.0) } else { px(0.0) })
                 .ml(if hovered { px(-2.0) } else { px(0.0) })
@@ -5458,7 +5476,19 @@ impl AppView {
                         .border_color(ink_hsla),
                 );
             }
-            wrap.child(card).into_any_element()
+            let mut wrap = wrap.child(card);
+            if item.is_directory {
+                wrap = wrap.child(
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .w(px(card_w * 0.42))
+                        .h(px(4.0))
+                        .bg(card_bg),
+                );
+            }
+            wrap.into_any_element()
         } else {
             card.into_any_element()
         }

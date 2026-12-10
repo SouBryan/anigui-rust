@@ -152,6 +152,9 @@ impl AssetSource for AniAssets {
             AniIcon::Pencil,
             AniIcon::Shuffle,
         ];
+        if path == "anigui/twice.png" {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/twice.png"))));
+        }
         for ic in all {
             if path == ic.path() {
                 return Ok(Some(Cow::Borrowed(ic.svg_bytes())));
