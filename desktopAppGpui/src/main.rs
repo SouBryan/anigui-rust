@@ -5170,36 +5170,32 @@ impl AppView {
                 .into_any_element()
         });
 
-        // Degradês do topo (título) e da barra: faixas de alfa decrescente/crescente.
+        // Degradês do topo (título) e da barra, como o vgradient do egui.
         let top_h = 92.0f32.min(g.video_h * 0.45);
-        let mut top_strips: Vec<gpui_kit::AnyElement> = Vec::new();
-        for (i, a) in [0xaa_u32, 0x80, 0x55, 0x2a].iter().enumerate() {
-            top_strips.push(
-                div()
-                    .absolute()
-                    .left(px(g.video_x))
-                    .top(px(g.video_y + top_h * i as f32 / 4.0))
-                    .w(px(g.video_w))
-                    .h(px(top_h / 4.0 + 1.0))
-                    .bg(gpui_kit::rgba((*a) << 24))
-                    .into_any_element(),
-            );
-        }
-        let mut bot_strips: Vec<gpui_kit::AnyElement> = Vec::new();
-        // Piso de alfa no degradê: fundo escuro translúcido atrás da barra para o HUD
+        let top_gradient = div()
+            .absolute()
+            .left(px(g.video_x))
+            .top(px(g.video_y))
+            .w(px(g.video_w))
+            .h(px(top_h))
+            .bg(gpui_kit::linear_gradient(
+                180.0,
+                gpui_kit::linear_color_stop(gpui_kit::rgba(0x000000aa), 0.0),
+                gpui_kit::linear_color_stop(gpui_kit::rgba(0x00000000), 1.0),
+            ));
+        // Piso de alfa no degradê inferior: fundo escuro translúcido atrás da barra para o HUD
         // não sumir em frames claros do episódio (pedido do usuário; egui é transparente→preto).
-        for (i, a) in [0x59_u32, 0x73, 0x8c, 0xa6, 0xc0, 0xd9, 0xf2].iter().enumerate() {
-            bot_strips.push(
-                div()
-                    .absolute()
-                    .left(px(g.video_x))
-                    .top(px(g.bar_top + 116.0 * i as f32 / 7.0))
-                    .w(px(g.video_w))
-                    .h(px(116.0 / 7.0 + 1.0))
-                    .bg(gpui_kit::rgba((*a) << 24))
-                    .into_any_element(),
-            );
-        }
+        let bot_gradient = div()
+            .absolute()
+            .left(px(g.video_x))
+            .top(px(g.bar_top))
+            .w(px(g.video_w))
+            .h(px(116.0))
+            .bg(gpui_kit::linear_gradient(
+                180.0,
+                gpui_kit::linear_color_stop(gpui_kit::rgba(0x00000073), 0.0),
+                gpui_kit::linear_color_stop(gpui_kit::rgba(0x000000ff), 1.0),
+            ));
 
         div()
             .id("player-root")
@@ -5366,7 +5362,7 @@ impl AppView {
                     }),
             )
             .when(ps.controls_visible, |el| {
-                el.children(top_strips)
+                el.child(top_gradient)
                     .child(
                         div()
                             .absolute()
@@ -5403,7 +5399,7 @@ impl AppView {
                                 ),
                         )
                     })
-                    .children(bot_strips)
+                    .child(bot_gradient)
                     .child(
                         div()
                             .id("pl-play")
