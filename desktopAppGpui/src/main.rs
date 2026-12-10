@@ -7402,6 +7402,15 @@ impl Render for AppView {
                     }
                 }
                 Some("table") => self.view_mode = ViewMode::List,
+                Some("dltest") => {
+                    self.enqueue_remote(
+                        "Animes/Letra S/Seihantai na Kimi to Boku/Season 1/[Anitsu] Seihantai na Kimi to Boku - 02 [WEB DUAL 1080p HEVC].mkv".into(),
+                        "[Anitsu] Seihantai na Kimi to Boku - 02 [WEB DUAL 1080p HEVC].mkv".into(),
+                        334_000_000,
+                        cx,
+                    );
+                    cx.notify();
+                }
                 _ => {}
             }
         }
