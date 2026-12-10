@@ -486,9 +486,44 @@ fn pick_image() -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(String::from_utf16_lossy(&file[..len])))
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn pick_image() -> Option<std::path::PathBuf> {
-    None
+    let script = r#"POSIX path of (choose file with prompt "Escolher capa" of type {"public.png","public.jpeg"})"#;
+    let out = std::process::Command::new("osascript")
+        .args(["-e", script])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!path.is_empty()).then(|| std::path::PathBuf::from(path))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn pick_image() -> Option<std::path::PathBuf> {
+    let zenity = std::process::Command::new("zenity")
+        .args([
+            "--file-selection",
+            "--title=Escolher capa",
+            "--file-filter=Imagens | *.png *.jpg *.jpeg",
+        ])
+        .output();
+    let out = match zenity {
+        Ok(o) if o.status.success() => o,
+        _ => std::process::Command::new("kdialog")
+            .args([
+                "--title",
+                "Escolher capa",
+                "--getopenfilename",
+                "",
+                "*.png *.jpg *.jpeg",
+            ])
+            .output()
+            .ok()?,
+    };
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!path.is_empty()).then(|| std::path::PathBuf::from(path))
 }
 
 fn split_hits<'a>(
@@ -780,6 +815,7 @@ struct AppView {
     pl_custom: Option<(String, Option<Arc<RenderImage>>)>,
     hover_plcover: bool,
     hover_plrow: Option<usize>,
+    ctx_hover: Option<usize>,
     folder_plan: Option<String>,
     plan_seen: Arc<std::sync::atomic::AtomicUsize>,
     sidebar_scroll: gpui_kit::ScrollHandle,
@@ -803,6 +839,7 @@ struct AppView {
     catalog: Vec<catalog::Entry>,
     catalog_busy: bool,
     covers: downloads::CoverCache<Arc<RenderImage>>,
+    cover_queue: std::collections::VecDeque<catalog::Entry>,
     catalog_scroll: gpui_kit::ScrollHandle,
     search_scroll: gpui_kit::ScrollHandle,
     browse_scroll: gpui_kit::ScrollHandle,
@@ -939,6 +976,7 @@ impl AppView {
             pl_custom: None,
             hover_plcover: false,
             hover_plrow: None,
+            ctx_hover: None,
             folder_plan: None,
             plan_seen: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sidebar_scroll: gpui_kit::ScrollHandle::new(),
@@ -962,6 +1000,7 @@ impl AppView {
             catalog: cached_catalog,
             catalog_busy: false,
             covers: downloads::CoverCache::new(downloads::COVER_BUDGET),
+            cover_queue: std::collections::VecDeque::new(),
             catalog_scroll: gpui_kit::ScrollHandle::new(),
             search_scroll: gpui_kit::ScrollHandle::new(),
             browse_scroll: gpui_kit::ScrollHandle::new(),
@@ -1148,6 +1187,7 @@ impl AppView {
                             } else {
                                 self.covers.remove(id);
                             }
+                            self.pump_cover_queue();
                         }
                         Msg::ReaderReady {
                             title,
@@ -1665,27 +1705,40 @@ impl AppView {
     }
 
     fn request_cover(&mut self, entry: &catalog::Entry) {
-        if self.covers.contains(entry.id) || self.covers.pending_count() >= 6 {
+        if entry.image.is_empty() || self.covers.contains(entry.id) {
             return;
         }
-        if entry.image.is_empty() {
+        if self.cover_queue.iter().any(|e| e.id == entry.id) {
             return;
         }
-        let url = entry.image.clone();
-        let id = entry.id;
-        self.covers.insert_pending(id);
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let res = reqwest::blocking::get(&url)
-                .ok()
-                .and_then(|r| r.bytes().ok())
-                .and_then(|b| decode_render_image(&b));
-            let (image, weight) = match res {
-                Some((img, w)) => (Some(img), w),
-                None => (None, 0),
+        self.cover_queue.push_back(entry.clone());
+        self.pump_cover_queue();
+    }
+
+    fn pump_cover_queue(&mut self) {
+        while self.covers.pending_count() < 6 {
+            let Some(entry) = self.cover_queue.pop_front() else {
+                break;
             };
-            let _ = tx.send(Msg::CoverReady { id, image, weight });
-        });
+            if self.covers.contains(entry.id) || entry.image.is_empty() {
+                continue;
+            }
+            let url = entry.image.clone();
+            let id = entry.id;
+            self.covers.insert_pending(id);
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let res = reqwest::blocking::get(&url)
+                    .ok()
+                    .and_then(|r| r.bytes().ok())
+                    .and_then(|b| decode_render_image(&b));
+                let (image, weight) = match res {
+                    Some((img, w)) => (Some(img), w),
+                    None => (None, 0),
+                };
+                let _ = tx.send(Msg::CoverReady { id, image, weight });
+            });
+        }
     }
 
     fn run_search(&mut self, cx: &mut Context<Self>) {
@@ -4288,6 +4341,7 @@ impl AppView {
             .border_1()
             .border_color(card_border)
             .shadow_sm()
+            .mt(if hovered { px(-4.0) } else { px(0.0) })
             .cursor_pointer()
             .flex()
             .items_center()
@@ -7312,6 +7366,15 @@ impl AppView {
                     .id("playlist-scroll")
                     .flex_1()
                     .min_h_0()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            if this.pl_rename.is_some() {
+                                this.commit_rename(cx);
+                                cx.notify();
+                            }
+                        }),
+                    )
                     .track_scroll(&self.playlist_scroll)
                     .overflow_y_scroll()
                     .on_mouse_down(
@@ -7510,6 +7573,12 @@ impl AppView {
                                             .flex()
                                             .items_center()
                                             .px_2()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|_, _, _, cx| {
+                                                    cx.stop_propagation()
+                                                }),
+                                            )
                                             .on_key_down(
                                                 cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                                                     if ev.keystroke.key.as_str() == "escape" {
@@ -8025,6 +8094,17 @@ impl AppView {
                     .rounded_md()
                     .cursor_pointer()
                     .hover(|s| s.bg(p.surface_hover))
+                    .on_hover(cx.listener({
+                        let idx = i;
+                        move |this, hov: &bool, _, cx| {
+                            if *hov {
+                                this.ctx_hover = Some(idx);
+                            } else if this.ctx_hover == Some(idx) {
+                                this.ctx_hover = None;
+                            }
+                            cx.notify();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ctx_menu = None;
                         match (&target2, act) {
@@ -8058,7 +8138,15 @@ impl AppView {
                             _ => {}
                         }
                     }))
-                    .child(icon(*icon_name, 14.0, p.fg_muted))
+                    .child(icon(
+                        *icon_name,
+                        14.0,
+                        if self.ctx_hover == Some(i) {
+                            p.fg
+                        } else {
+                            p.fg_muted
+                        },
+                    ))
                     .child(
                         div()
                             .text_sm()
@@ -8202,14 +8290,11 @@ impl Render for AppView {
         // Largura útil do miolo do browse (janela menos raiz, sidebar, transferências e paddings).
         let stacked = win_w < 960.0;
         let transfers_w = if win_w >= 1120.0 { 320.0 } else { 280.0 };
-        let show_sidebar = win_w >= 1000.0;
-        let browse_w = (win_w
-            - 32.0
-            - if show_sidebar { 240.0 } else { 0.0 }
-            - if stacked { 0.0 } else { transfers_w + 16.0 }
-            - 32.0
-            - 2.0)
-            .max(200.0);
+        let browser_inner_w =
+            win_w - 32.0 - if stacked { 0.0 } else { transfers_w + 16.0 } - 2.0;
+        let show_sidebar = browser_inner_w >= 680.0;
+        let browse_w =
+            (browser_inner_w - if show_sidebar { 240.0 } else { 0.0 } - 32.0).max(200.0);
         let browser_body = if !is_ready {
             self.render_auth_card(cx).into_any_element()
         } else {
@@ -8485,7 +8570,10 @@ impl Render for AppView {
                     div()
                         .id("pl-picker-backdrop")
                         .absolute()
-                        .inset_0()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .h(px(win_h - 80.0))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.pl_picker = false;
                             this.pl_pending.clear();
