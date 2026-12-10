@@ -80,6 +80,7 @@ impl Track {
 
 pub struct MpvPlayer {
     _lib: libloading::Library,
+    _stream: Option<crate::external::Stream>,
     handle: *mut c_void,
     render_ctx: *mut c_void,
     command_fn: unsafe extern "C" fn(*mut c_void, *mut *const c_char) -> c_int,
@@ -104,37 +105,77 @@ extern "C" fn on_mpv_update(ctx: *mut c_void) {
 }
 
 fn find_libmpv() -> Result<libloading::Library, String> {
+    // Mesma busca do desktopApp (DOCS §4.6): env, exe e até 3 pastas acima,
+    // vendor do desktopApp e, por último, o loader do sistema.
+    #[cfg(windows)]
+    const LIB_NAMES: &[&str] = &["libmpv-2.dll"];
+    #[cfg(target_os = "macos")]
+    const LIB_NAMES: &[&str] = &["libmpv.2.dylib", "libmpv.dylib"];
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const LIB_NAMES: &[&str] = &["libmpv.so.2", "libmpv.so.1", "libmpv.so"];
+
+    let mut tried: Vec<PathBuf> = Vec::new();
+    if let Ok(custom) = std::env::var("ANIGUI_LIBMPV") {
+        tried.push(PathBuf::from(custom));
+    }
     let exe_dir = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."));
-    #[cfg(windows)]
-    let candidates = [
-        exe_dir.join("libmpv-2.dll"),
-        PathBuf::from("desktopApp/target/release/libmpv-2.dll"),
-        PathBuf::from("libmpv-2.dll"),
-    ];
-    #[cfg(target_os = "macos")]
-    let candidates = [
-        exe_dir.join("libmpv.2.dylib"),
-        PathBuf::from("/opt/homebrew/lib/libmpv.2.dylib"),
-        PathBuf::from("/usr/local/lib/libmpv.2.dylib"),
-    ];
-    #[cfg(target_os = "linux")]
-    let candidates = [
-        exe_dir.join("libmpv.so.2"),
-        PathBuf::from("libmpv.so.2"),
-        PathBuf::from("libmpv.so"),
-    ];
-
-    candidates
-        .iter()
-        .find_map(|p| unsafe { libloading::Library::new(p).ok() })
-        .ok_or_else(|| "libmpv não encontrada (coloque libmpv-2.dll ao lado do executável)".into())
+        .and_then(|p| p.parent().map(PathBuf::from));
+    let mut dirs: Vec<PathBuf> = exe_dir.iter().cloned().collect();
+    if let Some(start) = &exe_dir {
+        let mut up = start.as_path();
+        for _ in 0..3 {
+            let Some(parent) = up.parent() else { break };
+            dirs.push(parent.to_path_buf());
+            up = parent;
+        }
+    }
+    for name in LIB_NAMES {
+        for dir in &dirs {
+            tried.push(dir.join(name));
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(dir) = &exe_dir {
+            tried.push(dir.join("../Frameworks").join(name));
+        }
+        tried.push(PathBuf::from("desktopApp/vendor").join(name));
+        // Atalho de dev: a release do egui deixa a DLL em desktopApp/target/release.
+        tried.push(PathBuf::from("desktopApp/target/release").join(name));
+        #[cfg(target_os = "macos")]
+        for prefix in ["/opt/homebrew/lib", "/usr/local/lib"] {
+            tried.push(PathBuf::from(prefix).join(name));
+        }
+    }
+    let mut last = String::new();
+    for cand in &tried {
+        if !cand.exists() {
+            continue;
+        }
+        match unsafe { libloading::Library::new(cand) } {
+            Ok(lib) => return Ok(lib),
+            Err(e) => last = format!("{}: {e}", cand.display()),
+        }
+    }
+    for name in LIB_NAMES {
+        if let Ok(lib) = unsafe { libloading::Library::new(name) } {
+            return Ok(lib);
+        }
+    }
+    eprintln!("libmpv: nenhum candidato carregou; tentados: {tried:?}");
+    if last.is_empty() {
+        Err("libmpv não encontrado: instale o pacote mpv/libmpv ou defina ANIGUI_LIBMPV.".to_owned())
+    } else {
+        eprintln!("libmpv: último erro: {last}");
+        Err(format!("libmpv não carregou: {last}"))
+    }
 }
 
 impl MpvPlayer {
-    pub fn open(url_or_path: &str, cookie: Option<&str>, initial_volume: f64) -> Result<Self, String> {
+    pub fn open(
+        url_or_path: &str,
+        initial_volume: f64,
+        stream: Option<crate::external::Stream>,
+    ) -> Result<Self, String> {
         let lib = find_libmpv()?;
         unsafe {
             let create_fn: unsafe extern "C" fn() -> *mut c_void =
@@ -172,7 +213,7 @@ impl MpvPlayer {
             }
 
             let vol_str = format!("{:.0}", initial_volume.clamp(0.0, 150.0));
-            let mut opts: Vec<(&str, &str)> = vec![
+            let opts: Vec<(&str, &str)> = vec![
                 ("vo", "libmpv"),
                 ("hwdec", "auto-copy"),
                 ("hwdec-extra-frames", "2"),
@@ -189,10 +230,6 @@ impl MpvPlayer {
                 ("aid", "auto"),
                 ("volume", &vol_str),
             ];
-            let cookie_header = cookie.map(|c| format!("Cookie: {c}"));
-            if let Some(ref h) = cookie_header {
-                opts.push(("http-header-fields", h.as_str()));
-            }
             for (k, v) in opts {
                 let ck = CString::new(k).map_err(|e| e.to_string())?;
                 let cv = CString::new(v).map_err(|e| e.to_string())?;
@@ -234,6 +271,7 @@ impl MpvPlayer {
 
             Ok(Self {
                 _lib: lib,
+                _stream: stream,
                 handle,
                 render_ctx,
                 command_fn,

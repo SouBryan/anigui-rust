@@ -242,6 +242,20 @@ fn stream_url_for(remote: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
+/// Fonte do player embutido: com sessão, a mídia remota vai pelo proxy local
+/// (`external::start_proxy`) porque o libmpv empacotado não tem CA store no
+/// Windows e HTTPS direto morre em erro SSL (DOCS §4.5). O `Stream` devolvido
+/// precisa viver enquanto o player existir — ele vai para dentro do `MpvPlayer`.
+fn player_source(
+    remote: &str,
+    cookie: Option<&str>,
+) -> Result<(String, Option<external::Stream>), String> {
+    match cookie {
+        Some(c) => external::start_proxy(remote, c).map(|(url, s)| (url, Some(s))),
+        None => stream_url_for(remote).map(|url| (url, None)),
+    }
+}
+
 fn decode_render_image(bytes: &[u8]) -> Option<(Arc<RenderImage>, u64)> {
     let dyn_img = image::load_from_memory(bytes).ok()?;
     let mut rgba = dyn_img.into_rgba8();
@@ -1304,8 +1318,8 @@ impl AppView {
             return;
         }
 
-        let url = match stream_url_for(&remote) {
-            Ok(u) => u,
+        let (url, stream) = match player_source(&remote, cookie.as_deref()) {
+            Ok(v) => v,
             Err(e) => {
                 self.status_toast = Some(e);
                 cx.notify();
@@ -1321,7 +1335,7 @@ impl AppView {
         };
 
         self.player = None;
-        match player::MpvPlayer::open(&url, cookie.as_deref(), init_vol) {
+        match player::MpvPlayer::open(&url, init_vol, stream) {
             Ok(mpv) => {
                 self.player = Some(PlayerSession {
                     mpv,
@@ -1369,7 +1383,7 @@ impl AppView {
             .session
             .as_ref()
             .and_then(|s| auth::cookie_from_session(s).ok());
-        let Ok(url) = stream_url_for(&remote) else {
+        let Ok((url, stream)) = player_source(&remote, cookie.as_deref()) else {
             return;
         };
         let is_audio = media::is_audio(&file.name);
@@ -1379,7 +1393,7 @@ impl AppView {
             self.settings.volume_video as f64
         };
         self.player = None;
-        if let Ok(mpv) = player::MpvPlayer::open(&url, cookie.as_deref(), init_vol) {
+        if let Ok(mpv) = player::MpvPlayer::open(&url, init_vol, stream) {
             self.player = Some(PlayerSession {
                 mpv,
                 remote,
@@ -4183,8 +4197,13 @@ impl AppView {
         let cookie = client_for(&mut session)
             .ok()
             .and_then(|_| auth::cookie_from_session(&session).ok());
-        let Ok(url) = stream_url_for(&item.path) else {
-            return;
+        let (url, stream) = match player_source(&item.path, cookie.as_deref()) {
+            Ok(v) => v,
+            Err(e) => {
+                self.status_toast = Some(e);
+                cx.notify();
+                return;
+            }
         };
         let is_audio = media::is_audio(&item.name);
         let init_vol = if is_audio {
@@ -4204,7 +4223,7 @@ impl AppView {
             })
             .collect();
         self.player = None;
-        match player::MpvPlayer::open(&url, cookie.as_deref(), init_vol) {
+        match player::MpvPlayer::open(&url, init_vol, stream) {
             Ok(mpv) => {
                 self.player = Some(PlayerSession {
                     mpv,
