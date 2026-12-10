@@ -87,7 +87,6 @@ fn sync_kit_theme(mode: ThemeMode, p: Palette, window: Option<&mut Window>, cx: 
 enum NavSection {
     Browse,
     Catalog,
-    Favorites,
     Playlist(u64),
 }
 
@@ -720,7 +719,6 @@ struct AppView {
     scroll_drag: Option<(gpui_kit::ScrollHandle, Pixels)>,
     jobs: downloads::Jobs,
     gate: downloads::Gate,
-    show_transfers: bool,
     modal: Option<ModalKind>,
     show_user_menu: bool,
     ctx_menu: Option<CtxMenu>,
@@ -847,7 +845,6 @@ impl AppView {
             scroll_drag: None,
             jobs,
             gate,
-            show_transfers: true,
             modal: None,
             show_user_menu: false,
             ctx_menu: None,
@@ -1690,31 +1687,6 @@ impl AppView {
                 .children(rows),
         )
         .into_any_element()
-    }
-
-    fn add_to_playlist(
-        &mut self,
-        pl_id: u64,
-        remote: String,
-        name: String,
-        size: i64,
-        cx: &mut Context<Self>,
-    ) {
-        let added = self.playlists.add(
-            pl_id,
-            vec![playlist::Item {
-                path: remote,
-                name: name.clone(),
-                size,
-            }],
-        );
-        let _ = playlist::save(&self.playlists);
-        self.status_toast = Some(if added > 0 {
-            format!("Adicionado à playlist: {name}")
-        } else {
-            format!("Já está na playlist: {name}")
-        });
-        cx.notify();
     }
 
     fn set_theme(&mut self, mode: ThemeMode, window: Option<&mut Window>, cx: &mut Context<Self>) {
@@ -2678,180 +2650,372 @@ impl AppView {
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let in_root = self.nav == NavSection::Browse && self.current_path.is_empty();
+        let primary10 = gpui_kit::Hsla { a: 0.1, ..p.primary };
+        let primary30 = gpui_kit::Hsla { a: 0.3, ..p.primary };
 
-        let mut dir_items = Vec::new();
-        for (i, dir) in self.root_dirs.iter().enumerate() {
-            let name = dir.name.clone();
-            let active = self.nav == NavSection::Browse
-                && (self.current_path == name
-                    || self.current_path.starts_with(&format!("{name}/")));
-            dir_items.push(
+        // Árvore: Acervo + segmentos do caminho atual + pastas da listagem corrente (como no egui).
+        let mut nodes: Vec<(usize, String, String, bool)> = Vec::new();
+        nodes.push((
+            0,
+            "Acervo".into(),
+            String::new(),
+            self.current_path.is_empty(),
+        ));
+        let mut acc = String::new();
+        let mut depth = 1usize;
+        for seg in self.current_path.split('/').filter(|s| !s.is_empty()) {
+            if !acc.is_empty() {
+                acc.push('/');
+            }
+            acc.push_str(seg);
+            let is_active = acc == self.current_path;
+            nodes.push((depth, seg.to_owned(), acc.clone(), is_active));
+            depth += 1;
+        }
+        if let Some(listing) = &self.listing {
+            for f in listing.files.iter().filter(|f| f.is_directory) {
+                nodes.push((
+                    depth,
+                    f.name.clone(),
+                    media::join_path(&self.current_path, &f.name),
+                    false,
+                ));
+            }
+        }
+
+        let mut tree_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (i, (level, label, node_path, active)) in nodes.iter().enumerate() {
+            let active = *active;
+            let is_fav = !node_path.is_empty() && self.is_favorite(node_path);
+            let hovered = self.hover_tree.as_deref() == Some(node_path.as_str());
+            let indent = (*level as f32 * 14.0).min(70.0);
+            let nav_path = node_path.clone();
+            let star_path = node_path.clone();
+            let hover_path = node_path.clone();
+            tree_rows.push(
                 div()
-                    .id(("side-dir", i))
-                    .px_3()
-                    .py(px(6.0))
+                    .id(("tree", i))
+                    .h(px(32.0))
+                    .mx_2()
+                    .px_2()
                     .rounded_lg()
                     .cursor_pointer()
                     .bg(if active {
-                        p.primary_soft
+                        primary10
+                    } else if hovered {
+                        p.surface_hover
                     } else {
                         gpui_kit::transparent_black()
                     })
-                    .hover(|s| if active { s } else { s.bg(p.surface_hover) })
+                    .border_1()
+                    .border_color(if active { primary30 } else { gpui_kit::transparent_black() })
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_xs()
-                    .font_weight(if active {
-                        gpui_kit::FontWeight::SEMIBOLD
-                    } else {
-                        gpui_kit::FontWeight::NORMAL
-                    })
-                    .text_color(if active { p.fg_bright } else { p.fg })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate_to(name.clone(), cx);
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, _| {
+                        if *hovered {
+                            this.hover_tree = Some(hover_path.clone());
+                        } else if this.hover_tree.as_deref() == Some(hover_path.as_str()) {
+                            this.hover_tree = None;
+                        }
                     }))
-                    .child(icon(AniIcon::Folder, 14.0, p.fg_muted))
-                    .child(div().truncate().child(dir.name.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !active {
+                            this.navigate_to(nav_path.clone(), cx);
+                        }
+                    }))
+                    .child(div().w(px(indent)).flex_shrink_0())
+                    .child(icon(
+                        if node_path.is_empty() {
+                            AniIcon::Home
+                        } else {
+                            AniIcon::Folder
+                        },
+                        16.0,
+                        if active {
+                            p.primary
+                        } else if hovered {
+                            p.fg
+                        } else {
+                            p.fg_muted
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(if active {
+                                gpui_kit::FontWeight::SEMIBOLD
+                            } else {
+                                gpui_kit::FontWeight::MEDIUM
+                            })
+                            .text_color(p.fg)
+                            .truncate()
+                            .child(label.clone()),
+                    )
+                    .when(!node_path.is_empty() && (is_fav || hovered), |el| {
+                        el.child(
+                            div()
+                                .id(("tree-fav", i))
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .rounded_md()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(p.surface_hover))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_favorite(&star_path, cx);
+                                }))
+                                .child(icon(
+                                    AniIcon::Star,
+                                    14.0,
+                                    if is_fav { p.warning } else { p.fg_muted },
+                                )),
+                        )
+                    })
                     .into_any_element(),
             );
         }
 
-        let mut pl_items = Vec::new();
-        for (i, pl) in self.playlists.playlists.iter().take(8).enumerate() {
+        let mut pl_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (i, pl) in self.playlists.playlists.iter().take(5).enumerate() {
             let pid = pl.id;
             let active = self.nav == NavSection::Playlist(pid);
-            pl_items.push(
+            let hovered = self.hover_pl == Some(pid);
+            pl_rows.push(
                 div()
                     .id(("side-pl", i))
-                    .px_3()
-                    .py(px(5.0))
+                    .h(px(32.0))
+                    .mx_2()
+                    .px_2()
                     .rounded_lg()
                     .cursor_pointer()
                     .bg(if active {
-                        p.primary_soft
+                        primary10
+                    } else if hovered {
+                        p.surface_hover
                     } else {
                         gpui_kit::transparent_black()
                     })
-                    .hover(|s| if active { s } else { s.bg(p.surface_hover) })
+                    .border_1()
+                    .border_color(if active { primary30 } else { gpui_kit::transparent_black() })
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_xs()
-                    .font_weight(if active {
-                        gpui_kit::FontWeight::SEMIBOLD
-                    } else {
-                        gpui_kit::FontWeight::NORMAL
-                    })
-                    .text_color(if active { p.fg_bright } else { p.fg_muted })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.nav = NavSection::Playlist(pid);
-                        this.sync_presence();
-                        cx.notify();
+                    .on_hover(cx.listener(move |this, hov: &bool, _, _| {
+                        if *hov {
+                            this.hover_pl = Some(pid);
+                        } else if this.hover_pl == Some(pid) {
+                            this.hover_pl = None;
+                        }
                     }))
-                    .child(icon(AniIcon::List, 13.0, if active { p.primary } else { p.fg_muted }))
-                    .child(div().truncate().child(pl.name.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_playlist(pid, cx);
+                    }))
+                    .child(icon(
+                        AniIcon::List,
+                        14.0,
+                        if active { p.primary } else { p.fg_muted },
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(if active {
+                                gpui_kit::FontWeight::SEMIBOLD
+                            } else {
+                                gpui_kit::FontWeight::MEDIUM
+                            })
+                            .text_color(if active { p.fg } else { p.fg_muted })
+                            .truncate()
+                            .child(pl.name.clone()),
+                    )
+                    .when(hovered, |el| {
+                        el.child(
+                            div()
+                                .id(("side-pl-rm", i))
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .rounded_md()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(p.surface_hover))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.pl_delete = Some(pid);
+                                    cx.notify();
+                                }))
+                                .child(icon(AniIcon::X, 12.0, p.fg_muted)),
+                        )
+                    })
                     .into_any_element(),
             );
         }
 
-        let mut fav_items = Vec::new();
-        for (i, fav) in self.favorites.iter().take(12).enumerate() {
-            let path = fav.clone();
-            let leaf: SharedString = fav
-                .rsplit('/')
-                .next()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(fav)
-                .to_owned()
-                .into();
-            fav_items.push(
-                div()
-                    .id(("side-fav", i))
-                    .px_3()
-                    .py(px(5.0))
-                    .rounded_lg()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.surface_hover))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(p.fg)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate_to(path.clone(), cx);
-                    }))
-                    .child(icon(AniIcon::Star, 12.0, p.warning))
-                    .child(div().truncate().child(leaf))
-                    .into_any_element(),
-            );
+        let mut fav_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        if self.favorites_open {
+            for (i, fav) in self.favorites.iter().take(5).enumerate() {
+                let path = fav.clone();
+                let leaf: SharedString = fav
+                    .rsplit('/')
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(fav)
+                    .to_owned()
+                    .into();
+                let active = fav == &self.current_path;
+                let hovered = self.hover_fav.as_deref() == Some(path.as_str());
+                let nav_path = path.clone();
+                let rm_path = path.clone();
+                let hover_path = path.clone();
+                fav_rows.push(
+                    div()
+                        .id(("side-fav", i))
+                        .h(px(32.0))
+                        .mx_2()
+                        .px_2()
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .bg(if active {
+                            primary10
+                        } else if hovered {
+                            p.surface_hover
+                        } else {
+                            gpui_kit::transparent_black()
+                        })
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .on_hover(cx.listener(move |this, hov: &bool, _, _| {
+                            if *hov {
+                                this.hover_fav = Some(hover_path.clone());
+                            } else if this.hover_fav.as_deref() == Some(hover_path.as_str()) {
+                                this.hover_fav = None;
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !active {
+                                this.navigate_to(nav_path.clone(), cx);
+                            }
+                        }))
+                        .child(icon(
+                            AniIcon::Folder,
+                            14.0,
+                            if active { p.primary } else { p.fg_muted },
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .text_color(p.fg)
+                                .truncate()
+                                .child(leaf),
+                        )
+                        .when(hovered, |el| {
+                            el.child(
+                                div()
+                                    .id(("side-fav-rm", i))
+                                    .w(px(28.0))
+                                    .h(px(28.0))
+                                    .rounded_md()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(p.surface_hover))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_favorite(&rm_path, cx);
+                                    }))
+                                    .child(icon(AniIcon::X, 12.0, p.fg_muted)),
+                            )
+                        })
+                        .into_any_element(),
+                );
+            }
         }
 
         div()
-            .w(px(236.0))
+            .w(px(240.0))
             .h_full()
-            .p_3()
             .flex()
             .flex_col()
-            .gap_3()
             .border_r_1()
             .border_color(p.border)
             .child(
                 div()
+                    .id("side-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .track_scroll(&self.sidebar_scroll)
+                    .overflow_y_scroll()
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener({
+                            let handle = self.sidebar_scroll.clone();
+                            move |this, ev: &MouseDownEvent, _, cx| {
+                                if ev.button == MouseButton::Middle {
+                                    this.scroll_drag = Some((handle.clone(), ev.position.y));
+                                    cx.stop_propagation();
+                                }
+                            }
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
+                        if ev.pressed_button != Some(MouseButton::Middle) {
+                            return;
+                        }
+                        let Some((handle, last_y)) = this.scroll_drag.clone() else {
+                            return;
+                        };
+                        let y = ev.position.y;
+                        let off = handle.offset();
+                        handle.set_offset(Point::new(off.x, off.y + (y - last_y)));
+                        this.scroll_drag = Some((handle, y));
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Middle,
+                        cx.listener(|this, ev: &MouseUpEvent, _, _| {
+                            if ev.button == MouseButton::Middle {
+                                this.scroll_drag = None;
+                            }
+                        }),
+                    )
                     .flex()
                     .flex_col()
-                    .gap_1()
                     .child(
                         div()
-                            .px_2()
-                            .pb_1()
+                            .px_4()
+                            .pt_3()
+                            .pb_2()
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::BOLD)
                             .text_color(p.fg_muted)
                             .child("DIRETÓRIOS"),
                     )
-                    .child(
-                        div()
-                            .id("side-acervo")
-                            .px_3()
-                            .py(px(7.0))
-                            .rounded_lg()
-                            .cursor_pointer()
-                            .bg(if in_root {
-                                p.primary_soft
-                            } else {
-                                gpui_kit::transparent_black()
-                            })
-                            .border_1()
-                            .border_color(if in_root {
-                                p.primary
-                            } else {
-                                gpui_kit::transparent_black()
-                            })
-                            .hover(|s| if in_root { s } else { s.bg(p.surface_hover) })
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_xs()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(if in_root { p.fg_bright } else { p.fg })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.navigate_to(String::new(), cx);
-                            }))
-                            .child(icon(AniIcon::Cloud, 14.0, p.primary))
-                            .child("Acervo"),
-                    )
-                    .children(dir_items),
+                    .children(tree_rows)
+                    .child(div().h(px(8.0))),
             )
-            .child(div().h(px(1.0)).w_full().bg(p.border))
+            .child(div().h(px(1.0)).w_full().bg(p.border).flex_shrink_0())
             .child(
                 div()
+                    .px_2()
+                    .py_2()
                     .flex()
                     .flex_col()
                     .gap_1()
                     .child(
                         div()
+                            .h(px(28.0))
                             .px_2()
                             .flex()
                             .items_center()
@@ -2866,8 +3030,8 @@ impl AppView {
                             .child(
                                 div()
                                     .id("new-playlist-btn")
-                                    .w(px(20.0))
-                                    .h(px(20.0))
+                                    .w(px(28.0))
+                                    .h(px(28.0))
                                     .rounded_md()
                                     .flex()
                                     .items_center()
@@ -2875,74 +3039,84 @@ impl AppView {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(p.surface_hover))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        let idx = this.playlists.playlists.len() + 1;
-                                        this.playlists.create(&format!("Playlist {idx}"));
+                                        let id = this.playlists.create("");
                                         let _ = playlist::save(&this.playlists);
-                                        cx.notify();
+                                        this.open_playlist(id, cx);
                                     }))
-                                    .child(icon(AniIcon::Plus, 13.0, p.fg_muted)),
+                                    .child(icon(AniIcon::Plus, 14.0, p.fg_muted)),
                             ),
                     )
-                    .child(if pl_items.is_empty() {
+                    .child(if pl_rows.is_empty() {
                         div()
                             .px_3()
                             .py(px(4.0))
                             .text_xs()
                             .text_color(p.fg_muted)
-                            .child("Nenhuma playlist")
+                            .child("Nenhuma playlist ainda")
                             .into_any_element()
                     } else {
-                        div().flex().flex_col().gap_1().children(pl_items).into_any_element()
+                        div().flex().flex_col().gap_1().children(pl_rows).into_any_element()
                     }),
             )
-            .child(div().h(px(1.0)).w_full().bg(p.border))
+            .child(div().h(px(1.0)).w_full().bg(p.border).flex_shrink_0())
             .child(
                 div()
+                    .px_2()
+                    .py_2()
                     .flex()
                     .flex_col()
                     .gap_1()
                     .child(
                         div()
                             .id("side-favs-hdr")
+                            .h(px(38.0))
                             .px_2()
+                            .rounded_lg()
                             .cursor_pointer()
+                            .hover(|s| s.bg(p.surface_hover))
                             .flex()
                             .items_center()
-                            .justify_between()
+                            .gap_2()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.nav = NavSection::Favorites;
+                                this.favorites_open = !this.favorites_open;
                                 cx.notify();
                             }))
+                            .child(icon(AniIcon::Star, 14.0, p.warning))
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(icon(AniIcon::Star, 13.0, p.warning))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                            .text_color(p.fg_bright)
-                                            .child("Favoritos"),
-                                    ),
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(p.fg)
+                                    .child("Favoritos"),
                             )
-                            .child(icon(AniIcon::ChevronDown, 13.0, p.fg_muted)),
+                            .child(
+                                div().flex_1().flex().justify_end().child(icon(
+                                    if self.favorites_open {
+                                        AniIcon::ChevronDown
+                                    } else {
+                                        AniIcon::ChevronRight
+                                    },
+                                    14.0,
+                                    p.fg_muted,
+                                )),
+                            ),
                     )
-                    .child(if fav_items.is_empty() {
-                        div()
-                            .px_3()
-                            .py(px(4.0))
-                            .text_xs()
-                            .text_color(p.fg_muted)
-                            .child("Nenhum favorito ainda")
-                            .into_any_element()
-                    } else {
-                        div().flex().flex_col().gap_1().children(fav_items).into_any_element()
+                    .when(self.favorites_open, |el| {
+                        if fav_rows.is_empty() {
+                            el.child(
+                                div()
+                                    .px_3()
+                                    .py(px(4.0))
+                                    .text_xs()
+                                    .text_color(p.fg_muted)
+                                    .child("Nenhum favorito ainda"),
+                            )
+                        } else {
+                            el.children(fav_rows)
+                        }
                     }),
             )
     }
-
     fn render_auth_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let (title, subtitle, show_login, err_text) = match &self.phase {
@@ -4168,237 +4342,223 @@ impl AppView {
             )
     }
 
-    fn render_favorites(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_transfer_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let mut rows = Vec::with_capacity(self.favorites.len());
-        for (i, fav) in self.favorites.iter().enumerate() {
-            let open_path = fav.clone();
-            let rm_path = fav.clone();
-            rows.push(
+        let jobs = self.jobs.lock().map(|g| g.clone()).unwrap_or_default();
+        let has_done = jobs.iter().any(|j| !j.is_active());
+        let has_active = jobs.iter().any(|j| j.started && j.is_active());
+        let any_paused = jobs
+            .iter()
+            .any(|j| j.started && j.pause.load(Ordering::Relaxed));
+
+        let mut job_cards = Vec::with_capacity(jobs.len());
+        for (i, job) in jobs.iter().enumerate() {
+            let pct = if job.total > 0 {
+                (job.done.min(job.total) as f64 / job.total as f64 * 100.0).round() as u32
+            } else {
+                0
+            };
+            let paused = job.pause.load(Ordering::Relaxed);
+            let (status_label, status_color, bar_color) = if job.cancelled {
+                ("Cancelado".to_owned(), p.fg_muted, p.fg_muted)
+            } else if let Some(e) = &job.error {
+                (
+                    format!("Erro: {}", e.chars().take(24).collect::<String>()),
+                    p.destructive,
+                    p.destructive,
+                )
+            } else if job.finished {
+                (
+                    "Concluído".to_owned(),
+                    gpui_kit::rgb(0x22c55e).into(),
+                    gpui_kit::rgb(0x22c55e).into(),
+                )
+            } else if paused || !job.started {
+                ("Pausado".to_owned(), p.warning, p.warning)
+            } else if job.waiting {
+                ("Na fila".to_owned(), p.fg_muted, p.fg_muted)
+            } else {
+                (format!("{pct}%"), p.fg_muted, p.primary)
+            };
+            let active = job.is_active();
+            let downloading = !paused
+                && job.started
+                && !job.waiting
+                && !job.finished
+                && !job.cancelled
+                && job.error.is_none();
+            let detail_line = if job.total > 0 {
+                let base = format!(
+                    "{} / {}",
+                    media::format_size(job.done as i64),
+                    media::format_size(job.total as i64)
+                );
+                if downloading && job.speed_bps > 0.0 {
+                    format!("{base} · {}", downloads::format_speed(job.speed_bps))
+                } else {
+                    base
+                }
+            } else if downloading && job.speed_bps > 0.0 {
+                format!(
+                    "{} · {}",
+                    media::format_size(job.done as i64),
+                    downloads::format_speed(job.speed_bps)
+                )
+            } else {
+                String::new()
+            };
+            let frac = if job.total > 0 {
+                (job.done.min(job.total) as f64 / job.total as f64).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            let job_id = job.id;
+            let can_act = active;
+            job_cards.push(
                 div()
-                    .id(("fav-row", i))
-                    .px_4()
-                    .py_3()
-                    .rounded_xl()
-                    .bg(p.bg)
+                    .id(("job-card", i))
+                    .h(px(68.0))
+                    .px_3()
+                    .pt_2()
+                    .pb_2()
+                    .rounded_lg()
+                    .bg(p.surface_hover)
                     .border_1()
-                    .border_color(p.border)
-                    .hover(|s| s.border_color(p.primary))
-                    .cursor_pointer()
+                    .border_color(gpui_kit::Hsla { a: 0.5, ..p.border })
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate_to(open_path.clone(), cx);
-                    }))
+                    .flex_col()
+                    .gap_1()
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(icon(AniIcon::Star, 14.0, p.warning))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(p.fg)
+                                    .truncate()
+                                    .child(job.name.clone()),
+                            )
                             .child(
                                 div()
                                     .text_xs()
                                     .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .text_color(p.fg_bright)
-                                    .child(fav.clone()),
+                                    .text_color(status_color)
+                                    .child(status_label),
+                            )
+                            .child(
+                                div()
+                                    .id(("job-pause", i))
+                                    .w(px(32.0))
+                                    .h(px(32.0))
+                                    .rounded_md()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .opacity(if can_act { 1.0 } else { 0.35 })
+                                    .hover(|s| s.bg(p.surface_elevated))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if !can_act {
+                                            return;
+                                        }
+                                        let mut resume = false;
+                                        if let Ok(mut g) = this.jobs.lock() {
+                                            if let Some(j) =
+                                                downloads::find_job_mut(&mut g, job_id)
+                                            {
+                                                if j.started {
+                                                    let cur =
+                                                        j.pause.load(Ordering::Relaxed);
+                                                    j.pause.store(!cur, Ordering::Relaxed);
+                                                    j.reset_speed();
+                                                } else {
+                                                    resume = true;
+                                                }
+                                            }
+                                        }
+                                        if resume {
+                                            if let Ok(mut g) = this.jobs.lock() {
+                                                if let Some(j) =
+                                                    downloads::find_job_mut(&mut g, job_id)
+                                                {
+                                                    j.pause.store(false, Ordering::Relaxed);
+                                                }
+                                            }
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(icon(
+                                        if paused || !job.started {
+                                            AniIcon::Play
+                                        } else {
+                                            AniIcon::Pause
+                                        },
+                                        14.0,
+                                        p.fg,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id(("job-cancel", i))
+                                    .w(px(32.0))
+                                    .h(px(32.0))
+                                    .rounded_md()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .opacity(if can_act { 1.0 } else { 0.35 })
+                                    .hover(|s| s.bg(p.surface_elevated))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if !can_act {
+                                            return;
+                                        }
+                                        let mut save = false;
+                                        if let Ok(mut g) = this.jobs.lock() {
+                                            if let Some(j) =
+                                                downloads::find_job_mut(&mut g, job_id)
+                                            {
+                                                if j.started {
+                                                    j.cancel.store(true, Ordering::Relaxed);
+                                                } else {
+                                                    j.cancelled = true;
+                                                    save = true;
+                                                }
+                                            }
+                                        }
+                                        if save {
+                                            this.save_queue();
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(icon(AniIcon::X, 14.0, p.fg_muted)),
                             ),
                     )
+                    .when(!detail_line.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(p.fg_muted)
+                                .truncate()
+                                .child(detail_line.clone()),
+                        )
+                    })
+                    .child(div().flex_1())
                     .child(
                         div()
-                            .id(("fav-rm", i))
-                            .px_3()
-                            .py(px(4.0))
-                            .rounded_md()
-                            .bg(p.primary_soft)
-                            .text_xs()
-                            .text_color(p.primary)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.toggle_favorite(&rm_path, cx);
-                            }))
-                            .child("Remover"),
-                    )
-                    .into_any_element(),
-            );
-        }
-
-        div()
-            .flex_1()
-            .h_full()
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(gpui_kit::FontWeight::BOLD)
-                    .text_color(p.fg_bright)
-                    .child("Favoritos"),
-            )
-            .child(if self.favorites.is_empty() {
-                div()
-                    .p_5()
-                    .rounded_xl()
-                    .bg(p.bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .text_xs()
-                    .text_color(p.fg_muted)
-                    .child("Nenhuma pasta favoritada ainda.")
-                    .into_any_element()
-            } else {
-                div().flex().flex_col().gap_2().children(rows).into_any_element()
-            })
-    }
-
-    fn render_transfer_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette;
-        let jobs = self.jobs.lock().map(|g| g.clone()).unwrap_or_default();
-        let active_count = jobs.iter().filter(|j| j.is_active()).count();
-
-        let mut job_cards = Vec::with_capacity(jobs.len());
-        for (i, job) in jobs.iter().enumerate() {
-            let pct = if job.total > 0 {
-                (job.done as f64 / job.total as f64).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let status_txt = if job.cancelled {
-                "Cancelado".to_owned()
-            } else if let Some(err) = &job.error {
-                format!("Erro: {err}")
-            } else if job.finished {
-                "Concluído".to_owned()
-            } else if job.pause.load(Ordering::Relaxed) {
-                "Pausado".to_owned()
-            } else if job.waiting {
-                "Na fila...".to_owned()
-            } else {
-                format!(
-                    "{:.0}% · {}",
-                    pct * 100.0,
-                    downloads::format_speed(job.speed_bps)
-                )
-            };
-            let job_id = job.id;
-            let is_paused = job.pause.load(Ordering::Relaxed);
-            let is_active = job.is_active();
-            let filled_bars = (pct * 20.0).round() as usize;
-            let mut bar_segs = Vec::with_capacity(20);
-            for s in 0..20 {
-                bar_segs.push(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .bg(if s < filled_bars {
-                            p.primary
-                        } else {
-                            p.surface_elevated
-                        })
-                        .into_any_element(),
-                );
-            }
-
-            job_cards.push(
-                div()
-                    .id(("job-card", i))
-                    .p_3()
-                    .rounded_xl()
-                    .bg(p.bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(p.fg_bright)
-                            .truncate()
-                            .child(job.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .h(px(6.0))
+                            .h(px(4.0))
                             .w_full()
                             .rounded_full()
+                            .bg(p.border)
+                            .flex()
                             .overflow_hidden()
-                            .flex()
-                            .children(bar_segs),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(div().text_xs().text_color(p.fg_muted).child(status_txt))
-                            .when(is_active, |el| {
-                                el.child(
-                                    div()
-                                        .flex()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .id(("job-pause", i))
-                                                .w(px(24.0))
-                                                .h(px(24.0))
-                                                .rounded_md()
-                                                .bg(p.surface_elevated)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    if let Ok(mut g) = this.jobs.lock() {
-                                                        if let Some(j) =
-                                                            downloads::find_job_mut(&mut g, job_id)
-                                                        {
-                                                            let cur = j.pause.load(Ordering::Relaxed);
-                                                            j.pause.store(!cur, Ordering::Relaxed);
-                                                        }
-                                                    }
-                                                    cx.notify();
-                                                }))
-                                                .child(icon(
-                                                    if is_paused {
-                                                        AniIcon::Play
-                                                    } else {
-                                                        AniIcon::Pause
-                                                    },
-                                                    12.0,
-                                                    p.fg,
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .id(("job-cancel", i))
-                                                .w(px(24.0))
-                                                .h(px(24.0))
-                                                .rounded_md()
-                                                .bg(p.primary_soft)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    if let Ok(mut g) = this.jobs.lock() {
-                                                        if let Some(j) =
-                                                            downloads::find_job_mut(&mut g, job_id)
-                                                        {
-                                                            j.cancelled = true;
-                                                            j.cancel.store(true, Ordering::Relaxed);
-                                                        }
-                                                    }
-                                                    cx.notify();
-                                                }))
-                                                .child(icon(AniIcon::X, 12.0, p.primary)),
-                                        ),
-                                )
-                            }),
+                            .child(div().h_full().flex_grow(frac).bg(bar_color))
+                            .child(div().h_full().flex_grow(1.0 - frac)),
                     )
                     .into_any_element(),
             );
@@ -4434,11 +4594,7 @@ impl AppView {
                                     .text_sm()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(p.fg_bright)
-                                    .child(if active_count > 0 {
-                                        format!("Transferências ({active_count})")
-                                    } else {
-                                        "Transferências".to_owned()
-                                    }),
+                                    .child("Transferências"),
                             ),
                     )
                     .child(
@@ -4455,12 +4611,14 @@ impl AppView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .opacity(if has_done { 1.0 } else { 0.35 })
                                     .hover(|s| s.bg(p.surface_hover))
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Ok(mut g) = this.jobs.lock() {
                                             downloads::clear_done_jobs(&mut g);
                                         }
+                                        this.save_queue();
                                         cx.notify();
                                     }))
                                     .child(icon(AniIcon::Check, 14.0, p.fg_muted)),
@@ -4474,33 +4632,59 @@ impl AppView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .opacity(if has_active { 1.0 } else { 0.35 })
                                     .hover(|s| s.bg(p.surface_hover))
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Ok(mut g) = this.jobs.lock() {
+                                            let pause = !g.iter().any(|j| {
+                                                j.started && j.pause.load(Ordering::Relaxed)
+                                            });
                                             for j in g.iter_mut() {
-                                                if j.is_active() {
-                                                    j.pause.store(true, Ordering::Relaxed);
+                                                if j.started
+                                                    && !j.cancelled
+                                                    && j.error.is_none()
+                                                {
+                                                    j.pause.store(pause, Ordering::Relaxed);
+                                                    j.reset_speed();
                                                 }
                                             }
                                         }
                                         cx.notify();
                                     }))
-                                    .child(icon(AniIcon::Pause, 14.0, p.fg_muted)),
+                                    .child(icon(
+                                        if any_paused {
+                                            AniIcon::Play
+                                        } else {
+                                            AniIcon::Pause
+                                        },
+                                        14.0,
+                                        p.fg_muted,
+                                    )),
                             )
                             .child(
                                 div()
-                                    .id("close-transfers")
+                                    .id("cancel-all-jobs")
                                     .w(px(26.0))
                                     .h(px(26.0))
                                     .rounded_md()
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .opacity(if jobs.is_empty() { 0.35 } else { 1.0 })
                                     .hover(|s| s.bg(p.surface_hover))
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.show_transfers = false;
+                                        if let Ok(mut g) = this.jobs.lock() {
+                                            for j in g.iter_mut() {
+                                                if j.started {
+                                                    j.cancel.store(true, Ordering::Relaxed);
+                                                } else {
+                                                    j.cancelled = true;
+                                                }
+                                            }
+                                        }
+                                        this.save_queue();
                                         cx.notify();
                                     }))
                                     .child(icon(AniIcon::X, 14.0, p.fg_muted)),
@@ -4528,7 +4712,14 @@ impl AppView {
                         div()
                             .text_xs()
                             .text_color(p.fg_muted)
-                            .child("Clique em um episódio para tocar ou baixar"),
+                            .child(match &self.folder_plan {
+                                Some(name) => format!(
+                                    "Mapeando «{name}»… {} itens",
+                                    self.plan_seen.load(std::sync::atomic::Ordering::Relaxed)
+                                ),
+                                None => "Clique em um episódio para tocar, duplo clique para baixar"
+                                    .to_owned(),
+                            }),
                     )
                     .into_any_element()
             } else {
@@ -6743,7 +6934,6 @@ impl AppView {
                                                 it_size,
                                             );
                                         }
-                                        this.show_transfers = true;
                                         cx.notify();
                                     }))
                                     .child(icon(AniIcon::Download, 13.0, p.fg)),
@@ -7205,6 +7395,7 @@ impl Render for AppView {
                         self.flip_player_fullscreen(window, cx);
                     }
                 }
+                Some("table") => self.view_mode = ViewMode::List,
                 _ => {}
             }
         }
@@ -7250,7 +7441,6 @@ impl Render for AppView {
             let main_content = match self.nav {
                 NavSection::Browse => self.render_browse(browse_w, cx).into_any_element(),
                 NavSection::Catalog => self.render_catalog(cx).into_any_element(),
-                NavSection::Favorites => self.render_favorites(cx).into_any_element(),
                 NavSection::Playlist(pid) => self.render_playlist(pid, cx).into_any_element(),
             };
             div()
@@ -7487,7 +7677,7 @@ impl Render for AppView {
             .bg(p.bg)
             .text_color(p.fg)
             .child(browser_panel)
-            .when(is_ready && self.show_transfers, |el| {
+            .when(is_ready, |el| {
                 el.child(self.render_transfer_panel(cx))
             })
             .when(self.pl_picker, |el| {
@@ -7518,11 +7708,7 @@ impl Render for AppView {
                                 .id("user-menu-card")
                                 .absolute()
                                 .top(px(72.0))
-                                .right(if self.show_transfers {
-                                    px(342.0)
-                                } else {
-                                    px(24.0)
-                                })
+                                .right(px(342.0))
                                 .w(px(220.0))
                                 .p_2()
                                 .rounded_xl()
