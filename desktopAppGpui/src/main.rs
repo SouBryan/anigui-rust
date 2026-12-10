@@ -324,6 +324,80 @@ fn checkbox_visual(p: Palette, checked: bool) -> gpui_kit::AnyElement {
         .into_any_element()
 }
 
+fn count_badge(p: Palette, ic: AniIcon, count: usize, label: &str) -> gpui_kit::AnyElement {
+    div()
+        .h(px(30.0))
+        .px_3()
+        .rounded_full()
+        .bg(p.surface_elevated)
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(icon(ic, 12.0, p.fg_muted))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui_kit::FontWeight::BOLD)
+                .text_color(p.fg_bright)
+                .child(format!("{count}")),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(p.fg_muted)
+                .child(label.to_owned()),
+        )
+        .into_any_element()
+}
+
+fn footer_btn<V: 'static>(
+    p: Palette,
+    id: &'static str,
+    label: &str,
+    w: f32,
+    h: f32,
+    enabled: bool,
+    primary: bool,
+    cx: &mut Context<V>,
+    act: impl Fn(&mut V, &mut Context<V>) + 'static,
+) -> gpui_kit::AnyElement {
+    div()
+        .id(id)
+        .w(px(w))
+        .h(px(h))
+        .rounded_lg()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .opacity(if enabled { 1.0 } else { 0.45 })
+        .bg(if primary { p.primary } else { p.surface_elevated })
+        .border_1()
+        .border_color(if primary { p.primary } else { p.border })
+        .hover(|s| {
+            if primary {
+                s.bg(p.primary_hover)
+            } else {
+                s.bg(p.surface_hover)
+            }
+        })
+        .text_sm()
+        .font_weight(if primary {
+            gpui_kit::FontWeight::SEMIBOLD
+        } else {
+            gpui_kit::FontWeight::MEDIUM
+        })
+        .text_color(if primary { p.primary_fg } else { p.fg })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if enabled {
+                act(this, cx);
+            }
+        }))
+        .child(label.to_owned())
+        .into_any_element()
+}
+
 fn columns_for_width(width: f32) -> usize {
     if width >= 1024.0 {
         3
@@ -614,6 +688,7 @@ struct AppView {
     pl_pending: Vec<playlist::Item>,
     pl_picker: bool,
     pl_picker_from: PickerFrom,
+    pl_target: Option<u64>,
     folder_plan: Option<String>,
     plan_seen: Arc<std::sync::atomic::AtomicUsize>,
     sidebar_scroll: gpui_kit::ScrollHandle,
@@ -740,6 +815,7 @@ impl AppView {
             pl_pending: Vec::new(),
             pl_picker: false,
             pl_picker_from: PickerFrom::Folder,
+            pl_target: None,
             folder_plan: None,
             plan_seen: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sidebar_scroll: gpui_kit::ScrollHandle::new(),
@@ -1523,6 +1599,97 @@ impl AppView {
             downloads::enqueue_plan_files(&mut jobs, &base, files);
         }
         self.save_queue();
+    }
+
+    fn finish_playlist_pick(&mut self, id: u64, cx: &mut Context<Self>) {
+        let items = std::mem::take(&mut self.pl_pending);
+        if self.playlists.add(id, items) > 0 {
+            let _ = playlist::save(&self.playlists);
+        }
+        self.pl_target = Some(id);
+        self.pl_picker = false;
+        cx.notify();
+    }
+
+    fn playlist_picker_el(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (i, pl) in self.playlists.playlists.iter().take(6).enumerate() {
+            let pid = pl.id;
+            rows.push(
+                div()
+                    .id(("pl-pick", i))
+                    .h(px(36.0))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.finish_playlist_pick(pid, cx);
+                    }))
+                    .child(icon(AniIcon::List, 13.0, p.fg_muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(p.fg)
+                            .truncate()
+                            .child(pl.name.clone()),
+                    )
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            div()
+                .id("pl-pick-new")
+                .h(px(36.0))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|s| s.bg(p.surface_hover))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    let id = this.playlists.create("");
+                    this.finish_playlist_pick(id, cx);
+                }))
+                .child(icon(AniIcon::Plus, 13.0, p.primary))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(p.primary)
+                        .child("Nova playlist"),
+                )
+                .into_any_element(),
+        );
+        deferred(
+            div()
+                .absolute()
+                .bottom_full()
+                .right_0()
+                .mb(px(6.0))
+                .w(px(260.0))
+                .p_2()
+                .rounded_lg()
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(rows),
+        )
+        .into_any_element()
     }
 
     fn add_to_playlist(
@@ -6725,186 +6892,235 @@ impl AppView {
             .into_any_element()
     }
 
-    fn render_ctx_menu(&self, menu: CtxMenu, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_confirm(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let x = menu.pos.x.max(px(12.0));
-        let y = menu.pos.y.max(px(12.0));
+        let (title, body, ok_label, folder) = if let Some((_, name)) = &self.folder_confirm {
+            (
+                "Baixar a pasta?",
+                format!(
+                    "«{name}» e todas as subpastas dentro dela. Só os vídeos; o que já existe é pulado."
+                ),
+                "Baixar",
+                true,
+            )
+        } else if let Some(id) = self.pl_delete {
+            match self.playlists.get(id) {
+                Some(pl) => (
+                    "Excluir a playlist?",
+                    format!(
+                        "«{}» some com os {} episódios da lista. Nenhum arquivo baixado é apagado.",
+                        pl.name,
+                        pl.items.len()
+                    ),
+                    "Excluir",
+                    false,
+                ),
+                None => return div().into_any_element(),
+            }
+        } else {
+            return div().into_any_element();
+        };
+        div()
+            .id("confirm-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(gpui_kit::rgba(0x000000b3))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.folder_confirm = None;
+                this.pl_delete = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("confirm-card")
+                    .w(px(480.0))
+                    .p_6()
+                    .rounded_2xl()
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.border)
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(p.fg_bright)
+                            .child(title),
+                    )
+                    .child(div().text_sm().text_color(p.fg_muted).child(body))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("confirm-cancel")
+                                    .w(px(96.0))
+                                    .h(px(36.0))
+                                    .rounded_lg()
+                                    .bg(p.surface_elevated)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(p.fg)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.folder_confirm = None;
+                                        this.pl_delete = None;
+                                        cx.notify();
+                                    }))
+                                    .child("Cancelar"),
+                            )
+                            .child(
+                                div()
+                                    .id("confirm-ok")
+                                    .w(px(96.0))
+                                    .h(px(36.0))
+                                    .rounded_lg()
+                                    .bg(p.primary)
+                                    .hover(|s| s.bg(p.primary_hover))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(p.primary_fg)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if folder {
+                                            if let Some((path, name)) =
+                                                this.folder_confirm.take()
+                                            {
+                                                this.start_folder_scan(path, name, false, cx);
+                                            }
+                                        } else if let Some(id) = this.pl_delete.take() {
+                                            this.playlists.remove(id);
+                                            if this.nav == NavSection::Playlist(id) {
+                                                this.nav = NavSection::Browse;
+                                            }
+                                            let _ = playlist::save(&this.playlists);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(ok_label),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_ctx_menu(
+        &self,
+        menu: CtxMenu,
+        win_w: f32,
+        win_h: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.palette;
+
+        #[derive(Clone, Copy)]
+        enum CtxAct {
+            DownloadFile,
+            PlayFile,
+            DownloadFolder(bool),
+            OpenFolder,
+        }
+        let rows: Vec<(&str, AniIcon, CtxAct)> = match &menu.target {
+            CtxTarget::File { .. } => vec![
+                ("Baixar episódio", AniIcon::Download, CtxAct::DownloadFile),
+                ("Reproduzir no player", AniIcon::Play, CtxAct::PlayFile),
+            ],
+            CtxTarget::Folder { .. } => vec![
+                (
+                    "Baixar a pasta",
+                    AniIcon::Download,
+                    CtxAct::DownloadFolder(false),
+                ),
+                (
+                    "Baixar somente pastas",
+                    AniIcon::Folder,
+                    CtxAct::DownloadFolder(true),
+                ),
+                ("Abrir pasta", AniIcon::ChevronRight, CtxAct::OpenFolder),
+            ],
+        };
+        let w = 236.0;
+        let h = 8.0 + 38.0 * rows.len() as f32 + 8.0;
+        let x = ((menu.pos.x / px(1.0)).min(win_w - w - 8.0)).max(8.0);
+        let y = ((menu.pos.y / px(1.0)).min(win_h - h - 8.0)).max(8.0);
+        let target = menu.target.clone();
 
         let mut items: Vec<gpui_kit::AnyElement> = Vec::new();
-        match &menu.target {
-            CtxTarget::Folder { path, name } => {
-                let open_path = path.clone();
-                let dl_path = path.clone();
-                let dl_name = name.clone();
-                let fav_path = path.clone();
-                let is_fav = self.is_favorite(path);
-                items.push(
-                    div()
-                        .id("ctx-open-dir")
-                        .px_3()
-                        .py(px(6.0))
-                        .rounded_md()
-                        .hover(|s| s.bg(p.surface_hover))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(p.fg)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.ctx_menu = None;
-                            this.navigate_to(open_path.clone(), cx);
-                        }))
-                        .child(icon(AniIcon::Folder, 13.0, p.primary))
-                        .child("Abrir pasta")
-                        .into_any_element(),
-                );
-                items.push(
-                    div()
-                        .id("ctx-dl-dir")
-                        .px_3()
-                        .py(px(6.0))
-                        .rounded_md()
-                        .hover(|s| s.bg(p.surface_hover))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(p.fg)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.ctx_menu = None;
-                            this.start_folder_scan(dl_path.clone(), dl_name.clone(), false, cx);
-                        }))
-                        .child(icon(AniIcon::Download, 13.0, p.fg_muted))
-                        .child("Baixar pasta")
-                        .into_any_element(),
-                );
-                items.push(
-                    div()
-                        .id("ctx-fav-dir")
-                        .px_3()
-                        .py(px(6.0))
-                        .rounded_md()
-                        .hover(|s| s.bg(p.surface_hover))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(p.fg)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.ctx_menu = None;
-                            this.toggle_favorite(&fav_path, cx);
-                        }))
-                        .child(icon(AniIcon::Star, 13.0, p.warning))
-                        .child(if is_fav {
-                            "Remover favorito"
-                        } else {
-                            "Adicionar aos favoritos"
-                        })
-                        .into_any_element(),
-                );
-            }
-            CtxTarget::File { remote, name, size } => {
-                let info = FileInfo {
-                    name: name.clone(),
-                    is_directory: false,
-                    size: *size,
-                    modified: String::new(),
-                    extension: None,
-                };
-                let info_play = info.clone();
-                let info_dl = info;
-                items.push(
-                    div()
-                        .id("ctx-play-file")
-                        .px_3()
-                        .py(px(6.0))
-                        .rounded_md()
-                        .hover(|s| s.bg(p.surface_hover))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(p.fg)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.ctx_menu = None;
-                            this.open_file_item(&info_play, cx);
-                        }))
-                        .child(icon(AniIcon::Play, 13.0, p.primary))
-                        .child("Tocar / Abrir")
-                        .into_any_element(),
-                );
-                items.push(
-                    div()
-                        .id("ctx-dl-file")
-                        .px_3()
-                        .py(px(6.0))
-                        .rounded_md()
-                        .hover(|s| s.bg(p.surface_hover))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(p.fg)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.ctx_menu = None;
-                            this.enqueue_file(&info_dl, cx);
-                        }))
-                        .child(icon(AniIcon::Download, 13.0, p.fg_muted))
-                        .child("Baixar")
-                        .into_any_element(),
-                );
-                if !self.playlists.playlists.is_empty() {
-                    items.push(div().my_1().h(px(1.0)).bg(p.border).into_any_element());
-                    items.push(
+        for (i, (label, icon_name, act)) in rows.iter().enumerate() {
+            let target2 = target.clone();
+            let act = *act;
+            items.push(
+                div()
+                    .id(("ctx-row", i))
+                    .h(px(38.0))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.ctx_menu = None;
+                        match (&target2, act) {
+                            (CtxTarget::File { remote, name, size }, CtxAct::DownloadFile) => {
+                                this.enqueue_remote(remote.clone(), name.clone(), *size, cx);
+                            }
+                            (CtxTarget::File { name, .. }, CtxAct::PlayFile) => {
+                                let f = FileInfo {
+                                    name: name.clone(),
+                                    is_directory: false,
+                                    size: 0,
+                                    modified: String::new(),
+                                    extension: None,
+                                };
+                                this.open_file_item(&f, cx);
+                            }
+                            (
+                                CtxTarget::Folder { path, name },
+                                CtxAct::DownloadFolder(dirs_only),
+                            ) => {
+                                this.start_folder_scan(
+                                    path.clone(),
+                                    name.clone(),
+                                    dirs_only,
+                                    cx,
+                                );
+                            }
+                            (CtxTarget::Folder { path, .. }, CtxAct::OpenFolder) => {
+                                this.navigate_to(path.clone(), cx);
+                            }
+                            _ => {}
+                        }
+                    }))
+                    .child(icon(*icon_name, 14.0, p.fg_muted))
+                    .child(
                         div()
-                            .px_3()
-                            .py(px(3.0))
-                            .text_xs()
-                            .font_weight(gpui_kit::FontWeight::BOLD)
-                            .text_color(p.fg_muted)
-                            .child("ADICIONAR À PLAYLIST")
-                            .into_any_element(),
-                    );
-                    for (idx, pl) in self.playlists.playlists.iter().take(6).enumerate() {
-                        let pid = pl.id;
-                        let r_path = remote.clone();
-                        let r_name = name.clone();
-                        let r_size = *size;
-                        items.push(
-                            div()
-                                .id(("ctx-pl", idx))
-                                .px_3()
-                                .py(px(5.0))
-                                .rounded_md()
-                                .hover(|s| s.bg(p.surface_hover))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .text_xs()
-                                .text_color(p.fg)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.ctx_menu = None;
-                                    this.add_to_playlist(
-                                        pid,
-                                        r_path.clone(),
-                                        r_name.clone(),
-                                        r_size,
-                                        cx,
-                                    );
-                                }))
-                                .child(icon(AniIcon::Plus, 12.0, p.primary))
-                                .child(pl.name.clone())
-                                .into_any_element(),
-                        );
-                    }
-                }
-            }
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(p.fg)
+                            .child(label.to_string()),
+                    )
+                    .into_any_element(),
+            );
         }
 
         div()
@@ -6929,18 +7145,22 @@ impl AppView {
                 div()
                     .id("ctx-card")
                     .absolute()
-                    .left(x)
-                    .top(y)
-                    .w(px(230.0))
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
                     .p_2()
-                    .rounded_xl()
-                    .bg(p.surface_elevated)
+                    .rounded_lg()
+                    .bg(p.surface)
                     .border_1()
                     .border_color(p.border)
+                    .shadow_lg()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                    )
                     .children(items),
             )
     }
@@ -7073,118 +7293,188 @@ impl Render for AppView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(
+                        .child(if let NavSection::Playlist(pid) = self.nav {
+                            match self.playlists.get(pid) {
+                                Some(pl) => {
+                                    let bytes: i64 = pl.items.iter().map(|i| i.size).sum();
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(count_badge(
+                                            p,
+                                            AniIcon::Play,
+                                            pl.items.len(),
+                                            "episódios",
+                                        ))
+                                        .when(bytes > 0, |el| {
+                                            el.child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(p.fg_muted)
+                                                    .child(media::format_size(bytes)),
+                                            )
+                                        })
+                                        .into_any_element()
+                                }
+                                None => div().into_any_element(),
+                            }
+                        } else {
+                            let total_bytes: i64 = self
+                                .listing
+                                .as_ref()
+                                .map(|l| {
+                                    l.files
+                                        .iter()
+                                        .filter(|f| !f.is_directory)
+                                        .map(|f| f.size)
+                                        .sum()
+                                })
+                                .unwrap_or(0);
+                            let has_items = !self.folder_items().is_empty();
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    div()
-                                        .px_3()
-                                        .py(px(5.0))
-                                        .rounded_lg()
-                                        .bg(p.bg)
-                                        .border_1()
-                                        .border_color(p.border)
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_xs()
-                                        .text_color(p.fg_muted)
-                                        .child(icon(AniIcon::Folder, 13.0, p.fg_muted))
-                                        .child(format!("{dir_count} pastas")),
-                                )
-                                .child(
-                                    div()
-                                        .px_3()
-                                        .py(px(5.0))
-                                        .rounded_lg()
-                                        .bg(p.bg)
-                                        .border_1()
-                                        .border_color(p.border)
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_xs()
-                                        .text_color(p.fg_muted)
-                                        .child(icon(AniIcon::File, 13.0, p.fg_muted))
-                                        .child(format!("{file_count} arquivos")),
-                                )
-                                .when_some(self.status_toast.clone(), |el, msg| {
+                                .child(count_badge(p, AniIcon::Folder, dir_count, "pastas"))
+                                .child(count_badge(p, AniIcon::File, file_count, "arquivos"))
+                                .when(total_bytes > 0, |el| {
                                     el.child(
                                         div()
-                                            .ml_2()
                                             .text_xs()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
                                             .text_color(p.fg_muted)
-                                            .truncate()
-                                            .child(msg),
+                                            .child(media::format_size(total_bytes)),
                                     )
-                                }),
-                        )
-                        .child(
+                                })
+                                .child(
+                                    div()
+                                        .relative()
+                                        .child(footer_btn(
+                                            p,
+                                            "pl-add-folder",
+                                            "Adicionar pasta",
+                                            150.0,
+                                            32.0,
+                                            has_items,
+                                            false,
+                                            cx,
+                                            |this, cx| {
+                                                this.pl_pending = this.folder_items();
+                                                this.pl_picker_from = PickerFrom::Folder;
+                                                this.pl_picker = true;
+                                                cx.notify();
+                                            },
+                                        ))
+                                        .when(
+                                            self.pl_picker
+                                                && self.pl_picker_from == PickerFrom::Folder,
+                                            |el| el.child(self.playlist_picker_el(cx)),
+                                        ),
+                                )
+                                .when(self.selected.is_empty() && has_items, |el| {
+                                    el.child(footer_btn(
+                                        p,
+                                        "folder-stream",
+                                        "Streamar pasta",
+                                        138.0,
+                                        32.0,
+                                        true,
+                                        false,
+                                        cx,
+                                        |this, cx| {
+                                            let items = this.folder_items();
+                                            if !items.is_empty() {
+                                                this.open_from_queue(items, 0, cx);
+                                            }
+                                        },
+                                    ))
+                                })
+                                .into_any_element()
+                        })
+                        .child(if matches!(self.nav, NavSection::Playlist(_)) {
+                            div().into_any_element()
+                        } else {
+                            let sel_count = self.selected.len();
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    div()
-                                        .id("footer-transfers-btn")
-                                        .px_3()
-                                        .py(px(6.0))
-                                        .rounded_lg()
-                                        .bg(p.bg)
-                                        .border_1()
-                                        .border_color(p.border)
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(p.fg)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.show_transfers = !this.show_transfers;
+                                .when(sel_count > 0, |el| {
+                                    el.child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .text_color(p.fg)
+                                            .child(format!("{sel_count} selecionado(s)")),
+                                    )
+                                })
+                                .when(sel_count > 0, |el| {
+                                    el.child(footer_btn(
+                                        p,
+                                        "bulk-clear",
+                                        "Limpar",
+                                        72.0,
+                                        32.0,
+                                        true,
+                                        false,
+                                        cx,
+                                        |this, cx| {
+                                            this.selected.clear();
                                             cx.notify();
-                                        }))
-                                        .child(if self.show_transfers {
-                                            "Ocultar fila"
-                                        } else {
-                                            "Transferências"
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .id("footer-download-all")
-                                        .px_4()
-                                        .py(px(6.0))
-                                        .rounded_lg()
-                                        .bg(p.primary)
-                                        .hover(|s| s.bg(p.primary_hover))
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(p.primary_fg)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            let files: Vec<FileInfo> = this
-                                                .listing
-                                                .as_ref()
-                                                .map(|l| {
-                                                    l.files
-                                                        .iter()
-                                                        .filter(|f| !f.is_directory)
-                                                        .cloned()
-                                                        .collect()
-                                                })
-                                                .unwrap_or_default();
-                                            if files.is_empty() {
-                                                this.status_toast =
-                                                    Some("Nenhum arquivo na pasta atual.".into());
-                                            } else {
-                                                for f in &files {
-                                                    this.enqueue_file(f, cx);
-                                                }
-                                            }
-                                            cx.notify();
-                                        }))
-                                        .child("Baixar todos"),
-                                ),
-                        ),
+                                        },
+                                    ))
+                                })
+                                .when(sel_count > 0, |el| {
+                                    el.child(
+                                        div()
+                                            .relative()
+                                            .child(footer_btn(
+                                                p,
+                                                "pl-add-selected",
+                                                "Adicionar à playlist",
+                                                168.0,
+                                                32.0,
+                                                true,
+                                                false,
+                                                cx,
+                                                |this, cx| {
+                                                    this.pl_pending = this.selected_items();
+                                                    this.pl_picker_from = PickerFrom::Selected;
+                                                    this.pl_picker = true;
+                                                    cx.notify();
+                                                },
+                                            ))
+                                            .when(
+                                                self.pl_picker
+                                                    && self.pl_picker_from == PickerFrom::Selected,
+                                                |el| el.child(self.playlist_picker_el(cx)),
+                                            ),
+                                    )
+                                })
+                                .child(footer_btn(
+                                    p,
+                                    "bulk-dl",
+                                    "Baixar selecionados",
+                                    160.0,
+                                    36.0,
+                                    sel_count > 0,
+                                    true,
+                                    cx,
+                                    |this, cx| {
+                                        for item in this.selected_items() {
+                                            this.enqueue_remote(
+                                                item.path.clone(),
+                                                item.name.clone(),
+                                                item.size,
+                                                cx,
+                                            );
+                                        }
+                                    },
+                                ))
+                                .into_any_element()
+                        })
                 )
             });
 
@@ -7199,6 +7489,19 @@ impl Render for AppView {
             .child(browser_panel)
             .when(is_ready && self.show_transfers, |el| {
                 el.child(self.render_transfer_panel(cx))
+            })
+            .when(self.pl_picker, |el| {
+                el.child(
+                    div()
+                        .id("pl-picker-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pl_picker = false;
+                            this.pl_pending.clear();
+                            cx.notify();
+                        })),
+                )
             })
             .when(is_ready && self.show_user_menu, |el| {
                 el.child(
@@ -7302,13 +7605,16 @@ impl Render for AppView {
                 el.child(self.render_modal(kind, cx))
             })
             .when_some(self.ctx_menu.clone(), |el, menu| {
-                el.child(self.render_ctx_menu(menu, cx))
+                el.child(self.render_ctx_menu(menu, win_w, win_h, cx))
             })
             .when(self.player.is_some(), |el| {
                 el.child(self.render_player_overlay(player_geom, cx))
             })
             .when(self.reader.is_some(), |el| {
                 el.child(self.render_reader_overlay(cx))
+            })
+            .when(self.folder_confirm.is_some() || self.pl_delete.is_some(), |el| {
+                el.child(self.render_confirm(cx))
             })
     }
 }
