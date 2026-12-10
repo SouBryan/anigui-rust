@@ -179,7 +179,6 @@ pub fn normalize(s: &str) -> String {
 }
 
 /// Primeira letra/dígito para o índice A–Z do catálogo, dobrando acentos latinos (`É` → `E`).
-#[allow(dead_code)] // API compartilhada: usado pelo desktopApp (egui); GPUI consome nas próximas rodadas.
 pub fn initial_letter(s: &str) -> Option<char> {
     let ch = s.chars().find(|c| c.is_alphanumeric())?;
     let lower = ch.to_lowercase().next()?;

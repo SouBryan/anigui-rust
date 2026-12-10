@@ -61,7 +61,7 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, KeyUpEvent, Pixels, Point,
     RenderImage,
     SharedString, Subscription,
-    WeakEntity, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, rgba, size,
+    WeakEntity, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgba, size,
 };
 use icons::{AniAssets, AniIcon, icon};
 use image::Frame;
@@ -140,6 +140,8 @@ enum Msg {
     Failed(String),
     Searched(Result<SearchResponse, String>),
     CatalogReady(Vec<catalog::Entry>),
+    CatalogProgress(usize, usize),
+    LoginUrl(String),
     CatalogFailed(String),
     CoverReady {
         id: i64,
@@ -302,6 +304,49 @@ fn table_cols(content_w: f32) -> TableCols {
         size_w: (inner_w * 0.18).clamp(90.0, 187.0),
         date_w: (inner_w * 0.22).clamp(110.0, 237.0),
     }
+}
+
+fn twice_dots_el(p: Palette) -> gpui_kit::AnyElement {
+    if p.mode != ThemeMode::Twice {
+        return div().into_any_element();
+    }
+    gpui_kit::canvas(
+        |_bounds, _window, _cx| (),
+        |bounds, _state, window, _cx| {
+            let dot_color: gpui_kit::Hsla = gpui_kit::rgba(0xff5fa238).into();
+            let mut y = bounds.top() + px(11.0);
+            while y < bounds.bottom() {
+                let mut x = bounds.left() + px(11.0);
+                while x < bounds.right() {
+                    let dot = gpui_kit::Bounds {
+                        origin: gpui_kit::Point { x, y },
+                        size: gpui_kit::Size {
+                            width: px(2.4),
+                            height: px(2.4),
+                        },
+                    };
+                    window.paint_quad(gpui_kit::PaintQuad {
+                        bounds: dot,
+                        background: dot_color.into(),
+                        border_widths: gpui_kit::Edges::default(),
+                        border_color: gpui_kit::transparent_black(),
+                        corner_radii: gpui_kit::Corners {
+                            top_left: px(1.2),
+                            top_right: px(1.2),
+                            bottom_left: px(1.2),
+                            bottom_right: px(1.2),
+                        },
+                        border_style: gpui_kit::BorderStyle::Solid,
+                    });
+                    x += px(22.0);
+                }
+                y += px(22.0);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
 }
 
 fn checkbox_visual(p: Palette, checked: bool) -> gpui_kit::AnyElement {
@@ -773,6 +818,7 @@ struct ReaderSession {
     pages: Vec<String>,
     index: usize,
     image: Option<Arc<RenderImage>>,
+    error: Option<String>,
 }
 
 struct AppView {
@@ -838,6 +884,12 @@ struct AppView {
     playlists: playlist::Store,
     catalog: Vec<catalog::Entry>,
     catalog_busy: bool,
+    catalog_letter: Option<char>,
+    catalog_progress: Option<(usize, usize)>,
+    catalog_error: Option<String>,
+    catalog_started: bool,
+    login_url: Option<String>,
+    login_note: Option<String>,
     covers: downloads::CoverCache<Arc<RenderImage>>,
     cover_queue: std::collections::VecDeque<catalog::Entry>,
     catalog_scroll: gpui_kit::ScrollHandle,
@@ -999,6 +1051,12 @@ impl AppView {
             playlists,
             catalog: cached_catalog,
             catalog_busy: false,
+            catalog_letter: None,
+            catalog_progress: None,
+            catalog_error: None,
+            catalog_started: false,
+            login_url: None,
+            login_note: None,
             covers: downloads::CoverCache::new(downloads::COVER_BUDGET),
             cover_queue: std::collections::VecDeque::new(),
             catalog_scroll: gpui_kit::ScrollHandle::new(),
@@ -1053,6 +1111,7 @@ impl AppView {
                     .update(cx, |view, cx| {
                         let msg_changed = view.poll_messages();
                         let play_changed = view.poll_play_click(cx);
+                        view.maybe_start_catalog(cx);
                         let player_changed = view.poll_player();
                         let dl_changed = view.pump_downloads();
                         let mut search_changed = false;
@@ -1146,7 +1205,10 @@ impl AppView {
                         }
                         Msg::Failed(err) => {
                             self.status_toast = Some(err.clone());
-                            if self.session.is_none() {
+                            if matches!(self.phase, Phase::LoggingIn) {
+                                self.phase = Phase::LoggedOut;
+                                self.login_note = Some(err);
+                            } else if self.session.is_none() {
                                 self.phase = Phase::Error(err);
                             } else {
                                 self.phase = Phase::Ready;
@@ -1168,6 +1230,10 @@ impl AppView {
                                         .take(400)
                                         .cloned()
                                         .collect();
+                                    let hits = self.search_hits.clone();
+                                    for e in &hits {
+                                        self.request_cover(e);
+                                    }
                                     self.search_results =
                                         Some(SearchResponse { query: q, results: Vec::new() });
                                 }
@@ -1175,11 +1241,20 @@ impl AppView {
                         }
                         Msg::CatalogReady(entries) => {
                             self.catalog_busy = false;
+                            self.catalog_progress = None;
+                            self.catalog_error = None;
                             self.catalog = entries;
+                        }
+                        Msg::CatalogProgress(done, total) => {
+                            self.catalog_progress = Some((done, total));
                         }
                         Msg::CatalogFailed(err) => {
                             self.catalog_busy = false;
-                            self.status_toast = Some(format!("Catálogo: {err}"));
+                            self.catalog_progress = None;
+                            self.catalog_error = Some(err);
+                        }
+                        Msg::LoginUrl(url) => {
+                            self.login_url = Some(url);
                         }
                         Msg::CoverReady { id, image, weight } => {
                             if let Some(img) = image {
@@ -1202,6 +1277,7 @@ impl AppView {
                                 pages,
                                 index: 0,
                                 image: Some(first_page),
+                                error: None,
                             });
                             self.sync_presence();
                         }
@@ -1213,7 +1289,9 @@ impl AppView {
                             }
                         }
                         Msg::ReaderFailed(err) => {
-                            self.status_toast = Some(format!("Leitor .cbz: {err}"));
+                            if let Some(r) = &mut self.reader {
+                                r.error = Some(err);
+                            }
                         }
                     }
                 }
@@ -1356,36 +1434,44 @@ impl AppView {
 
     fn start_login(&mut self, cx: &mut Context<Self>) {
         self.phase = Phase::LoggingIn;
+        self.login_url = None;
+        self.login_note = None;
         self.status_toast = Some("Abrindo login do Discord no navegador...".into());
         cx.notify();
 
         let tx = self.tx.clone();
-        std::thread::spawn(move || match auth::login_with_opener(auth::open_url) {
-            Ok(mut session) => {
-                if let Ok(json) = serde_json::to_string(&session) {
-                    let _ = vault::save(&json);
-                }
-                match client_for(&mut session) {
-                    Ok(client) => match client.list("") {
-                        Ok(listing) => {
-                            let _ = tx.send(Msg::Loaded {
-                                session,
-                                listing,
-                                path: String::new(),
-                            });
-                        }
-                        Err(e) => {
-                            let _ = tx.send(Msg::Failed(format!("Erro ao listar raiz: {e}")));
-                        }
-                    },
-                    Err(e) => {
-                        let _ = tx.send(Msg::Failed(e));
+        std::thread::spawn(move || {
+            let msg = match auth::login_begin() {
+                Ok((listener, url, verifier)) => {
+                    let _ = tx.send(Msg::LoginUrl(url.clone()));
+                    match auth::open_url(&url) {
+                        Ok(()) => match auth::login_wait(&listener, &verifier) {
+                            Ok(mut session) => {
+                                if let Ok(json) = serde_json::to_string(&session) {
+                                    let _ = vault::save(&json);
+                                }
+                                match client_for(&mut session) {
+                                    Ok(client) => match client.list("") {
+                                        Ok(listing) => Msg::Loaded {
+                                            session,
+                                            listing,
+                                            path: String::new(),
+                                        },
+                                        Err(e) => {
+                                            Msg::Failed(format!("Erro ao listar raiz: {e}"))
+                                        }
+                                    },
+                                    Err(e) => Msg::Failed(e),
+                                }
+                            }
+                            Err(e) => Msg::Failed(format!("Falha no login: {e}")),
+                        },
+                        Err(e) => Msg::Failed(format!("Falha no login: {e}")),
                     }
                 }
-            }
-            Err(e) => {
-                let _ = tx.send(Msg::Failed(format!("Falha no login: {e}")));
-            }
+                Err(e) => Msg::Failed(format!("Falha no login: {e}")),
+            };
+            let _ = tx.send(msg);
         });
     }
 
@@ -1684,15 +1770,29 @@ impl AppView {
         });
     }
 
+    fn maybe_start_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.settings.catalog
+            && !self.catalog_started
+            && matches!(self.phase, Phase::Ready)
+        {
+            self.catalog_started = true;
+            self.nav = NavSection::Catalog;
+            self.ensure_catalog(cx);
+        }
+    }
+
     fn ensure_catalog(&mut self, cx: &mut Context<Self>) {
         if !self.catalog.is_empty() || self.catalog_busy {
             return;
         }
         self.catalog_busy = true;
         let tx = self.tx.clone();
+        let tx_progress = tx.clone();
         std::thread::spawn(move || {
-            let mut noop = |_: usize, _: usize| {};
-            match catalog::fetch(&mut noop) {
+            let mut on_progress = |done: usize, total: usize| {
+                let _ = tx_progress.send(Msg::CatalogProgress(done, total));
+            };
+            match catalog::fetch(&mut on_progress) {
                 Ok(entries) => {
                     let _ = tx.send(Msg::CatalogReady(entries));
                 }
@@ -2272,6 +2372,7 @@ impl AppView {
             return;
         }
         r.index = index;
+        r.error = None;
         let path = r.path.clone();
         let page_name = r.pages[index].clone();
         self.sync_presence();
@@ -2913,11 +3014,21 @@ impl AppView {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if this.nav == NavSection::Catalog {
                                         this.nav = NavSection::Browse;
+                                        this.history.push(history::Spot::Folder(
+                                            this.current_path.clone(),
+                                        ));
                                     } else {
                                         this.nav = NavSection::Catalog;
                                         this.history.push(history::Spot::Catalog);
+                                        this.catalog_started = true;
                                         this.ensure_catalog(cx);
                                     }
+                                    this.settings.catalog =
+                                        this.nav == NavSection::Catalog;
+                                    let _ = settings::save(&this.settings);
+                                    this.search_page = false;
+                                    this.catalog_scroll
+                                        .set_offset(Point::new(px(0.0), px(0.0)));
                                     this.sync_presence();
                                     cx.notify();
                                 }))
@@ -3464,34 +3575,6 @@ impl AppView {
     }
     fn render_auth_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let (title, subtitle, show_login, err_text) = match &self.phase {
-            Phase::Loading => (
-                "Restaurando sessão...",
-                "Verificando credenciais salvas no cofre do sistema.",
-                false,
-                None,
-            ),
-            Phase::LoggingIn => (
-                "Aguardando Discord...",
-                "Conclua a autorização no navegador que acabou de abrir.",
-                false,
-                None,
-            ),
-            Phase::LoggedOut => (
-                "Entrar no AniGUI",
-                "Conecte sua conta do Discord autorizada para navegar na nuvem.",
-                true,
-                None,
-            ),
-            Phase::Error(msg) => (
-                "Não foi possível conectar",
-                "Você pode tentar entrar novamente pelo Discord.",
-                true,
-                Some(msg.clone()),
-            ),
-            Phase::Ready => ("", "", false, None),
-        };
-
         div()
             .flex_1()
             .h_full()
@@ -3502,8 +3585,8 @@ impl AppView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(420.0))
-                    .p_8()
+                    .max_w(px(440.0))
+                    .p_7()
                     .rounded_2xl()
                     .bg(p.surface_elevated)
                     .border_1()
@@ -3513,184 +3596,545 @@ impl AppView {
                     .gap_4()
                     .child(
                         div()
-                            .text_xl()
-                            .font_weight(gpui_kit::FontWeight::BOLD)
-                            .text_color(p.fg_bright)
-                            .child(title),
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .w(px(44.0))
+                                    .h(px(44.0))
+                                    .rounded_lg()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(gpui_kit::linear_gradient(
+                                        135.0,
+                                        gpui_kit::linear_color_stop(p.primary, 0.0),
+                                        gpui_kit::linear_color_stop(
+                                            gpui_kit::Hsla { a: 0.7, ..p.primary },
+                                            1.0,
+                                        ),
+                                    ))
+                                    .child(icon(
+                                        AniIcon::Cloud,
+                                        22.0,
+                                        gpui_kit::rgb(0xffffff).into(),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_baseline()
+                                    .child(
+                                        div()
+                                            .text_2xl()
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
+                                            .text_color(p.fg_bright)
+                                            .child("Anitsu"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_2xl()
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
+                                            .text_color(p.primary)
+                                            .child(" Cloud"),
+                                    ),
+                            ),
                     )
-                    .child(div().text_sm().text_color(p.fg_muted).child(subtitle))
-                    .when_some(err_text, |el, err| {
-                        el.child(
-                            div()
-                                .p_3()
-                                .rounded_xl()
-                                .bg(p.bg)
-                                .border_1()
-                                .border_color(p.destructive)
-                                .text_xs()
-                                .text_color(p.destructive)
-                                .child(err),
-                        )
-                    })
-                    .when(show_login, |el| {
-                        el.child(
-                            div()
-                                .id("discord-login-btn")
-                                .mt_2()
-                                .h(px(42.0))
-                                .rounded_xl()
-                                .bg(p.primary)
-                                .hover(|s| s.bg(p.primary_hover))
-                                .cursor_pointer()
+                    .child(match &self.phase {
+                        Phase::Loading => div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(p.fg_bright)
+                                    .child("Conectando ao acervo"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.fg_muted)
+                                    .child("Carregando sessão salva e listagem inicial…"),
+                            )
+                            .into_any_element(),
+                        Phase::LoggingIn => {
+                            let mut col = div()
                                 .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_sm()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(p.primary_fg)
-                                .on_click(cx.listener(|this, _, _, cx| this.start_login(cx)))
-                                .child("Entrar com Discord"),
-                        )
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(p.fg_bright)
+                                        .child("Aguardando autorização"),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(p.fg_muted)
+                                        .child("Conclua o login com Discord no navegador."),
+                                );
+                            if let Some(url) = &self.login_url {
+                                col = col
+                                    .child(
+                                        div()
+                                            .mt_1()
+                                            .text_xs()
+                                            .text_color(p.fg_muted)
+                                            .truncate()
+                                            .child(url.clone()),
+                                    )
+                                    .child(footer_btn(
+                                        p,
+                                        "copy-login",
+                                        "Copiar link",
+                                        160.0,
+                                        36.0,
+                                        true,
+                                        true,
+                                        cx,
+                                        {
+                                            let url = url.clone();
+                                            move |_this, cx| {
+                                                cx.write_to_clipboard(
+                                                    gpui_kit::ClipboardItem::new_string(url.clone()),
+                                                );
+                                            }
+                                        },
+                                    ));
+                            }
+                            col.into_any_element()
+                        }
+                        Phase::LoggedOut => {
+                            let mut col = div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(p.fg_bright)
+                                        .child("Entre para acessar o acervo"),
+                                );
+                            if let Some(note) = &self.login_note {
+                                col = col.child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(p.destructive)
+                                        .truncate()
+                                        .child(note.clone()),
+                                );
+                            } else {
+                                col = col.child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(p.fg_muted)
+                                        .child(
+                                            "O login abre no navegador do sistema via Discord.",
+                                        ),
+                                );
+                            }
+                            col.child(footer_btn(
+                                p,
+                                "discord-login-btn",
+                                "Entrar com Discord",
+                                200.0,
+                                36.0,
+                                true,
+                                true,
+                                cx,
+                                |this, cx| this.start_login(cx),
+                            ))
+                            .into_any_element()
+                        }
+                        Phase::Error(msg) => div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(p.fg_bright)
+                                    .child("Falha na conexão"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.destructive)
+                                    .truncate()
+                                    .child(msg.clone()),
+                            )
+                            .child(footer_btn(
+                                p,
+                                "auth-retry",
+                                "Tentar de novo",
+                                160.0,
+                                36.0,
+                                true,
+                                true,
+                                cx,
+                                |this, cx| {
+                                    this.phase = Phase::Loading;
+                                    this.spawn_restore();
+                                    cx.notify();
+                                },
+                            ))
+                            .into_any_element(),
+                        Phase::Ready => div().into_any_element(),
                     }),
             )
     }
-
-    fn render_catalog(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_catalog(&mut self, content_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        if self.catalog_busy && self.catalog.is_empty() {
+        if let Some((done, total)) = self.catalog_progress {
             return div()
                 .flex_1()
                 .h_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_sm()
+                .text_base()
                 .text_color(p.fg_muted)
-                .child("Carregando catálogo e capas...")
+                .child(format!("Carregando catálogo… {done}/{total}"))
+                .into_any_element();
+        }
+        if self.catalog.is_empty() {
+            if let Some(err) = self.catalog_error.clone() {
+                return div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_base()
+                            .text_color(p.fg_muted)
+                            .child(format!("Catálogo indisponível: {err}")),
+                    )
+                    .child(footer_btn(
+                        p,
+                        "catalog-retry",
+                        "Tentar de novo",
+                        150.0,
+                        36.0,
+                        true,
+                        false,
+                        cx,
+                        |this, cx| {
+                            this.catalog_error = None;
+                            this.catalog_busy = false;
+                            this.ensure_catalog(cx);
+                        },
+                    ))
+                    .into_any_element();
+            }
+            let msg = if self.catalog_busy {
+                "Carregando catálogo… 0/0"
+            } else {
+                "Catálogo indisponível"
+            };
+            return div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_base()
+                .text_color(p.fg_muted)
+                .child(msg)
                 .into_any_element();
         }
 
-        let entries: Vec<catalog::Entry> = if self.search_query.trim().is_empty() {
-            self.catalog.iter().take(60).cloned().collect()
-        } else {
-            catalog::search(&self.catalog, &self.search_query)
-                .into_iter()
-                .take(60)
-                .cloned()
-                .collect()
-        };
+        let filtered: Vec<catalog::Entry> = self
+            .catalog
+            .iter()
+            .filter(|e| match self.catalog_letter {
+                None => true,
+                Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
+            })
+            .cloned()
+            .collect();
 
-        for e in &entries {
+        for e in &filtered {
             if !self.covers.contains(e.id) {
                 self.request_cover(e);
             }
         }
 
-        let mut cards = Vec::with_capacity(entries.len());
-        for (i, entry) in entries.iter().enumerate() {
-            let folder = entry.folder();
-            let cover_img = self.covers.get(entry.id).cloned();
-            let title = if entry.title.is_empty() {
-                entry.name.clone()
-            } else {
-                entry.title.clone()
-            };
-            let (bg, fg, _, border) = p.folder_card_colors(i);
-            cards.push(
+        let mut letter_btns: Vec<gpui_kit::AnyElement> = Vec::new();
+        let mut letters: Vec<(String, Option<char>)> = vec![("Todos".to_owned(), None)];
+        for i in 0..26u8 {
+            letters.push((((b'A' + i) as char).to_string(), Some((b'A' + i) as char)));
+        }
+        for (i, (label, value)) in letters.iter().enumerate() {
+            let active = self.catalog_letter == *value;
+            let w = if value.is_none() { 46.0 } else { 20.0 };
+            let label2 = label.clone();
+            let value2 = *value;
+            letter_btns.push(
                 div()
-                    .id(("cat-card", i))
-                    .w(px(172.0))
-                    .p_3()
-                    .rounded_xl()
-                    .bg(bg)
-                    .border_1()
-                    .border_color(border)
-                    .hover(|s| s.border_color(p.primary))
-                    .cursor_pointer()
+                    .id(("letter", i))
+                    .w(px(w))
+                    .h(px(28.0))
+                    .flex_shrink_0()
+                    .rounded_md()
                     .flex()
-                    .flex_col()
-                    .gap_2()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .bg(if active {
+                        p.primary
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .hover(|s| if active { s } else { s.bg(p.surface_hover) })
+                    .text_xs()
+                    .font_weight(if active {
+                        gpui_kit::FontWeight::SEMIBOLD
+                    } else {
+                        gpui_kit::FontWeight::MEDIUM
+                    })
+                    .text_color(if active {
+                        gpui_kit::Hsla { h: 0.0, s: 0.0, l: 1.0, a: 1.0 }
+                    } else {
+                        p.fg
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate_to(folder.clone(), cx);
+                        this.catalog_letter = value2;
+                        this.catalog_scroll
+                            .set_offset(Point::new(px(0.0), px(0.0)));
+                        cx.notify();
                     }))
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(210.0))
-                            .rounded_lg()
-                            .overflow_hidden()
-                            .bg(p.bg)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(if let Some(frame) = cover_img {
-                                img(ImageSource::Render(frame))
-                                    .size_full()
-                                    .object_fit(gpui_kit::ObjectFit::Cover)
-                                    .into_any_element()
-                            } else {
-                                icon(AniIcon::Folder, 24.0, p.fg_muted).into_any_element()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(fg)
-                            .line_clamp(2)
-                            .child(title),
-                    )
+                    .child(label2)
                     .into_any_element(),
             );
         }
 
         div()
-            .id("catalog-scroll")
             .flex_1()
             .h_full()
-            .p_4()
-            .track_scroll(&self.catalog_scroll)
-            .overflow_y_scroll()
-            .on_mouse_down(MouseButton::Middle, cx.listener({
-                let handle = self.catalog_scroll.clone();
-                move |this, ev: &MouseDownEvent, _, cx| {
-                    if ev.button == MouseButton::Middle {
-                        this.scroll_drag = Some((handle.clone(), ev.position.y));
-                        cx.stop_propagation();
-                    }
-                }
-            }))
-            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
-                if ev.pressed_button != Some(MouseButton::Middle) {
-                    return;
-                }
-                let Some((handle, last_y)) = this.scroll_drag.clone() else {
-                    return;
-                };
-                let y = ev.position.y;
-                let off = handle.offset();
-                handle.set_offset(Point::new(off.x, off.y + (y - last_y)));
-                this.scroll_drag = Some((handle, y));
-            }))
-            .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, _, _| {
-                if ev.button == MouseButton::Middle {
-                    this.scroll_drag = None;
-                }
-            }))
             .flex()
             .flex_col()
-            .gap_3()
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(gpui_kit::FontWeight::BOLD)
-                    .text_color(p.fg_bright)
-                    .child(format!("Catálogo ({} séries)", self.catalog.len())),
+                    .h(px(34.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(3.0))
+                    .px_1()
+                    .overflow_hidden()
+                    .children(letter_btns),
             )
-            .child(div().flex().flex_wrap().gap_3().children(cards))
+            .child(
+                div()
+                    .id("catalog-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .p_4()
+                    .track_scroll(&self.catalog_scroll)
+                    .overflow_y_scroll()
+                    .on_mouse_down(MouseButton::Middle, cx.listener({
+                        let handle = self.catalog_scroll.clone();
+                        move |this, ev: &MouseDownEvent, _, cx| {
+                            if ev.button == MouseButton::Middle {
+                                this.scroll_drag = Some((handle.clone(), ev.position.y));
+                                cx.stop_propagation();
+                            }
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
+                        if ev.pressed_button != Some(MouseButton::Middle) {
+                            return;
+                        }
+                        let Some((handle, last_y)) = this.scroll_drag.clone() else {
+                            return;
+                        };
+                        let y = ev.position.y;
+                        let off = handle.offset();
+                        handle.set_offset(Point::new(off.x, off.y + (y - last_y)));
+                        this.scroll_drag = Some((handle, y));
+                    }))
+                    .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, _, _| {
+                        if ev.button == MouseButton::Middle {
+                            this.scroll_drag = None;
+                        }
+                    }))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(p.fg_bright)
+                            .child(format!("Catálogo ({} séries)", filtered.len())),
+                    )
+                    .child(self.render_entry_grid(&filtered, content_w, cx)),
+            )
             .into_any_element()
     }
 
+    fn render_entry_grid(
+        &self,
+        entries: &[catalog::Entry],
+        content_w: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        if entries.is_empty() {
+            return div()
+                .py(px(40.0))
+                .flex()
+                .justify_center()
+                .text_base()
+                .text_color(p.fg_muted)
+                .child("Nenhum resultado encontrado")
+                .into_any_element();
+        }
+        let cols = (((content_w + 16.0) / 200.0).floor() as usize).max(1);
+        let gap = 16.0;
+        let card_w = (content_w - gap * (cols as f32 - 1.0)) / cols as f32;
+        let cover_h = card_w * 1.5;
+        let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        let mut idx = 0usize;
+        for chunk in entries.chunks(cols) {
+            let mut row_els: Vec<gpui_kit::AnyElement> = Vec::new();
+            for entry in chunk {
+                row_els.push(self.render_catalog_card(entry, card_w, cover_h, idx, cx));
+                idx += 1;
+            }
+            rows.push(
+                div()
+                    .flex()
+                    .gap(px(gap))
+                    .children(row_els)
+                    .into_any_element(),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(gap))
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn render_catalog_card(
+        &self,
+        entry: &catalog::Entry,
+        card_w: f32,
+        cover_h: f32,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let folder = entry.folder();
+        let cover_img = self.covers.get(entry.id).cloned();
+        let title = if entry.title.is_empty() {
+            entry.name.clone()
+        } else {
+            entry.title.clone()
+        };
+        let mut meta_parts: Vec<String> = Vec::new();
+        if let Some(year) = entry.year {
+            meta_parts.push(year.to_string());
+        }
+        if let Some(eps) = entry.episodes {
+            meta_parts.push(format!("{eps} eps"));
+        }
+        let meta = meta_parts.join(" • ");
+        div()
+            .id(("cat-card", index))
+            .w(px(card_w))
+            .rounded_xl()
+            .overflow_hidden()
+            .bg(p.surface)
+            .border_1()
+            .border_color(gpui_kit::Hsla { a: 0.5, ..p.border })
+            .hover(|s| {
+                s.bg(p.surface_hover)
+                    .border_color(gpui_kit::Hsla { a: 0.3, ..p.primary })
+            })
+            .cursor_pointer()
+            .flex()
+            .flex_col()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.catalog = false;
+                let _ = settings::save(&this.settings);
+                this.navigate_to(folder.clone(), cx);
+            }))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(cover_h))
+                    .bg(p.surface_elevated)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(if let Some(frame) = cover_img {
+                        img(ImageSource::Render(frame))
+                            .size_full()
+                            .object_fit(gpui_kit::ObjectFit::Cover)
+                            .into_any_element()
+                    } else {
+                        icon(AniIcon::Folder, 28.0, p.fg_muted).into_any_element()
+                    }),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(p.fg)
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(p.fg_muted)
+                                    .truncate()
+                                    .child(meta),
+                            )
+                            .when_some(entry.score, |el, score| {
+                                el.child(icon(AniIcon::Star, 10.0, p.warning))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.fg_muted)
+                                            .child(format!("{score:.2}")),
+                                    )
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
     fn search_popover_el(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         if self.search_query.trim().is_empty() || self.search_page {
             return None;
@@ -3812,60 +4256,6 @@ impl AppView {
             let q = self.search_query.trim().to_owned();
             let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
             let label = if !self.search_hits.is_empty() {
-                for (i, e) in self.search_hits.iter().enumerate() {
-                    let target = e.folder();
-                    rows.push(
-                        div()
-                            .id(("search-hit", i))
-                            .px_4()
-                            .py_2()
-                            .rounded_xl()
-                            .bg(p.bg)
-                            .border_1()
-                            .border_color(p.border)
-                            .hover(|s| s.border_color(p.primary))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.navigate_to(target.clone(), cx);
-                            }))
-                            .child(
-                                div()
-                                    .px_2()
-                                    .py(px(2.0))
-                                    .rounded_md()
-                                    .bg(p.surface_elevated)
-                                    .text_xs()
-                                    .font_weight(gpui_kit::FontWeight::BOLD)
-                                    .text_color(p.fg_muted)
-                                    .child("catálogo"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                            .text_color(p.fg)
-                                            .truncate()
-                                            .child(e.name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.fg_muted)
-                                            .truncate()
-                                            .child(e.folder()),
-                                    ),
-                            )
-                            .into_any_element(),
-                    );
-                }
                 format!("{} no catálogo local para \"{}\"", self.search_hits.len(), q)
             } else if let Some(search) = &self.search_results {
                 let (matched, others) = split_hits(&search.results, &q);
@@ -3985,6 +4375,7 @@ impl AppView {
 
             return div()
                 .id("search-scroll")
+                .relative()
                 .flex_1()
                 .h_full()
                 .p_4()
@@ -4019,6 +4410,7 @@ impl AppView {
                         this.scroll_drag = None;
                     }
                 }))
+                .child(twice_dots_el(p))
                 .child(
                     div()
                         .flex()
@@ -4050,7 +4442,16 @@ impl AppView {
                                 .child("Voltar às pastas"),
                         ),
                 )
-                .child(div().flex().flex_col().gap_2().children(rows))
+                .child(if !self.search_hits.is_empty() {
+                    self.render_entry_grid(&self.search_hits, content_w, cx)
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(rows)
+                        .into_any_element()
+                })
                 .into_any_element();
         }
 
@@ -4068,11 +4469,13 @@ impl AppView {
         };
 
         div()
+            .relative()
             .flex_1()
             .h_full()
             .p_4()
             .flex()
             .flex_col()
+            .child(twice_dots_el(p))
             .child(
                 div()
                     .id("browser-scroll")
@@ -4271,21 +4674,23 @@ impl AppView {
             || self.pl_picker;
         let hovered = self.hover_card == Some(index) && !overlay_open;
         let twice = p.mode == ThemeMode::Twice;
+        let ink_hsla: gpui_kit::Hsla = gpui_kit::rgb(0x2a0f22).into();
 
-        let (card_bg, title_fg, meta_fg, card_border) = if twice {
+        let (card_bg, title_fg, meta_fg, tile_bg, card_border) = if twice {
             if item.is_directory {
-                let (bg, fg, meta, border) = p.folder_card_colors(index);
-                (bg, fg, meta, border)
+                let (bg, fg, meta, tile, border) = p.folder_card_colors(index);
+                (bg, fg, meta, tile, border)
             } else {
-                (p.surface, p.fg, p.fg_muted, p.border)
+                (p.surface, p.fg, p.fg_muted, p.surface_elevated, p.border)
             }
         } else if is_selected {
-            (p.surface_hover, p.fg, p.fg_muted, p.primary)
+            (p.surface_hover, p.fg, p.fg_muted, p.surface_elevated, p.primary)
         } else if hovered {
             (
                 p.surface_hover,
                 p.primary,
                 p.fg_muted,
+                p.surface_elevated,
                 gpui_kit::Hsla { a: 0.3, ..p.primary },
             )
         } else {
@@ -4293,8 +4698,14 @@ impl AppView {
                 p.surface,
                 p.fg,
                 p.fg_muted,
+                p.surface_elevated,
                 gpui_kit::Hsla { a: 0.5, ..p.border },
             )
+        };
+        let card_border = if twice && is_selected {
+            gpui_kit::Hsla { a: 0.3, ..p.primary }
+        } else {
+            card_border
         };
 
         let date_str = media::format_date(&item.modified);
@@ -4330,7 +4741,99 @@ impl AppView {
         let chk_name = item.name.clone();
         let item_click = item.clone();
 
-        div()
+        let mut tile = div()
+            .w(px(48.0))
+            .h(px(48.0))
+            .rounded_xl()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(if item.is_directory {
+                if twice {
+                    gpui_kit::Background::from(tile_bg)
+                } else {
+                    gpui_kit::linear_gradient(
+                        135.0,
+                        gpui_kit::linear_color_stop(p.primary, 0.0),
+                        gpui_kit::linear_color_stop(
+                            gpui_kit::Hsla { a: 0.7, ..p.primary },
+                            1.0,
+                        ),
+                    )
+                }
+            } else {
+                gpui_kit::Background::from(p.surface_elevated)
+            })
+            .child(if item.is_directory {
+                icon(
+                    AniIcon::Folder,
+                    22.0,
+                    if twice && index % 3 == 2 {
+                        gpui_kit::rgb(0xffffff).into()
+                    } else if twice {
+                        ink_hsla
+                    } else {
+                        p.primary_fg
+                    },
+                )
+                .into_any_element()
+            } else {
+                icon(
+                    AniIcon::File,
+                    22.0,
+                    if twice { ink_hsla } else { p.fg_muted },
+                )
+                .into_any_element()
+            });
+        if twice {
+            tile = tile.border_2().border_color(ink_hsla);
+        }
+
+        let texts = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_w_0()
+            .flex_1()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_base()
+                    .font_weight(if twice {
+                        gpui_kit::FontWeight::BOLD
+                    } else {
+                        gpui_kit::FontWeight::SEMIBOLD
+                    })
+                    .text_color(title_fg)
+                    .truncate()
+                    .child(item.name.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .font_weight(if twice {
+                        gpui_kit::FontWeight::SEMIBOLD
+                    } else {
+                        gpui_kit::FontWeight::NORMAL
+                    })
+                    .text_color(meta_fg)
+                    .truncate()
+                    .child(meta),
+            );
+
+        let inner = div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(tile)
+            .child(texts);
+
+        let mut card = div()
             .id(("grid-card", index))
             .relative()
             .w(px(card_w))
@@ -4340,12 +4843,9 @@ impl AppView {
             .bg(card_bg)
             .border_1()
             .border_color(card_border)
-            .shadow_sm()
-            .mt(if hovered { px(-4.0) } else { px(0.0) })
             .cursor_pointer()
             .flex()
             .items_center()
-            .gap_4()
             .on_hover(cx.listener({
                 let idx = index;
                 move |this, hovered: &bool, _, cx| {
@@ -4386,78 +4886,10 @@ impl AppView {
                         Instant::now() + Duration::from_millis(320),
                         item_click.clone(),
                     ));
+                    cx.notify();
                 }
-                cx.notify();
             }))
-            .child(
-                div()
-                    .w(px(48.0))
-                    .h(px(48.0))
-                    .rounded_lg()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(if item.is_directory {
-                        if twice {
-                            gpui_kit::Background::from(gpui_kit::rgb(0xff5fa2))
-                        } else {
-                            gpui_kit::linear_gradient(
-                                135.0,
-                                gpui_kit::linear_color_stop(p.primary, 0.0),
-                                gpui_kit::linear_color_stop(
-                                    gpui_kit::Hsla { a: 0.7, ..p.primary },
-                                    1.0,
-                                ),
-                            )
-                        }
-                    } else {
-                        gpui_kit::Background::from(p.surface_elevated)
-                    })
-                    .child(if item.is_directory {
-                        icon(
-                            AniIcon::Folder,
-                            22.0,
-                            if twice && index % 3 == 2 {
-                                gpui_kit::rgb(0xffffff).into()
-                            } else if twice {
-                                gpui_kit::rgb(0x2a0f22).into()
-                            } else {
-                                p.primary_fg
-                            },
-                        )
-                        .into_any_element()
-                    } else {
-                        icon(AniIcon::File, 22.0, p.fg_muted).into_any_element()
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_base()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(title_fg)
-                            .truncate()
-                            .child(item.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(meta_fg)
-                            .truncate()
-                            .child(meta),
-                    ),
-            )
+            .child(inner)
             .when(hovered || is_selected, |el| {
                 el.child(
                     div()
@@ -4484,9 +4916,54 @@ impl AppView {
                         }))
                         .child(checkbox_visual(p, is_selected)),
                 )
-            })
-    }
+            });
+        if !twice {
+            card = card
+                .shadow_sm()
+                .mt(if hovered { px(-4.0) } else { px(0.0) });
+        } else {
+            card = card.border_2();
+        }
 
+        if twice {
+            let off = if hovered { 6.0 } else { 4.0 };
+            let mut wrap = div()
+                .relative()
+                .w(px(card_w))
+                .h(px(82.0))
+                .flex_shrink_0()
+                .mt(if hovered { px(-2.0) } else { px(0.0) })
+                .ml(if hovered { px(-2.0) } else { px(0.0) })
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(off))
+                        .left(px(off))
+                        .right(px(0.0))
+                        .bottom(px(0.0))
+                        .rounded_xl()
+                        .bg(ink_hsla),
+                );
+            if item.is_directory {
+                wrap = wrap.child(
+                    div()
+                        .absolute()
+                        .top(px(-10.0))
+                        .left(px(0.0))
+                        .w(px(card_w * 0.42))
+                        .h(px(12.0))
+                        .rounded_lg()
+                        .bg(card_bg)
+                        .border_2()
+                        .border_b_0()
+                        .border_color(ink_hsla),
+                );
+            }
+            wrap.child(card).into_any_element()
+        } else {
+            card.into_any_element()
+        }
+    }
     fn render_list_row(
         &self,
         index: usize,
@@ -5972,7 +6449,12 @@ impl AppView {
         let Some(r) = &self.reader else {
             return div().into_any_element();
         };
-        let total = r.pages.len().max(1);
+        let title = r.title.clone();
+        let counter = if r.pages.is_empty() {
+            "carregando…".to_owned()
+        } else {
+            format!("{} / {}", r.index + 1, r.pages.len())
+        };
         let idx = r.index;
 
         div()
@@ -5983,129 +6465,120 @@ impl AppView {
             }))
             .absolute()
             .inset_0()
-            .bg(p.bg)
-            .p_4()
+            .bg(gpui_kit::rgb(0x09090c))
             .flex()
             .flex_col()
-            .gap_3()
             .child(
                 div()
-                    .h(px(48.0))
-                    .px_4()
-                    .rounded_xl()
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.border)
+                    .relative()
+                    .h(px(46.0))
+                    .w_full()
+                    .flex_shrink_0()
+                    .bg(gpui_kit::rgb(0x0e0e12))
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .px(px(18.0))
+                    .gap_3()
                     .child(
                         div()
+                            .absolute()
+                            .inset_0()
                             .flex()
                             .items_center()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .id("reader-close")
-                                    .px_3()
-                                    .py(px(5.0))
-                                    .rounded_md()
-                                    .bg(p.surface_elevated)
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .text_xs()
-                                    .text_color(p.fg)
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_reader(cx)))
-                                    .child(icon(AniIcon::ArrowLeft, 13.0, p.fg))
-                                    .child("Fechar"),
-                            )
+                            .justify_center()
                             .child(
                                 div()
                                     .text_sm()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(p.fg_bright)
-                                    .child(r.title.clone()),
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(p.fg_muted)
+                                    .child(counter),
                             ),
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(p.fg)
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id("reader-close")
+                            .w(px(30.0))
+                            .h(px(30.0))
+                            .flex_shrink_0()
+                            .rounded_md()
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id("reader-prev")
-                                    .px_3()
-                                    .py(px(5.0))
-                                    .rounded_md()
-                                    .bg(p.surface_elevated)
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .text_xs()
-                                    .text_color(p.fg)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if idx > 0 {
-                                            this.reader_goto(idx - 1, cx);
-                                        }
-                                    }))
-                                    .child(icon(AniIcon::ArrowLeft, 13.0, p.fg))
-                                    .child("Página"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.fg_muted)
-                                    .child(format!("{} / {}", idx + 1, total)),
-                            )
-                            .child(
-                                div()
-                                    .id("reader-next")
-                                    .px_3()
-                                    .py(px(5.0))
-                                    .rounded_md()
-                                    .bg(p.primary)
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .text_xs()
-                                    .text_color(p.primary_fg)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.reader_goto(idx + 1, cx);
-                                    }))
-                                    .child("Próxima")
-                                    .child(icon(AniIcon::ArrowRight, 13.0, p.primary_fg)),
-                            ),
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.surface_hover))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_reader(cx)))
+                            .child(icon(AniIcon::X, 16.0, p.fg)),
                     ),
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .rounded_2xl()
-                    .bg(rgb(0x000000))
-                    .border_1()
-                    .border_color(p.border)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .overflow_hidden()
-                    .child(if let Some(frame) = r.image.clone() {
-                        img(ImageSource::Render(frame))
-                            .size_full()
-                            .object_fit(gpui_kit::ObjectFit::Contain)
-                            .into_any_element()
-                    } else {
+                    .child(
                         div()
-                            .text_sm()
-                            .text_color(p.fg_muted)
-                            .child("Carregando página...")
-                            .into_any_element()
-                    }),
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(if let Some(frame) = &r.image {
+                                img(ImageSource::Render(frame.clone()))
+                                    .max_w_full()
+                                    .max_h_full()
+                                    .object_fit(gpui_kit::ObjectFit::Contain)
+                                    .into_any_element()
+                            } else if let Some(err) = &r.error {
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(gpui_kit::rgb(0xdc7878))
+                                    .child(err.clone())
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .text_sm()
+                                    .text_color(p.fg_muted)
+                                    .child("Abrindo mangá…")
+                                    .into_any_element()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .h_full()
+                            .child(
+                                div()
+                                    .id("reader-prev")
+                                    .flex_1()
+                                    .h_full()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.reader_goto(idx.saturating_sub(1), cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("reader-next")
+                                    .flex_1()
+                                    .h_full()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.reader_goto(idx + 1, cx);
+                                    })),
+                            ),
+                    ),
             )
             .into_any_element()
     }
@@ -8241,6 +8714,9 @@ impl Render for AppView {
                     }
                 }
                 Some("table") => self.view_mode = ViewMode::List,
+                Some("twice") => {
+                    self.set_theme(ThemeMode::Twice, Some(&mut *window), cx);
+                }
                 Some("dltest") => {
                     self.enqueue_remote(
                         "Animes/Letra S/Seihantai na Kimi to Boku/Season 1/[Anitsu] Seihantai na Kimi to Boku - 02 [WEB DUAL 1080p HEVC].mkv".into(),
@@ -8300,7 +8776,7 @@ impl Render for AppView {
         } else {
             let main_content = match self.nav {
                 NavSection::Browse => self.render_browse(browse_w, cx).into_any_element(),
-                NavSection::Catalog => self.render_catalog(cx).into_any_element(),
+                NavSection::Catalog => self.render_catalog(browse_w, cx).into_any_element(),
                 NavSection::Playlist(pid) => self.render_playlist(pid, cx).into_any_element(),
             };
             div()
@@ -8545,6 +9021,7 @@ impl Render for AppView {
         div()
             .relative()
             .size_full()
+            .font_family("Inter")
             .p_4()
             .flex()
             .when(stacked, |el| el.flex_col())
@@ -8710,6 +9187,12 @@ fn main() {
         .with_assets(AniAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            let _ = cx.text_system().add_fonts(vec![
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Inter-400.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Inter-500.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Inter-600.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Inter-700.ttf") as &[u8]),
+            ]);
             let bounds = Bounds::centered(None, size(px(1360.0), px(820.0)), cx);
             gpui_kit::open_window(
                 WindowOptions {
