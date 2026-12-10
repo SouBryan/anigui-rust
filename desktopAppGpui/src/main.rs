@@ -229,6 +229,20 @@ fn fetch_discord_name(session: &Value) -> Option<String> {
         .map(|s| s.trim().to_owned())
 }
 
+fn format_size_1dp(bytes: i64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let units = ["KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64 / 1024.0;
+    let mut i = 0;
+    while v >= 1024.0 && i + 1 < units.len() {
+        v /= 1024.0;
+        i += 1;
+    }
+    format!("{v:.1} {}", units[i])
+}
+
 fn format_date_pt(s: &str) -> String {
     const MONTHS: [&str; 12] = [
         "jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.",
@@ -390,27 +404,44 @@ fn checkbox_visual(p: Palette, checked: bool) -> gpui_kit::AnyElement {
 }
 
 fn count_badge(p: Palette, ic: AniIcon, count: usize, label: &str) -> gpui_kit::AnyElement {
+    let twice = p.mode == ThemeMode::Twice;
     div()
         .h(px(30.0))
         .px_3()
         .rounded_full()
-        .bg(p.surface_elevated)
+        .bg(if twice { p.primary } else { p.surface_elevated })
         .flex()
         .items_center()
         .gap_2()
-        .child(icon(ic, 12.0, p.fg_muted))
+        .child(icon(
+            ic,
+            12.0,
+            if twice {
+                gpui_kit::rgb(0xffffff).into()
+            } else {
+                p.fg_muted
+            },
+        ))
         .child(
             div()
                 .text_xs()
                 .font_weight(gpui_kit::FontWeight::BOLD)
-                .text_color(p.fg_bright)
+                .text_color(if twice {
+                    gpui_kit::Hsla { h: 0.0, s: 0.0, l: 1.0, a: 1.0 }
+                } else {
+                    p.fg_bright
+                })
                 .child(format!("{count}")),
         )
         .child(
             div()
                 .text_xs()
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(p.fg_muted)
+                .text_color(if twice {
+                    gpui_kit::Hsla { h: 0.0, s: 0.0, l: 1.0, a: 1.0 }
+                } else {
+                    p.fg_muted
+                })
                 .child(label.to_owned()),
         )
         .into_any_element()
@@ -2832,7 +2863,15 @@ impl AppView {
                                     .items_center()
                                     .text_base()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
-                                    .child(div().text_color(p.fg_bright).child("Ani"))
+                                    .child(
+                                        div()
+                                            .text_color(if p.mode == ThemeMode::Twice {
+                                                p.primary
+                                            } else {
+                                                p.fg_bright
+                                            })
+                                            .child("Ani"),
+                                    )
                                     .child(div().text_color(p.primary).child("GUI")),
                             ),
                     )
@@ -2948,13 +2987,28 @@ impl AppView {
                         el.child(
                             div()
                                 .relative()
-                                .w(px(if p.mode == ThemeMode::Twice { 260.0 } else { 220.0 }))
-                                .h(px(if p.mode == ThemeMode::Twice { 38.0 } else { 34.0 }))
-                                .px_2()
-                                .rounded_lg()
-                                .bg(p.bg)
-                                .border_1()
-                                .border_color(p.border)
+                                .when(p.mode == ThemeMode::Twice, |el| {
+                                    el.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(4.0))
+                                            .left(px(4.0))
+                                            .right(px(0.0))
+                                            .bottom(px(0.0))
+                                            .rounded_full()
+                                            .bg(gpui_kit::rgb(0x2a0f22)),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .relative()
+                                        .w(px(if p.mode == ThemeMode::Twice { 260.0 } else { 220.0 }))
+                                        .h(px(if p.mode == ThemeMode::Twice { 38.0 } else { 34.0 }))
+                                        .px_2()
+                                        .rounded_lg()
+                                        .bg(p.bg)
+                                        .border_1()
+                                        .border_color(p.border)
                                 .when(p.mode == ThemeMode::Twice, |el| {
                                     el.rounded_full()
                                         .border_2()
@@ -2972,6 +3026,7 @@ impl AppView {
                                         .child(Input::new(&self.search_input).cleanable(true)),
                                 )
                                 .when_some(popover, |el, pop| el.child(deferred(pop))),
+                            )
                         )
                         .child(
                             div()
@@ -2981,6 +3036,13 @@ impl AppView {
                                 .bg(p.bg)
                                 .border_1()
                                 .border_color(p.border)
+                                .when(p.mode == ThemeMode::Twice, |el| {
+                                    el.h(px(40.0))
+                                        .rounded_full()
+                                        .border_2()
+                                        .border_color(gpui_kit::rgb(0x2a0f22))
+                                        .bg(gpui_kit::rgb(0xffffff))
+                                })
                                 .flex()
                                 .items_center()
                                 .gap_1()
@@ -2989,6 +3051,9 @@ impl AppView {
                                         .id("view-grid")
                                         .w(px(28.0))
                                         .h(px(28.0))
+                                        .when(p.mode == ThemeMode::Twice, |el| {
+                                            el.w(px(32.0)).h(px(32.0)).rounded_full()
+                                        })
                                         .rounded_md()
                                         .flex()
                                         .items_center()
@@ -3018,6 +3083,9 @@ impl AppView {
                                         .id("view-list")
                                         .w(px(28.0))
                                         .h(px(28.0))
+                                        .when(p.mode == ThemeMode::Twice, |el| {
+                                            el.w(px(32.0)).h(px(32.0)).rounded_full()
+                                        })
                                         .rounded_md()
                                         .flex()
                                         .items_center()
@@ -4635,12 +4703,33 @@ impl AppView {
                             );
                         }
                         div()
-                            .border_1()
-                            .border_color(border_soft)
-                            .rounded_lg()
-                            .overflow_hidden()
-                            .flex()
-                            .flex_col()
+                            .relative()
+                            .when(p.mode == ThemeMode::Twice, |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(6.0))
+                                        .left(px(6.0))
+                                        .right(px(0.0))
+                                        .bottom(px(0.0))
+                                        .rounded_2xl()
+                                        .bg(gpui_kit::rgb(0x2a0f22)),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .border_1()
+                                    .border_color(border_soft)
+                                    .rounded_lg()
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_col()
+                                    .when(p.mode == ThemeMode::Twice, |el| {
+                                        el.bg(p.surface)
+                                            .border_2()
+                                            .border_color(gpui_kit::rgb(0x2a0f22))
+                                            .rounded_2xl()
+                                    })
                             .child(
                                 div()
                                     .h(px(44.5))
@@ -4648,6 +4737,9 @@ impl AppView {
                                     .items_center()
                                     .border_b_1()
                                     .border_color(gpui_kit::Hsla { a: 0.3, ..p.border })
+                                    .when(p.mode == ThemeMode::Twice, |el| {
+                                        el.bg(gpui_kit::rgb(0xfff4ec))
+                                    })
                                     .child(
                                         div()
                                             .w(px(48.0))
@@ -4696,40 +4788,320 @@ impl AppView {
                                         div()
                                             .flex_1()
                                             .min_w_0()
+                                            .font_family(if p.mode == ThemeMode::Twice {
+                                                "Bricolage Grotesque"
+                                            } else {
+                                                "Inter"
+                                            })
                                             .text_sm()
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
                                             .text_color(p.fg_muted)
-                                            .child("Nome"),
+                                            .child(if p.mode == ThemeMode::Twice { "NOME" } else { "Nome" }),
                                     )
                                     .child(
                                         div()
                                             .w(px(tc.size_w))
+                                            .font_family(if p.mode == ThemeMode::Twice {
+                                                "Bricolage Grotesque"
+                                            } else {
+                                                "Inter"
+                                            })
                                             .text_sm()
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
                                             .text_color(p.fg_muted)
-                                            .child("Tamanho"),
+                                            .child(if p.mode == ThemeMode::Twice {
+                                                "TAMANHO"
+                                            } else {
+                                                "Tamanho"
+                                            }),
                                     )
                                     .child(
                                         div()
                                             .w(px(tc.date_w))
+                                            .font_family(if p.mode == ThemeMode::Twice {
+                                                "Bricolage Grotesque"
+                                            } else {
+                                                "Inter"
+                                            })
                                             .text_sm()
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
                                             .text_color(p.fg_muted)
-                                            .child("Modificado"),
+                                            .child(if p.mode == ThemeMode::Twice {
+                                                "MODIFICADO"
+                                            } else {
+                                                "Modificado"
+                                            }),
                                     )
-                                    .child(
+                                    .when(p.mode != ThemeMode::Twice, |el| {
+                                        el.child(
                                         div()
                                             .w(px(72.0))
+                                            .font_family("Inter")
                                             .text_sm()
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
                                             .text_color(p.fg_muted)
                                             .child("Ações"),
-                                    ),
+                                        )
+                                    })
                             )
                             .children(rows)
                             .into_any_element()
+                                )
+                            .into_any_element()
                     }),
             )
+            .into_any_element()
+    }
+
+    fn render_twice_file_card(
+        &self,
+        index: usize,
+        item: &FileInfo,
+        card_w: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let ink_hsla: gpui_kit::Hsla = gpui_kit::rgb(0x2a0f22).into();
+        let is_selected = self.selected.contains(&item.name);
+        let overlay_open = self.modal.is_some()
+            || self.player.is_some()
+            || self.reader.is_some()
+            || self.ctx_menu.is_some()
+            || self.folder_confirm.is_some()
+            || self.pl_delete.is_some()
+            || self.pl_picker;
+        let hovered = self.hover_card == Some(index) && !overlay_open;
+        let card_h = (card_w * 0.55).max(130.0);
+        let full_path = media::join_path(&self.current_path, &item.name);
+        let item_click = item.clone();
+        let chk_name = item.name.clone();
+        let ext = item
+            .name
+            .rsplit('.')
+            .next()
+            .filter(|e| !e.is_empty() && *e != item.name)
+            .unwrap_or("file")
+            .to_lowercase();
+        let meta = format!(
+            "{} • {}",
+            format_size_1dp(item.size),
+            format_date_pt(&item.modified)
+        );
+
+        let card = div()
+            .id(("grid-card", index))
+            .relative()
+            .w(px(card_w))
+            .h(px(card_h))
+            .rounded_2xl()
+            .bg(p.surface)
+            .border_2()
+            .border_color(if is_selected {
+                gpui_kit::Hsla { a: 0.3, ..p.primary }
+            } else {
+                ink_hsla
+            })
+            .p_4()
+            .cursor_pointer()
+            .flex()
+            .flex_col()
+            .on_hover(cx.listener({
+                let idx = index;
+                move |this, hov: &bool, _, cx| {
+                    if *hov {
+                        this.hover_card = Some(idx);
+                    } else if this.hover_card == Some(idx) {
+                        this.hover_card = None;
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let target = CtxTarget::File {
+                        remote: full_path.clone(),
+                        name: item.name.clone(),
+                        size: item.size,
+                    };
+                    move |this, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.ctx_menu = Some(CtxMenu {
+                            target: target.clone(),
+                            pos: ev.position,
+                        });
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                if ev.click_count() >= 2 {
+                    cx.stop_propagation();
+                    this.play_click = None;
+                    this.enqueue_file(&item_click, cx);
+                } else {
+                    this.play_click = Some((
+                        Instant::now() + Duration::from_millis(320),
+                        item_click.clone(),
+                    ));
+                    cx.notify();
+                }
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .flex_shrink_0()
+                            .when(hovered || is_selected, |el| {
+                                el.child(
+                                    div()
+                                        .id(("grid-chk", index))
+                                        .w(px(20.0))
+                                        .h(px(20.0))
+                                        .rounded_sm()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(if is_selected {
+                                            p.primary
+                                        } else {
+                                            gpui_kit::Hsla { h: 0.0, s: 0.0, l: 1.0, a: 1.0 }
+                                        })
+                                        .border_2()
+                                        .border_color(if is_selected {
+                                            p.primary
+                                        } else {
+                                            ink_hsla
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            if let Some(pos) = this
+                                                .selected
+                                                .iter()
+                                                .position(|n| *n == chk_name)
+                                            {
+                                                this.selected.remove(pos);
+                                            } else {
+                                                this.selected.push(chk_name.clone());
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(if is_selected {
+                                            icon(AniIcon::Check, 12.0, p.primary_fg)
+                                                .into_any_element()
+                                        } else {
+                                            div().into_any_element()
+                                        }),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .w(px(48.0))
+                            .h(px(48.0))
+                            .flex_shrink_0()
+                            .rounded_xl()
+                            .bg(p.primary)
+                            .border_2()
+                            .border_color(ink_hsla)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(
+                                AniIcon::Play,
+                                24.0,
+                                gpui_kit::rgb(0xffffff).into(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .px_2()
+                            .h(px(19.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(ink_hsla)
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .font_family("Bricolage Grotesque")
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .text_color(gpui_kit::rgb(0xfcc89b))
+                                    .child(ext.clone()),
+                            ),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id(("pl-dl", index))
+                            .w(px(38.0))
+                            .h(px(38.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(gpui_kit::rgb(0xffffff))
+                            .border_2()
+                            .border_color(ink_hsla)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener({
+                                let remote = full_path.clone();
+                                let nm = item.name.clone();
+                                let sz = item.size;
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.enqueue_remote(remote.clone(), nm.clone(), sz, cx);
+                                }
+                            }))
+                            .child(icon(AniIcon::Download, 16.0, ink_hsla)),
+                    ),
+            )
+            .child(
+                div()
+                    .mt_3()
+                    .font_family("Bricolage Grotesque")
+                    .text_lg()
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .text_color(ink_hsla)
+                    .line_clamp(2)
+                    .child(item.name.clone()),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .text_color(ink_hsla)
+                    .child(meta),
+            );
+
+        let off = if hovered { 6.0 } else { 4.0 };
+        div()
+            .relative()
+            .w(px(card_w))
+            .h(px(card_h))
+            .flex_shrink_0()
+            .mt(if hovered { px(-2.0) } else { px(0.0) })
+            .ml(if hovered { px(-2.0) } else { px(0.0) })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(off))
+                    .left(px(off))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .rounded_2xl()
+                    .bg(ink_hsla),
+            )
+            .child(card)
             .into_any_element()
     }
 
@@ -4823,6 +5195,10 @@ impl AppView {
         let chk_name = item.name.clone();
         let item_click = item.clone();
 
+        if twice && !item.is_directory {
+            return self.render_twice_file_card(index, item, card_w, cx);
+        }
+
         let mut tile = div()
             .w(px(48.0))
             .h(px(48.0))
@@ -4882,6 +5258,7 @@ impl AppView {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .font_family(if twice { "Bricolage Grotesque" } else { "Inter" })
                     .text_base()
                     .font_weight(if twice {
                         gpui_kit::FontWeight::BOLD
@@ -5030,10 +5407,10 @@ impl AppView {
                 wrap = wrap.child(
                     div()
                         .absolute()
-                        .top(px(-10.0))
+                        .top(px(-14.0))
                         .left(px(0.0))
                         .w(px(card_w * 0.42))
-                        .h(px(12.0))
+                        .h(px(16.0))
                         .rounded_lg()
                         .bg(card_bg)
                         .border_2()
@@ -5079,7 +5456,7 @@ impl AppView {
 
         div()
             .id(("list-row", index))
-            .h(px(49.0))
+            .h(px(if p.mode == ThemeMode::Twice { 60.0 } else { 49.0 }))
             .w_full()
             .flex()
             .items_center()
@@ -5164,21 +5541,51 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon(
-                        if is_dir {
-                            AniIcon::Folder
-                        } else {
-                            AniIcon::File
-                        },
-                        20.0,
-                        if is_dir { p.primary } else { p.fg_muted },
-                    ))
+                    .child(if p.mode == ThemeMode::Twice {
+                        div()
+                            .w(px(38.0))
+                            .h(px(38.0))
+                            .flex_shrink_0()
+                            .rounded_lg()
+                            .bg(gpui_kit::Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.85 })
+                            .border_2()
+                            .border_color(gpui_kit::rgb(0x2a0f22))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(
+                                if is_dir { AniIcon::Folder } else { AniIcon::File },
+                                20.0,
+                                gpui_kit::rgb(0x2a0f22).into(),
+                            ))
+                            .into_any_element()
+                    } else {
+                        icon(
+                            if is_dir {
+                                AniIcon::Folder
+                            } else {
+                                AniIcon::File
+                            },
+                            20.0,
+                            if is_dir { p.primary } else { p.fg_muted },
+                        )
+                        .into_any_element()
+                    })
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .font_family(if p.mode == ThemeMode::Twice {
+                                "Bricolage Grotesque"
+                            } else {
+                                "Inter"
+                            })
                             .text_base()
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .font_weight(if p.mode == ThemeMode::Twice {
+                                gpui_kit::FontWeight::BOLD
+                            } else {
+                                gpui_kit::FontWeight::MEDIUM
+                            })
                             .text_color(p.fg)
                             .truncate()
                             .child(item.name.clone()),
@@ -5191,6 +5598,8 @@ impl AppView {
                     .text_color(p.fg_muted)
                     .child(if is_dir {
                         "—".to_owned()
+                    } else if p.mode == ThemeMode::Twice {
+                        format_size_1dp(act_size)
                     } else {
                         media::format_size(act_size)
                     }),
@@ -5206,16 +5615,17 @@ impl AppView {
                         media::format_date(&item.modified)
                     }),
             )
-            .child(
-                div()
-                    .w(px(72.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .id(("tbl-act", index))
+            .when(p.mode != ThemeMode::Twice, |el| {
+                el.child(
+                    div()
+                        .w(px(72.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .id(("tbl-act", index))
                             .w(px(32.0))
                             .h(px(32.0))
                             .rounded_md()
@@ -5246,8 +5656,8 @@ impl AppView {
                                 16.0,
                                 p.fg_muted,
                             )),
-                    ),
-            )
+                    ))
+            })
     }
 
     fn render_transfer_panel(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
@@ -5473,15 +5883,30 @@ impl AppView {
         }
 
         div()
-            .w(px(width))
-            .h_full()
-            .rounded_2xl()
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .flex()
-            .flex_col()
-            .overflow_hidden()
+            .relative()
+            .when(p.mode == ThemeMode::Twice, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(6.0))
+                        .left(px(6.0))
+                        .right(px(0.0))
+                        .bottom(px(0.0))
+                        .rounded_2xl()
+                        .bg(gpui_kit::rgb(0x2a0f22)),
+                )
+            })
+            .child(
+                div()
+                    .w(px(width))
+                    .h_full()
+                    .rounded_2xl()
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.border)
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
             .child(
                 div()
                     .h(px(60.0))
@@ -5669,6 +6094,7 @@ impl AppView {
                     .children(job_cards)
                     .into_any_element()
             })
+            )
     }
 
     fn sync_settings_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5758,7 +6184,15 @@ impl AppView {
                                     .items_center()
                                     .text_xl()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
-                                    .child(div().text_color(p.fg_bright).child("Ani"))
+                                    .child(
+                                        div()
+                                            .text_color(if p.mode == ThemeMode::Twice {
+                                                p.primary
+                                            } else {
+                                                p.fg_bright
+                                            })
+                                            .child("Ani"),
+                                    )
                                     .child(div().text_color(p.primary).child("GUI"))
                                     .into_any_element(),
                             })
@@ -8855,6 +9289,17 @@ impl Render for AppView {
                 Some("twice") => {
                     self.set_theme(ThemeMode::Twice, Some(&mut *window), cx);
                 }
+                Some("twicetable") => {
+                    self.set_theme(ThemeMode::Twice, Some(&mut *window), cx);
+                    self.view_mode = ViewMode::List;
+                }
+                Some("twicefiles") => {
+                    self.set_theme(ThemeMode::Twice, Some(&mut *window), cx);
+                    self.navigate_to(
+                        "Animes/Letra S/Seihantai na Kimi to Boku/Season 1".into(),
+                        cx,
+                    );
+                }
                 Some("dltest") => {
                     self.enqueue_remote(
                         "Animes/Letra S/Seihantai na Kimi to Boku/Season 1/[Anitsu] Seihantai na Kimi to Boku - 02 [WEB DUAL 1080p HEVC].mkv".into(),
@@ -8935,7 +9380,7 @@ impl Render for AppView {
             })
             .unwrap_or((0, 0));
 
-        let browser_panel = div()
+        let browser_panel_inner = div()
             .id("browser-panel")
             .flex_1()
             .h_full()
@@ -9155,6 +9600,26 @@ impl Render for AppView {
                         })
                 )
             });
+
+        let browser_panel: gpui_kit::AnyElement = if p.mode == ThemeMode::Twice {
+            div()
+                .relative()
+                .flex_1()
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(6.0))
+                        .left(px(6.0))
+                        .right(px(0.0))
+                        .bottom(px(0.0))
+                        .rounded_2xl()
+                        .bg(gpui_kit::rgb(0x2a0f22)),
+                )
+                .child(browser_panel_inner)
+                .into_any_element()
+        } else {
+            browser_panel_inner.into_any_element()
+        };
 
         div()
             .relative()
