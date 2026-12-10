@@ -365,6 +365,8 @@ struct AppView {
     settings_mpv_input: Entity<InputState>,
     settings_vlc_input: Entity<InputState>,
     settings_error: Option<String>,
+    shot_state: Option<String>,
+    shot_applied: bool,
     favorites: Vec<String>,
     playlists: playlist::Store,
     catalog: Vec<catalog::Entry>,
@@ -473,6 +475,8 @@ impl AppView {
             settings_mpv_input,
             settings_vlc_input,
             settings_error: None,
+            shot_state: std::env::var("ANIGUI_SHOT_STATE").ok(),
+            shot_applied: false,
             favorites,
             playlists,
             catalog: cached_catalog,
@@ -503,6 +507,21 @@ impl AppView {
 
         view.spawn_restore();
         Self::start_poller(cx);
+        // Modo smoke (só com ANIGUI_SCREENSHOT): força o estado pedido via env e
+        // sai depois da espera — a captura é externa (PrintWindow/CopyFromScreen).
+        if std::env::var_os("ANIGUI_SCREENSHOT").is_some() {
+            let wait_ms: u64 = std::env::var("ANIGUI_SHOT_WAIT_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(6000);
+            cx.spawn(async move |_, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait_ms))
+                    .await;
+                std::process::exit(0);
+            })
+            .detach();
+        }
         view
     }
 
@@ -2453,8 +2472,10 @@ impl AppView {
                 .chain(others.iter())
                 .take(6)
                 .map(|r| {
-                    let is_dir = r.kind.eq_ignore_ascii_case("directory")
-                        || r.kind.eq_ignore_ascii_case("dir");
+                    // O servidor rotula a pasta pelo tipo (anime/manga/...), não "directory":
+                    // quem decide pasta vs arquivo é a extensão do caminho.
+                    let name = r.path.rsplit('/').next().unwrap_or(&r.path);
+                    let is_dir = !media::is_downloadable(name);
                     (r.name.clone(), r.path.clone(), r.kind.clone(), is_dir)
                 })
                 .collect();
@@ -2630,8 +2651,8 @@ impl AppView {
                         );
                     }
                     let target = r.path.clone();
-                    let is_dir = r.kind.eq_ignore_ascii_case("directory")
-                        || r.kind.eq_ignore_ascii_case("dir");
+                    let is_dir =
+                        !media::is_downloadable(r.path.rsplit('/').next().unwrap_or(&r.path));
                     rows.push(
                         div()
                             .id(("search-res", idx))
@@ -5657,6 +5678,33 @@ impl AppView {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.shot_applied && matches!(self.phase, Phase::Ready) {
+            self.shot_applied = true;
+            match self.shot_state.as_deref() {
+                Some("settings") => {
+                    self.sync_settings_draft(window, cx);
+                    self.modal = Some(ModalKind::Settings);
+                }
+                Some("about") => self.modal = Some(ModalKind::About),
+                Some("catalog") => {
+                    self.nav = NavSection::Catalog;
+                    self.ensure_catalog(cx);
+                }
+                Some("playlist") => {
+                    if let Some(first) = self.playlists.playlists.first() {
+                        self.nav = NavSection::Playlist(first.id);
+                    }
+                }
+                Some("search") => {
+                    let q = std::env::var("ANIGUI_SHOT_QUERY").unwrap_or_else(|_| "re:zero".to_owned());
+                    self.search_query = q.clone();
+                    self.search_input
+                        .update(cx, |s, cx| s.set_value(q, window, cx));
+                    self.run_search(cx);
+                }
+                _ => {}
+            }
+        }
         if let Some(ps) = &mut self.player {
             if let Some(next_frame) = ps.mpv.render_frame(1280, 720) {
                 if let Some(prev) = ps.frame.replace(next_frame) {
