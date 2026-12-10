@@ -229,6 +229,27 @@ fn fetch_discord_name(session: &Value) -> Option<String> {
         .map(|s| s.trim().to_owned())
 }
 
+fn format_date_pt(s: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.",
+        "dez.",
+    ];
+    let date = s.get(0..10).unwrap_or(s);
+    let parts: Vec<&str> = date.split('-').collect();
+    if parts.len() == 3 {
+        if let (Ok(y), Ok(m), Ok(d)) = (
+            parts[0].parse::<i32>(),
+            parts[1].parse::<usize>(),
+            parts[2].parse::<u32>(),
+        ) {
+            if (1..=12).contains(&m) {
+                return format!("{d} de {} de {y}", MONTHS[m - 1]);
+            }
+        }
+    }
+    s.to_owned()
+}
+
 fn format_time(secs: f64) -> String {
     let total = secs.max(0.0).floor() as u64;
     let h = total / 3600;
@@ -406,7 +427,7 @@ fn footer_btn<V: 'static>(
     cx: &mut Context<V>,
     act: impl Fn(&mut V, &mut Context<V>) + 'static,
 ) -> gpui_kit::AnyElement {
-    div()
+    let mut btn = div()
         .id(id)
         .w(px(w))
         .h(px(h))
@@ -438,8 +459,14 @@ fn footer_btn<V: 'static>(
                 act(this, cx);
             }
         }))
-        .child(label.to_owned())
-        .into_any_element()
+        .child(label.to_owned());
+    if p.mode == ThemeMode::Twice {
+        btn = btn
+            .rounded_full()
+            .border_2()
+            .border_color(gpui_kit::rgb(0x2a0f22));
+    }
+    btn.into_any_element()
 }
 
 fn columns_for_width(width: f32) -> usize {
@@ -2706,9 +2733,10 @@ impl AppView {
         }
         let mut crumb_els = Vec::with_capacity(crumbs.len());
         let last_idx = crumbs.len().saturating_sub(1);
+        let twice_hdr = p.mode == ThemeMode::Twice;
         for (i, (label, path)) in crumbs.into_iter().enumerate() {
             let is_last = i == last_idx;
-            if i > 0 {
+            if i > 0 && !twice_hdr {
                 crumb_els.push(
                     div()
                         .text_xs()
@@ -2717,27 +2745,40 @@ impl AppView {
                         .into_any_element(),
                 );
             }
-            crumb_els.push(
-                div()
-                    .id(("hdr-crumb", i))
-                    .px_2()
-                    .py(px(4.0))
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.surface_hover))
-                    .text_xs()
-                    .font_weight(if is_last {
-                        gpui_kit::FontWeight::SEMIBOLD
-                    } else {
-                        gpui_kit::FontWeight::NORMAL
-                    })
-                    .text_color(if is_last { p.fg_bright } else { p.fg_muted })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate_to(path.clone(), cx);
-                    }))
-                    .child(label)
-                    .into_any_element(),
-            );
+            let mut crumb_el = div()
+                .id(("hdr-crumb", i))
+                .px_2()
+                .py(px(4.0))
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|s| s.bg(p.surface_hover))
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .font_weight(if is_last {
+                    gpui_kit::FontWeight::SEMIBOLD
+                } else {
+                    gpui_kit::FontWeight::NORMAL
+                })
+                .text_color(if is_last { p.fg_bright } else { p.fg_muted })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.navigate_to(path.clone(), cx);
+                }));
+            if twice_hdr {
+                crumb_el = crumb_el
+                    .bg(gpui_kit::rgb(0x2a0f22))
+                    .px_3()
+                    .py(px(5.0))
+                    .rounded_full()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(gpui_kit::rgb(0xfff4ec));
+                if i == 0 {
+                    crumb_el = crumb_el
+                        .child(icon(AniIcon::Home, 12.0, gpui_kit::rgb(0xfff4ec).into()));
+                }
+            }
+            crumb_els.push(crumb_el.child(label).into_any_element());
         }
 
         let parent_path = self.listing.as_ref().and_then(|l| l.parent.clone());
@@ -2782,6 +2823,11 @@ impl AppView {
                             )
                             .child(
                                 div()
+                                    .font_family(if p.mode == ThemeMode::Twice {
+                                        "Kalam"
+                                    } else {
+                                        "Inter"
+                                    })
                                     .flex()
                                     .items_center()
                                     .text_base()
@@ -2902,13 +2948,19 @@ impl AppView {
                         el.child(
                             div()
                                 .relative()
-                                .w(px(220.0))
-                                .h(px(34.0))
+                                .w(px(if p.mode == ThemeMode::Twice { 260.0 } else { 220.0 }))
+                                .h(px(if p.mode == ThemeMode::Twice { 38.0 } else { 34.0 }))
                                 .px_2()
                                 .rounded_lg()
                                 .bg(p.bg)
                                 .border_1()
                                 .border_color(p.border)
+                                .when(p.mode == ThemeMode::Twice, |el| {
+                                    el.rounded_full()
+                                        .border_2()
+                                        .border_color(gpui_kit::rgb(0x2a0f22))
+                                        .bg(gpui_kit::rgb(0xffffff))
+                                })
                                 .flex()
                                 .items_center()
                                 .gap_2()
@@ -3584,8 +3636,23 @@ impl AppView {
             .p_6()
             .child(
                 div()
-                    .w_full()
-                    .max_w(px(440.0))
+                    .relative()
+                    .when(p.mode == ThemeMode::Twice, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(px(6.0))
+                                .left(px(6.0))
+                                .right(px(0.0))
+                                .bottom(px(0.0))
+                                .rounded_2xl()
+                                .bg(gpui_kit::rgb(0x2a0f22)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(440.0))
                     .p_7()
                     .rounded_2xl()
                     .bg(p.surface_elevated)
@@ -3628,6 +3695,11 @@ impl AppView {
                                     .items_baseline()
                                     .child(
                                         div()
+                                            .font_family(if p.mode == ThemeMode::Twice {
+                                                "Bricolage Grotesque"
+                                            } else {
+                                                "Inter"
+                                            })
                                             .text_2xl()
                                             .font_weight(gpui_kit::FontWeight::BOLD)
                                             .text_color(p.fg_bright)
@@ -3635,6 +3707,11 @@ impl AppView {
                                     )
                                     .child(
                                         div()
+                                            .font_family(if p.mode == ThemeMode::Twice {
+                                                "Bricolage Grotesque"
+                                            } else {
+                                                "Inter"
+                                            })
                                             .text_2xl()
                                             .font_weight(gpui_kit::FontWeight::BOLD)
                                             .text_color(p.primary)
@@ -3789,6 +3866,7 @@ impl AppView {
                             .into_any_element(),
                         Phase::Ready => div().into_any_element(),
                     }),
+            )
             )
     }
     fn render_catalog(&mut self, content_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4708,7 +4786,11 @@ impl AppView {
             card_border
         };
 
-        let date_str = media::format_date(&item.modified);
+        let date_str = if twice {
+            format_date_pt(&item.modified)
+        } else {
+            media::format_date(&item.modified)
+        };
         let meta: SharedString = if item.is_directory {
             let label = if twice { "pasta" } else { "Folder" };
             if date_str.is_empty() {
@@ -5118,7 +5200,11 @@ impl AppView {
                     .w(px(cols.date_w))
                     .text_sm()
                     .text_color(p.fg_muted)
-                    .child(media::format_date(&item.modified)),
+                    .child(if p.mode == ThemeMode::Twice {
+                        format_date_pt(&item.modified)
+                    } else {
+                        media::format_date(&item.modified)
+                    }),
             )
             .child(
                 div()
@@ -5619,8 +5705,23 @@ impl AppView {
             }))
             .child(
                 div()
-                    .id("modal-dialog")
-                    .w(px(520.0))
+                    .relative()
+                    .when(p.mode == ThemeMode::Twice, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(px(6.0))
+                                .left(px(6.0))
+                                .right(px(0.0))
+                                .bottom(px(0.0))
+                                .rounded_2xl()
+                                .bg(gpui_kit::rgb(0x2a0f22)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("modal-dialog")
+                            .w(px(520.0))
                     .p_6()
                     .rounded_2xl()
                     .bg(p.surface)
@@ -5637,12 +5738,22 @@ impl AppView {
                             .justify_between()
                             .child(match kind {
                                 ModalKind::Settings => div()
+                                    .font_family(if p.mode == ThemeMode::Twice {
+                                        "Bricolage Grotesque"
+                                    } else {
+                                        "Inter"
+                                    })
                                     .text_lg()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(p.fg_bright)
                                     .child("Configurações")
                                     .into_any_element(),
                                 ModalKind::About => div()
+                                    .font_family(if p.mode == ThemeMode::Twice {
+                                        "Bricolage Grotesque"
+                                    } else {
+                                        "Inter"
+                                    })
                                     .flex()
                                     .items_center()
                                     .text_xl()
@@ -6441,6 +6552,7 @@ impl AppView {
                             )
                             .into_any_element(),
                     }),
+            )
             )
     }
 
@@ -8028,6 +8140,11 @@ impl AppView {
                                     .flex_col()
                                     .child(
                                         div()
+                                            .font_family(if p.mode == ThemeMode::Twice {
+                                                "Kalam"
+                                            } else {
+                                                "Inter"
+                                            })
                                             .text_xs()
                                             .font_weight(gpui_kit::FontWeight::BOLD)
                                             .text_color(p.primary)
@@ -8072,6 +8189,11 @@ impl AppView {
                                                 div()
                                                     .flex_1()
                                                     .min_w_0()
+                                                    .font_family(if p.mode == ThemeMode::Twice {
+                                                        "Bricolage Grotesque"
+                                                    } else {
+                                                        "Inter"
+                                                    })
                                                     .text_2xl()
                                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                                     .text_color(p.fg_bright)
@@ -8424,7 +8546,22 @@ impl AppView {
             }))
             .child(
                 div()
-                    .id("confirm-card")
+                    .relative()
+                    .when(p.mode == ThemeMode::Twice, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(px(6.0))
+                                .left(px(6.0))
+                                .right(px(0.0))
+                                .bottom(px(0.0))
+                                .rounded_2xl()
+                                .bg(gpui_kit::rgb(0x2a0f22)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("confirm-card")
                     .w(px(480.0))
                     .p_6()
                     .rounded_2xl()
@@ -8507,6 +8644,7 @@ impl AppView {
                                     .child(ok_label),
                             ),
                     ),
+            )
             )
             .into_any_element()
     }
@@ -9021,7 +9159,11 @@ impl Render for AppView {
         div()
             .relative()
             .size_full()
-            .font_family("Inter")
+            .font_family(if self.palette.mode == ThemeMode::Twice {
+                "Karla"
+            } else {
+                "Inter"
+            })
             .p_4()
             .flex()
             .when(stacked, |el| el.flex_col())
@@ -9192,6 +9334,10 @@ fn main() {
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Inter-500.ttf") as &[u8]),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Inter-600.ttf") as &[u8]),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Inter-700.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Karla.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Kalam-Regular.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Kalam-Bold.ttf") as &[u8]),
             ]);
             let bounds = Bounds::centered(None, size(px(1360.0), px(820.0)), cx);
             gpui_kit::open_window(
