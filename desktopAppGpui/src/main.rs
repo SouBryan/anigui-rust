@@ -57,7 +57,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Root, Theme as KitTheme, ThemeMode as KitThemeMode};
 use gpui_kit::{
     App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, ImageSource, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, RenderImage, SharedString, Subscription,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage,
+    SharedString, Subscription,
     WeakEntity, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, rgba, size,
 };
 use icons::{AniAssets, AniIcon, icon};
@@ -359,6 +360,12 @@ struct AppView {
     catalog: Vec<catalog::Entry>,
     catalog_busy: bool,
     covers: downloads::CoverCache<Arc<RenderImage>>,
+    catalog_scroll: gpui_kit::ScrollHandle,
+    search_scroll: gpui_kit::ScrollHandle,
+    browse_scroll: gpui_kit::ScrollHandle,
+    transfers_scroll: gpui_kit::ScrollHandle,
+    playlist_scroll: gpui_kit::ScrollHandle,
+    scroll_drag: Option<(gpui_kit::ScrollHandle, Pixels)>,
     jobs: downloads::Jobs,
     gate: downloads::Gate,
     show_transfers: bool,
@@ -449,6 +456,12 @@ impl AppView {
             catalog: cached_catalog,
             catalog_busy: false,
             covers: downloads::CoverCache::new(downloads::COVER_BUDGET),
+            catalog_scroll: gpui_kit::ScrollHandle::new(),
+            search_scroll: gpui_kit::ScrollHandle::new(),
+            browse_scroll: gpui_kit::ScrollHandle::new(),
+            transfers_scroll: gpui_kit::ScrollHandle::new(),
+            playlist_scroll: gpui_kit::ScrollHandle::new(),
+            scroll_drag: None,
             jobs,
             gate,
             show_transfers: true,
@@ -2376,7 +2389,34 @@ impl AppView {
             .flex_1()
             .h_full()
             .p_4()
+            .track_scroll(&self.catalog_scroll)
             .overflow_y_scroll()
+            .on_mouse_down(MouseButton::Middle, cx.listener({
+                let handle = self.catalog_scroll.clone();
+                move |this, ev: &MouseDownEvent, _, cx| {
+                    if ev.button == MouseButton::Middle {
+                        this.scroll_drag = Some((handle.clone(), ev.position.y));
+                        cx.stop_propagation();
+                    }
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
+                if ev.pressed_button != Some(MouseButton::Middle) {
+                    return;
+                }
+                let Some((handle, last_y)) = this.scroll_drag.clone() else {
+                    return;
+                };
+                let y = ev.position.y;
+                let off = handle.offset();
+                handle.set_offset(Point::new(off.x, off.y + (y - last_y)));
+                this.scroll_drag = Some((handle, y));
+            }))
+            .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, _, _| {
+                if ev.button == MouseButton::Middle {
+                    this.scroll_drag = None;
+                }
+            }))
             .flex()
             .flex_col()
             .gap_3()
@@ -2689,7 +2729,34 @@ impl AppView {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .track_scroll(&self.search_scroll)
                 .overflow_y_scroll()
+                .on_mouse_down(MouseButton::Middle, cx.listener({
+                    let handle = self.search_scroll.clone();
+                    move |this, ev: &MouseDownEvent, _, cx| {
+                        if ev.button == MouseButton::Middle {
+                            this.scroll_drag = Some((handle.clone(), ev.position.y));
+                            cx.stop_propagation();
+                        }
+                    }
+                }))
+                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
+                    if ev.pressed_button != Some(MouseButton::Middle) {
+                        return;
+                    }
+                    let Some((handle, last_y)) = this.scroll_drag.clone() else {
+                        return;
+                    };
+                    let y = ev.position.y;
+                    let off = handle.offset();
+                    handle.set_offset(Point::new(off.x, off.y + (y - last_y)));
+                    this.scroll_drag = Some((handle, y));
+                }))
+                .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, _, _| {
+                    if ev.button == MouseButton::Middle {
+                        this.scroll_drag = None;
+                    }
+                }))
                 .child(
                     div()
                         .flex()
@@ -2748,7 +2815,34 @@ impl AppView {
                 div()
                     .id("browser-scroll")
                     .flex_1()
+                    .track_scroll(&self.browse_scroll)
                     .overflow_y_scroll()
+                    .on_mouse_down(MouseButton::Middle, cx.listener({
+                        let handle = self.browse_scroll.clone();
+                        move |this, ev: &MouseDownEvent, _, cx| {
+                            if ev.button == MouseButton::Middle {
+                                this.scroll_drag = Some((handle.clone(), ev.position.y));
+                                cx.stop_propagation();
+                            }
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
+                        if ev.pressed_button != Some(MouseButton::Middle) {
+                            return;
+                        }
+                        let Some((handle, last_y)) = this.scroll_drag.clone() else {
+                            return;
+                        };
+                        let y = ev.position.y;
+                        let off = handle.offset();
+                        handle.set_offset(Point::new(off.x, off.y + (y - last_y)));
+                        this.scroll_drag = Some((handle, y));
+                    }))
+                    .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, _, _| {
+                        if ev.button == MouseButton::Middle {
+                            this.scroll_drag = None;
+                        }
+                    }))
                     .child(if self.view_mode == ViewMode::Grid {
                         let mut cards = Vec::with_capacity(listing.files.len());
                         for (i, item) in listing.files.iter().enumerate() {
@@ -3426,7 +3520,34 @@ impl AppView {
                     .id("transfers-scroll")
                     .flex_1()
                     .p_3()
+                    .track_scroll(&self.transfers_scroll)
                     .overflow_y_scroll()
+                    .on_mouse_down(MouseButton::Middle, cx.listener({
+                        let handle = self.transfers_scroll.clone();
+                        move |this, ev: &MouseDownEvent, _, cx| {
+                            if ev.button == MouseButton::Middle {
+                                this.scroll_drag = Some((handle.clone(), ev.position.y));
+                                cx.stop_propagation();
+                            }
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
+                        if ev.pressed_button != Some(MouseButton::Middle) {
+                            return;
+                        }
+                        let Some((handle, last_y)) = this.scroll_drag.clone() else {
+                            return;
+                        };
+                        let y = ev.position.y;
+                        let off = handle.offset();
+                        handle.set_offset(Point::new(off.x, off.y + (y - last_y)));
+                        this.scroll_drag = Some((handle, y));
+                    }))
+                    .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, _, _| {
+                        if ev.button == MouseButton::Middle {
+                            this.scroll_drag = None;
+                        }
+                    }))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -4726,7 +4847,34 @@ impl AppView {
                 div()
                     .id("playlist-scroll")
                     .flex_1()
+                    .track_scroll(&self.playlist_scroll)
                     .overflow_y_scroll()
+                    .on_mouse_down(MouseButton::Middle, cx.listener({
+                        let handle = self.playlist_scroll.clone();
+                        move |this, ev: &MouseDownEvent, _, cx| {
+                            if ev.button == MouseButton::Middle {
+                                this.scroll_drag = Some((handle.clone(), ev.position.y));
+                                cx.stop_propagation();
+                            }
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
+                        if ev.pressed_button != Some(MouseButton::Middle) {
+                            return;
+                        }
+                        let Some((handle, last_y)) = this.scroll_drag.clone() else {
+                            return;
+                        };
+                        let y = ev.position.y;
+                        let off = handle.offset();
+                        handle.set_offset(Point::new(off.x, off.y + (y - last_y)));
+                        this.scroll_drag = Some((handle, y));
+                    }))
+                    .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, _, _| {
+                        if ev.button == MouseButton::Middle {
+                            this.scroll_drag = None;
+                        }
+                    }))
                     .flex()
                     .flex_col()
                     .gap_2()
