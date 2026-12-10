@@ -125,6 +125,7 @@ impl<T> CoverCache<T> {
         self.map.values().filter(|e| e.tex.is_none()).count()
     }
 
+    #[allow(dead_code)] // API compartilhada: usado pelo desktopApp (egui); GPUI consome nas próximas rodadas.
     pub fn has_pending(&self) -> bool {
         self.map.values().any(|e| e.tex.is_none())
     }
@@ -401,6 +402,7 @@ pub fn enqueue_download(
     true
 }
 
+#[allow(dead_code)] // API compartilhada: usado pelo desktopApp (egui); GPUI consome nas próximas rodadas.
 pub fn enqueue_plan_files(
     jobs: &mut Vec<Job>,
     base: &std::path::Path,

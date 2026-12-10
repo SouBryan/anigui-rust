@@ -4,7 +4,6 @@
 //! paleta 1:1 de DESIGN.md (Anitsu Dark/Light) e DESIGN-TWICESTANS.md (Twice Stans).
 
 #![cfg_attr(all(not(debug_assertions), not(test)), windows_subsystem = "windows")]
-#![allow(dead_code)] // módulos compartilhados com o desktopApp via #[path]: cada binário usa um subconjunto
 
 #[path = "../../desktopApp/src/anitsu.rs"]
 mod anitsu;
@@ -360,7 +359,6 @@ impl VolumeKeys {
 #[derive(Clone, Copy)]
 struct PlayerGeom {
     win_w: f32,
-    win_h: f32,
     card_x: f32,
     card_y: f32,
     card_w: f32,
@@ -405,7 +403,6 @@ fn player_geom_of(win_w: f32, win_h: f32, fullscreen: bool) -> PlayerGeom {
     let track_x = time_l_x + 100.0 + 10.0;
     PlayerGeom {
         win_w,
-        win_h,
         card_x,
         card_y,
         card_w,
@@ -497,7 +494,6 @@ struct PlayerSession {
 }
 
 struct ReaderSession {
-    remote: String,
     title: String,
     path: PathBuf,
     pages: Vec<String>,
@@ -850,7 +846,7 @@ impl AppView {
                             }
                         }
                         Msg::ReaderReady {
-                            remote,
+                            remote: _,
                             title,
                             path,
                             pages,
@@ -858,7 +854,6 @@ impl AppView {
                         } => {
                             self.status_toast = None;
                             self.reader = Some(ReaderSession {
-                                remote,
                                 title,
                                 path,
                                 pages,
@@ -1350,7 +1345,10 @@ impl AppView {
         }
         if self.session.is_none() {
             self.presence.update(presence::State::Disabled);
-        } else if self.search_results.is_some() {
+        } else if matches!(self.nav, NavSection::Playlist(_)) {
+            self.presence
+                .update(presence::State::Idle(presence::IdleArea::Playlist));
+        } else if self.search_page {
             self.presence
                 .update(presence::State::Idle(presence::IdleArea::Busca));
         } else if self.nav == NavSection::Catalog {
@@ -6503,6 +6501,13 @@ impl Render for AppView {
                     if let Some(first) = self.playlists.playlists.first() {
                         let pid = first.id;
                         self.open_playlist_item(pid, 0, cx);
+                    }
+                }
+                Some("playerfs") => {
+                    if let Some(first) = self.playlists.playlists.first() {
+                        let pid = first.id;
+                        self.open_playlist_item(pid, 0, cx);
+                        self.flip_player_fullscreen(window, cx);
                     }
                 }
                 _ => {}

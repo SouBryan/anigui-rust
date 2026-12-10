@@ -110,6 +110,7 @@ fn file() -> PathBuf {
 }
 
 /// Fisher-Yates com xorshift: ordem aleatória sem dependência nova.
+#[allow(dead_code)] // API compartilhada: usado pelo desktopApp (egui); GPUI consome na rodada de playlists.
 pub fn shuffled(items: &[Item], seed: u64) -> Vec<Item> {
     let mut out = items.to_vec();
     let mut state = seed | 1;
