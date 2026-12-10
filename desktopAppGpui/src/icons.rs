@@ -33,6 +33,9 @@ pub enum AniIcon {
     SkipForward,
     ChevronDown,
     Heart,
+    Maximize,
+    Minimize,
+    ChevronRight,
 }
 
 impl AniIcon {
@@ -63,6 +66,9 @@ impl AniIcon {
             Self::SkipForward => "anigui/skip-forward.svg",
             Self::ChevronDown => "anigui/chevron-down.svg",
             Self::Heart => "anigui/heart.svg",
+            Self::Maximize => "anigui/maximize.svg",
+            Self::Minimize => "anigui/minimize.svg",
+            Self::ChevronRight => "anigui/chevron-right.svg",
         }
     }
 
@@ -93,6 +99,9 @@ impl AniIcon {
             Self::SkipForward => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>"#,
             Self::ChevronDown => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#,
             Self::Heart => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></svg>"#,
+            Self::Maximize => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>"#,
+            Self::Minimize => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>"#,
+            Self::ChevronRight => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#,
         }
     }
 }
@@ -127,6 +136,9 @@ impl AssetSource for AniAssets {
             AniIcon::SkipForward,
             AniIcon::ChevronDown,
             AniIcon::Heart,
+            AniIcon::Maximize,
+            AniIcon::Minimize,
+            AniIcon::ChevronRight,
         ];
         for ic in all {
             if path == ic.path() {

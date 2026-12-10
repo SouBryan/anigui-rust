@@ -1,6 +1,6 @@
-//! AniGUI Desktop (GPUI Kit) — v0.7.0-dev.3
+//! AniGUI Desktop (GPUI Kit) â€” v0.7.0-dev.3
 //! Layout 1:1 com o AniGUI desktop (`browser_panel` + `transfer_panel`),
-//! ícones SVG Lucide (`gpui-kit-assets`), `Input` nativo (`gpui-component`),
+//! Ã­cones SVG Lucide (`gpui-kit-assets`), `Input` nativo (`gpui-component`),
 //! paleta 1:1 de DESIGN.md (Anitsu Dark/Light) e DESIGN-TWICESTANS.md (Twice Stans).
 
 #![cfg_attr(all(not(debug_assertions), not(test)), windows_subsystem = "windows")]
@@ -58,7 +58,8 @@ use gpui_kit::component::{Root, Theme as KitTheme, ThemeMode as KitThemeMode};
 use gpui_kit::{
     App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, ImageSource, KeyDownEvent,
     deferred,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, KeyUpEvent, Pixels, Point,
+    RenderImage,
     SharedString, Subscription,
     WeakEntity, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, rgba, size,
 };
@@ -170,7 +171,7 @@ enum Msg {
 
 fn client_for(session: &mut Value) -> Result<anitsu::Client, String> {
     if auth::needs_refresh(session, auth::now()) {
-        let refreshed = auth::refresh(session).map_err(|e| format!("Sessão expirada: {e}"))?;
+        let refreshed = auth::refresh(session).map_err(|e| format!("SessÃ£o expirada: {e}"))?;
         *session = auth::merge_refresh(session, refreshed);
         let json = serde_json::to_string(session).map_err(|e| e.to_string())?;
         let _ = vault::save(&json);
@@ -204,7 +205,7 @@ fn session_display_name(session: &Value) -> String {
     "Conta".to_owned()
 }
 
-/// Nome de exibição do Discord (`global_name`), não o `@`.
+/// Nome de exibiÃ§Ã£o do Discord (`global_name`), nÃ£o o `@`.
 fn fetch_discord_name(session: &Value) -> Option<String> {
     let token = session["provider_token"].as_str()?;
     let http = reqwest::blocking::Client::builder()
@@ -244,10 +245,10 @@ fn stream_url_for(remote: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
-/// Fonte do player embutido: com sessão, a mídia remota vai pelo proxy local
-/// (`external::start_proxy`) porque o libmpv empacotado não tem CA store no
-/// Windows e HTTPS direto morre em erro SSL (DOCS §4.5). O `Stream` devolvido
-/// precisa viver enquanto o player existir — ele vai para dentro do `MpvPlayer`.
+/// Fonte do player embutido: com sessÃ£o, a mÃ­dia remota vai pelo proxy local
+/// (`external::start_proxy`) porque o libmpv empacotado nÃ£o tem CA store no
+/// Windows e HTTPS direto morre em erro SSL (DOCS Â§4.5). O `Stream` devolvido
+/// precisa viver enquanto o player existir â€” ele vai para dentro do `MpvPlayer`.
 fn player_source(
     remote: &str,
     cookie: Option<&str>,
@@ -306,6 +307,161 @@ fn fetch_avatar(session: &Value) -> Option<Arc<RenderImage>> {
     decode_render_image(&bytes).map(|(img, _)| img)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlayerMenu {
+    Main,
+    Audio,
+    Sub,
+    Speed,
+}
+
+/// Volume pelas setas: toque aplica 5%; segurando, 10% a partir de 1 s, a cada 0,25 s (como no egui).
+#[derive(Clone, Copy)]
+struct VolumeKeys {
+    pressed_at: Option<Instant>,
+    dir: f64,
+    next_at: Instant,
+}
+
+impl Default for VolumeKeys {
+    fn default() -> Self {
+        Self {
+            pressed_at: None,
+            dir: 0.0,
+            next_at: Instant::now(),
+        }
+    }
+}
+
+impl VolumeKeys {
+    fn step(&mut self, dir: f64, held: bool, now: Instant, current: f64) -> Option<f64> {
+        if dir != 0.0 && self.pressed_at.is_none() {
+            self.pressed_at = Some(now);
+            self.dir = dir;
+            self.next_at = now + Duration::from_secs_f64(1.0);
+            return Some((current + dir * 5.0).clamp(0.0, 100.0));
+        }
+        if self.pressed_at.is_none() {
+            return None;
+        }
+        if !held {
+            self.pressed_at = None;
+            return None;
+        }
+        if now >= self.next_at {
+            self.next_at = now + Duration::from_millis(250);
+            return Some((current + self.dir * 10.0).clamp(0.0, 100.0));
+        }
+        None
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PlayerGeom {
+    win_w: f32,
+    win_h: f32,
+    card_x: f32,
+    card_y: f32,
+    card_w: f32,
+    card_h: f32,
+    video_x: f32,
+    video_y: f32,
+    video_w: f32,
+    video_h: f32,
+    bar_top: f32,
+    row_top: f32,
+    row_x: f32,
+    row_w: f32,
+    track_x: f32,
+    time_l_x: f32,
+    time_r_x: f32,
+    track_y: f32,
+    track_w: f32,
+    gear_x: f32,
+}
+
+fn player_geom_of(win_w: f32, win_h: f32, fullscreen: bool) -> PlayerGeom {
+    let (card_x, card_y, card_w, card_h) = if fullscreen {
+        (0.0, 0.0, win_w, win_h)
+    } else {
+        let cw = (win_w - 80.0).min(1100.0).max(1.0);
+        let ch = (win_h - 80.0).min(760.0).max(1.0);
+        ((win_w - cw) / 2.0, (win_h - ch) / 2.0, cw, ch)
+    };
+    let (vw, vh) = if card_w / card_h.max(1.0) > 16.0 / 9.0 {
+        (card_h * 16.0 / 9.0, card_h)
+    } else {
+        (card_w, card_w * 9.0 / 16.0)
+    };
+    let video_x = card_x + (card_w - vw) / 2.0;
+    let video_y = card_y + (card_h - vh) / 2.0;
+    let bar_top = video_y + vh - 116.0;
+    let row_top = bar_top + 20.0;
+    let row_x = video_x + 20.0;
+    let row_w = (vw - 40.0).max(1.0);
+    let time_l_x = video_x + 20.0;
+    let time_r_x = video_x + vw - 20.0 - 100.0;
+    let track_x = time_l_x + 100.0 + 10.0;
+    PlayerGeom {
+        win_w,
+        win_h,
+        card_x,
+        card_y,
+        card_w,
+        card_h,
+        video_x,
+        video_y,
+        video_w: vw,
+        video_h: vh,
+        bar_top,
+        row_top,
+        row_x,
+        row_w,
+        track_x,
+        time_l_x,
+        time_r_x,
+        track_y: row_top + 44.0 + 16.5 - 2.0,
+        track_w: (time_r_x - 10.0 - track_x).max(8.0),
+        gear_x: row_x + row_w - 88.0,
+    }
+}
+
+fn menu_row_count(menu: PlayerMenu, tracks: &[player::Track], has_prev: bool) -> usize {
+    match menu {
+        PlayerMenu::Main => 3 + usize::from(has_prev),
+        PlayerMenu::Audio => 1 + tracks.iter().filter(|t| t.kind == "audio").count().max(1),
+        PlayerMenu::Sub => 2 + tracks.iter().filter(|t| t.kind == "sub").count(),
+        PlayerMenu::Speed => 7,
+    }
+}
+
+fn menu_rect_of(
+    g: &PlayerGeom,
+    menu: PlayerMenu,
+    tracks: &[player::Track],
+    has_prev: bool,
+) -> (f32, f32, f32) {
+    let h = menu_row_count(menu, tracks, has_prev) as f32 * 50.0;
+    let x = (g.gear_x + 44.0 - 320.0).clamp(
+        g.video_x + 8.0,
+        (g.video_x + g.video_w - 320.0 - 8.0).max(g.video_x + 8.0),
+    );
+    let y = (g.row_top - h).clamp(
+        g.video_y + 8.0,
+        (g.video_y + g.video_h - h - 8.0).max(g.video_y + 8.0),
+    );
+    (x, y, h)
+}
+
+fn sub_pos_for(video_h: f32) -> f64 {
+    (105.0 - 12400.0 / video_h.max(1.0) as f64).clamp(50.0, 100.0)
+}
+
+fn volume_from_y(y: f32, g: &PlayerGeom) -> f64 {
+    let track_top = g.row_top - 108.0 + 12.0;
+    ((((track_top + 76.0) - y) / 76.0).clamp(0.0, 1.0) * 100.0) as f64
+}
+
 struct PlayerSession {
     mpv: player::MpvPlayer,
     remote: String,
@@ -316,7 +472,21 @@ struct PlayerSession {
     queue_pos: usize,
     chapters: Vec<player::Chapter>,
     tracks: Vec<player::Track>,
-    show_tracks: bool,
+    menu: Option<PlayerMenu>,
+    speed: f64,
+    cache_ahead: f64,
+    seeking: bool,
+    seek_hover: Option<f32>,
+    vol_hover: bool,
+    vol_dragging: bool,
+    vol_at: Instant,
+    vol_hint_at: Option<Instant>,
+    vol_keys: VolumeKeys,
+    last_mouse: Instant,
+    controls_visible: bool,
+    error: Option<String>,
+    fullscreen: bool,
+    sub_pos_applied: f64,
     time_pos: f64,
     duration: f64,
     paused: bool,
@@ -507,8 +677,8 @@ impl AppView {
 
         view.spawn_restore();
         Self::start_poller(cx);
-        // Modo smoke (só com ANIGUI_SCREENSHOT): força o estado pedido via env e
-        // sai depois da espera — a captura é externa (PrintWindow/CopyFromScreen).
+        // Modo smoke (sÃ³ com ANIGUI_SCREENSHOT): forÃ§a o estado pedido via env e
+        // sai depois da espera â€” a captura Ã© externa (PrintWindow/CopyFromScreen).
         if std::env::var_os("ANIGUI_SCREENSHOT").is_some() {
             let wait_ms: u64 = std::env::var("ANIGUI_SHOT_WAIT_MS")
                 .ok()
@@ -620,7 +790,7 @@ impl AppView {
                                 }
                             }
                             self.show_transfers = true;
-                            self.status_toast = Some(format!("Adicionados {count} arquivos de {folder_name} à fila"));
+                            self.status_toast = Some(format!("Adicionados {count} arquivos de {folder_name} Ã  fila"));
                         }
                         Msg::LoggedOut => {
                             self.session = None;
@@ -651,7 +821,7 @@ impl AppView {
                                     self.sync_presence();
                                 }
                                 _ => {
-                                    // Vazio ou fora do ar: o catálogo local cobre a consulta (como no egui).
+                                    // Vazio ou fora do ar: o catÃ¡logo local cobre a consulta (como no egui).
                                     let q = self.search_query.clone();
                                     self.search_hits = catalog::search(&self.catalog, &q)
                                         .into_iter()
@@ -669,7 +839,7 @@ impl AppView {
                         }
                         Msg::CatalogFailed(err) => {
                             self.catalog_busy = false;
-                            self.status_toast = Some(format!("Catálogo: {err}"));
+                            self.status_toast = Some(format!("CatÃ¡logo: {err}"));
                         }
                         Msg::CoverReady { id, image, weight } => {
                             if let Some(img) = image {
@@ -824,7 +994,7 @@ impl AppView {
                         }
                         Err(e) => {
                             let _ = tx.send(Msg::SessionExpired(format!(
-                                "Sessão recusada pela nuvem: {e}"
+                                "SessÃ£o recusada pela nuvem: {e}"
                             )));
                         }
                     },
@@ -833,7 +1003,7 @@ impl AppView {
                     }
                 },
                 Err(e) => {
-                    let _ = tx.send(Msg::SessionExpired(format!("Cofre inválido: {e}")));
+                    let _ = tx.send(Msg::SessionExpired(format!("Cofre invÃ¡lido: {e}")));
                 }
             },
             Ok(None) => {
@@ -1041,7 +1211,7 @@ impl AppView {
         }
         self.search_page = true;
         self.search_dirty_at = None;
-        // Se o popover já buscou esta consulta, não repete a chamada.
+        // Se o popover jÃ¡ buscou esta consulta, nÃ£o repete a chamada.
         if self.search_results.is_none() && self.search_hits.is_empty() && !self.search_loading {
             self.run_search(cx);
         } else {
@@ -1061,9 +1231,9 @@ impl AppView {
             .unwrap_or(false);
         if added {
             self.show_transfers = true;
-            self.status_toast = Some(format!("Adicionado à fila: {}", file.name));
+            self.status_toast = Some(format!("Adicionado Ã  fila: {}", file.name));
         } else {
-            self.status_toast = Some(format!("Já está na fila: {}", file.name));
+            self.status_toast = Some(format!("JÃ¡ estÃ¡ na fila: {}", file.name));
         }
         cx.notify();
     }
@@ -1114,9 +1284,9 @@ impl AppView {
         );
         let _ = playlist::save(&self.playlists);
         self.status_toast = Some(if added > 0 {
-            format!("Adicionado à playlist: {name}")
+            format!("Adicionado Ã  playlist: {name}")
         } else {
-            format!("Já está na playlist: {name}")
+            format!("JÃ¡ estÃ¡ na playlist: {name}")
         });
         cx.notify();
     }
@@ -1194,11 +1364,14 @@ impl AppView {
     fn poll_player(&mut self) -> bool {
         let mut advance_next = false;
         let mut changed = false;
-        let mut new_toast: Option<String> = None;
+        let mut vol_step: Option<f64> = None;
 
         if let Some(p) = &mut self.player {
             if let Some(err) = p.mpv.poll_events() {
-                new_toast = Some(format!("mpv: {err}"));
+                if p.error.as_deref() != Some(err.as_str()) {
+                    p.error = Some(err);
+                    changed = true;
+                }
             }
             p.tick_count = p.tick_count.wrapping_add(1);
             let time_pos = p.mpv.time_pos();
@@ -1230,12 +1403,24 @@ impl AppView {
                     changed = true;
                 }
             }
+            p.cache_ahead = p.mpv.cache_ahead();
+            p.speed = p.mpv.speed();
+            if p.vol_keys.pressed_at.is_some() {
+                vol_step = p.vol_keys.step(0.0, true, Instant::now(), p.volume);
+            }
+            let visible = !p.fullscreen
+                || p.menu.is_some()
+                || p.last_mouse.elapsed() < Duration::from_secs(3);
+            if visible != p.controls_visible {
+                p.controls_visible = visible;
+                changed = true;
+            }
             if p.mpv.eof() && p.queue_pos + 1 < p.queue.len() {
                 advance_next = true;
             }
         }
-        if let Some(msg) = new_toast {
-            self.status_toast = Some(msg);
+        if let Some(v) = vol_step {
+            self.apply_player_volume(v);
             changed = true;
         }
         if self.player.is_some() {
@@ -1279,7 +1464,7 @@ impl AppView {
         };
         let remote = media::join_path(&self.current_path, &file.name);
         let title = file.name.clone();
-        self.status_toast = Some(format!("Abrindo mangá: {}...", title));
+        self.status_toast = Some(format!("Abrindo mangÃ¡: {}...", title));
         cx.notify();
 
         let tx = self.tx.clone();
@@ -1324,7 +1509,7 @@ impl AppView {
                 },
                 Ok(_) => {
                     let _ = tx.send(Msg::ReaderFailed(
-                        "Nenhuma página encontrada no .cbz".into(),
+                        "Nenhuma pÃ¡gina encontrada no .cbz".into(),
                     ));
                 }
                 Err(e) => {
@@ -1451,7 +1636,21 @@ impl AppView {
                     queue_pos,
                     chapters: Vec::new(),
                     tracks: Vec::new(),
-                    show_tracks: false,
+                    menu: None,
+                    speed: 1.0,
+                    cache_ahead: 0.0,
+                    seeking: false,
+                    seek_hover: None,
+                    vol_hover: false,
+                    vol_dragging: false,
+                    vol_at: Instant::now(),
+                    vol_hint_at: None,
+                    vol_keys: VolumeKeys::default(),
+                    last_mouse: Instant::now(),
+                    controls_visible: true,
+                    error: None,
+                    fullscreen: false,
+                    sub_pos_applied: 100.0,
                     time_pos: 0.0,
                     duration: 0.0,
                     paused: false,
@@ -1508,7 +1707,21 @@ impl AppView {
                 queue_pos: next_pos,
                 chapters: Vec::new(),
                 tracks: Vec::new(),
-                show_tracks: false,
+                menu: None,
+                speed: 1.0,
+                cache_ahead: 0.0,
+                seeking: false,
+                seek_hover: None,
+                vol_hover: false,
+                vol_dragging: false,
+                vol_at: Instant::now(),
+                vol_hint_at: None,
+                vol_keys: VolumeKeys::default(),
+                last_mouse: Instant::now(),
+                controls_visible: true,
+                error: None,
+                fullscreen: false,
+                sub_pos_applied: 100.0,
                 time_pos: 0.0,
                 duration: 0.0,
                 paused: false,
@@ -1528,28 +1741,93 @@ impl AppView {
         cx.notify();
     }
 
-    fn save_player_volume(&mut self, vol: f64, is_audio: bool) {
-        let clamped = vol.clamp(0.0, 100.0).round() as u32;
-        if is_audio {
-            self.settings.volume_audio = clamped;
-        } else {
-            self.settings.volume_video = clamped;
-        }
-        let _ = settings::save(&self.settings);
-    }
-
-    fn handle_player_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn apply_player_volume(&mut self, value: f64) {
+        let value = value.clamp(0.0, 100.0).round();
         let Some(p) = &mut self.player else {
             return;
         };
-        match event.keystroke.key.as_str() {
-            "space" => p.mpv.toggle_pause(),
-            "left" => p.mpv.skip(-10.0),
-            "right" => p.mpv.skip(10.0),
-            "m" => p.mpv.toggle_mute(),
+        p.mpv.set_volume(value);
+        if p.mpv.muted() && value > 0.0 {
+            p.mpv.toggle_mute();
+        }
+        let slot = if p.is_audio {
+            &mut self.settings.volume_audio
+        } else {
+            &mut self.settings.volume_video
+        };
+        if *slot != value as u32 {
+            *slot = value as u32;
+            let _ = settings::save(&self.settings);
+        }
+        p.vol_hint_at = Some(Instant::now());
+        p.last_mouse = Instant::now();
+    }
+
+    fn flip_player_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.player else {
+            return;
+        };
+        p.fullscreen = !p.fullscreen;
+        p.menu = None;
+        p.last_mouse = Instant::now();
+        window.toggle_fullscreen();
+        cx.notify();
+    }
+
+    fn handle_player_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        match key {
+            "space" => {
+                if let Some(p) = &self.player {
+                    p.mpv.toggle_pause();
+                }
+            }
+            "left" => {
+                if let Some(p) = &self.player {
+                    p.mpv.skip(-10.0);
+                }
+            }
+            "right" => {
+                if let Some(p) = &self.player {
+                    p.mpv.skip(10.0);
+                }
+            }
+            "up" | "down" => {
+                let dir = if key == "up" { 1.0 } else { -1.0 };
+                let step = self
+                    .player
+                    .as_mut()
+                    .and_then(|p| p.vol_keys.step(dir, true, Instant::now(), p.volume));
+                if let Some(v) = step {
+                    self.apply_player_volume(v);
+                }
+            }
+            "m" => {
+                if let Some(p) = &self.player {
+                    p.mpv.toggle_mute();
+                }
+            }
+            "f" => self.flip_player_fullscreen(window, cx),
             "escape" => {
-                self.close_player(cx);
-                return;
+                let action = match &self.player {
+                    Some(p) if p.menu.is_some() => Some(false),
+                    Some(p) if p.fullscreen => Some(true),
+                    _ => None,
+                };
+                match action {
+                    Some(true) => self.flip_player_fullscreen(window, cx),
+                    Some(false) => {
+                        if let Some(p) = &mut self.player {
+                            p.menu = None;
+                        }
+                    }
+                    None => {}
+                }
             }
             _ => {}
         }
@@ -1893,7 +2171,7 @@ impl AppView {
                                     this.sync_presence();
                                     cx.notify();
                                 }))
-                                .child("Catálogo"),
+                                .child("CatÃ¡logo"),
                         )
                         .child(
                             div()
@@ -2088,7 +2366,7 @@ impl AppView {
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::BOLD)
                             .text_color(p.fg_muted)
-                            .child("DIRETÓRIOS"),
+                            .child("DIRETÃ“RIOS"),
                     )
                     .child(
                         div()
@@ -2226,14 +2504,14 @@ impl AppView {
         let p = self.palette;
         let (title, subtitle, show_login, err_text) = match &self.phase {
             Phase::Loading => (
-                "Restaurando sessão...",
+                "Restaurando sessÃ£o...",
                 "Verificando credenciais salvas no cofre do sistema.",
                 false,
                 None,
             ),
             Phase::LoggingIn => (
                 "Aguardando Discord...",
-                "Conclua a autorização no navegador que acabou de abrir.",
+                "Conclua a autorizaÃ§Ã£o no navegador que acabou de abrir.",
                 false,
                 None,
             ),
@@ -2244,8 +2522,8 @@ impl AppView {
                 None,
             ),
             Phase::Error(msg) => (
-                "Não foi possível conectar",
-                "Você pode tentar entrar novamente pelo Discord.",
+                "NÃ£o foi possÃ­vel conectar",
+                "VocÃª pode tentar entrar novamente pelo Discord.",
                 true,
                 Some(msg.clone()),
             ),
@@ -2326,7 +2604,7 @@ impl AppView {
                 .justify_center()
                 .text_sm()
                 .text_color(p.fg_muted)
-                .child("Carregando catálogo e capas...")
+                .child("Carregando catÃ¡logo e capas...")
                 .into_any_element();
         }
 
@@ -2445,7 +2723,7 @@ impl AppView {
                     .text_sm()
                     .font_weight(gpui_kit::FontWeight::BOLD)
                     .text_color(p.fg_bright)
-                    .child(format!("Catálogo ({} séries)", self.catalog.len())),
+                    .child(format!("CatÃ¡logo ({} sÃ©ries)", self.catalog.len())),
             )
             .child(div().flex().flex_wrap().gap_3().children(cards))
             .into_any_element()
@@ -2456,14 +2734,14 @@ impl AppView {
             return None;
         }
         let p = self.palette;
-        // (nome, caminho, rótulo, é pasta) — servidor primeiro, catálogo só no fallback.
+        // (nome, caminho, rÃ³tulo, Ã© pasta) â€” servidor primeiro, catÃ¡logo sÃ³ no fallback.
         let mut rows: Vec<(String, String, String, bool)> = Vec::new();
         if !self.search_hits.is_empty() {
             rows = self
                 .search_hits
                 .iter()
                 .take(6)
-                .map(|e| (e.name.clone(), e.folder(), "catálogo".to_owned(), true))
+                .map(|e| (e.name.clone(), e.folder(), "catÃ¡logo".to_owned(), true))
                 .collect();
         } else if let Some(results) = &self.search_results {
             let (matched, others) = split_hits(&results.results, self.search_query.trim());
@@ -2472,8 +2750,8 @@ impl AppView {
                 .chain(others.iter())
                 .take(6)
                 .map(|r| {
-                    // O servidor rotula a pasta pelo tipo (anime/manga/...), não "directory":
-                    // quem decide pasta vs arquivo é a extensão do caminho.
+                    // O servidor rotula a pasta pelo tipo (anime/manga/...), nÃ£o "directory":
+                    // quem decide pasta vs arquivo Ã© a extensÃ£o do caminho.
                     let name = r.path.rsplit('/').next().unwrap_or(&r.path);
                     let is_dir = !media::is_downloadable(name);
                     (r.name.clone(), r.path.clone(), r.kind.clone(), is_dir)
@@ -2553,7 +2831,7 @@ impl AppView {
             .gap_1();
         Some(if row_els.is_empty() {
             let msg = if self.search_loading {
-                "Buscando…"
+                "Buscandoâ€¦"
             } else {
                 "Nenhum resultado. Enter abre a busca completa."
             };
@@ -2600,7 +2878,7 @@ impl AppView {
                                     .text_xs()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(p.fg_muted)
-                                    .child("catálogo"),
+                                    .child("catÃ¡logo"),
                             )
                             .child(
                                 div()
@@ -2626,7 +2904,7 @@ impl AppView {
                             .into_any_element(),
                     );
                 }
-                format!("{} no catálogo local para \"{}\"", self.search_hits.len(), q)
+                format!("{} no catÃ¡logo local para \"{}\"", self.search_hits.len(), q)
             } else if let Some(search) = &self.search_results {
                 let (matched, others) = split_hits(&search.results, &q);
                 let split = matched.len();
@@ -2646,7 +2924,7 @@ impl AppView {
                                 .text_xs()
                                 .font_weight(gpui_kit::FontWeight::BOLD)
                                 .text_color(p.fg_muted)
-                                .child("Outros resultados (por aproximação)")
+                                .child("Outros resultados (por aproximaÃ§Ã£o)")
                                 .into_any_element(),
                         );
                     }
@@ -2716,7 +2994,7 @@ impl AppView {
                 }
                 if has_others {
                     format!(
-                        "{} resultados para \"{}\" — {} casam e {} são aproximados",
+                        "{} resultados para \"{}\" â€” {} casam e {} sÃ£o aproximados",
                         total, q, split, total - split
                     )
                 } else {
@@ -2736,7 +3014,7 @@ impl AppView {
                     .text_sm()
                     .text_color(p.fg_muted)
                     .child(if self.search_loading {
-                        "Buscando…"
+                        "Buscandoâ€¦"
                     } else {
                         "Nenhum resultado encontrado"
                     })
@@ -2807,7 +3085,7 @@ impl AppView {
                                     this.search_page = false;
                                     cx.notify();
                                 }))
-                                .child("Voltar às pastas"),
+                                .child("Voltar Ã s pastas"),
                         ),
                 )
                 .child(div().flex().flex_col().gap_2().children(rows))
@@ -2823,7 +3101,7 @@ impl AppView {
                 .justify_center()
                 .text_sm()
                 .text_color(p.fg_muted)
-                .child("Carregando diretório...")
+                .child("Carregando diretÃ³rio...")
                 .into_any_element();
         };
 
@@ -2907,14 +3185,14 @@ impl AppView {
             if date_str.is_empty() {
                 "Folder".into()
             } else {
-                format!("Folder · {date_str}").into()
+                format!("Folder Â· {date_str}").into()
             }
         } else {
             let sz = media::format_size(item.size);
             if date_str.is_empty() {
                 sz.into()
             } else {
-                format!("{sz} · {date_str}").into()
+                format!("{sz} Â· {date_str}").into()
             }
         };
 
@@ -3277,14 +3555,14 @@ impl AppView {
             } else if let Some(err) = &job.error {
                 format!("Erro: {err}")
             } else if job.finished {
-                "Concluído".to_owned()
+                "ConcluÃ­do".to_owned()
             } else if job.pause.load(Ordering::Relaxed) {
                 "Pausado".to_owned()
             } else if job.waiting {
                 "Na fila...".to_owned()
             } else {
                 format!(
-                    "{:.0}% · {}",
+                    "{:.0}% Â· {}",
                     pct * 100.0,
                     downloads::format_speed(job.speed_bps)
                 )
@@ -3441,9 +3719,9 @@ impl AppView {
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(p.fg_bright)
                                     .child(if active_count > 0 {
-                                        format!("Transferências ({active_count})")
+                                        format!("TransferÃªncias ({active_count})")
                                     } else {
-                                        "Transferências".to_owned()
+                                        "TransferÃªncias".to_owned()
                                     }),
                             ),
                     )
@@ -3528,13 +3806,13 @@ impl AppView {
                             .text_sm()
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(p.fg_muted)
-                            .child("Nenhuma transferência"),
+                            .child("Nenhuma transferÃªncia"),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(p.fg_muted)
-                            .child("Clique em um episódio para tocar ou baixar"),
+                            .child("Clique em um episÃ³dio para tocar ou baixar"),
                     )
                     .into_any_element()
             } else {
@@ -3633,7 +3911,7 @@ impl AppView {
                                     .text_lg()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(p.fg_bright)
-                                    .child("Configurações")
+                                    .child("ConfiguraÃ§Ãµes")
                                     .into_any_element(),
                                 ModalKind::About => div()
                                     .flex()
@@ -3680,7 +3958,7 @@ impl AppView {
                                     .text_sm()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(p.fg_bright)
-                                    .child("Créditos:"),
+                                    .child("CrÃ©ditos:"),
                             )
                             .child(
                                 div()
@@ -3693,19 +3971,19 @@ impl AppView {
                                 div()
                                     .text_xs()
                                     .text_color(p.fg)
-                                    .child("Mahakali — Primeira Ideia, Streaming e desenvolvimento das primeiras versões."),
+                                    .child("Mahakali â€” Primeira Ideia, Streaming e desenvolvimento das primeiras versÃµes."),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(p.fg)
-                                    .child("ViniciusXL & ZLKing — Sistema de busca, integração com a JikanAPI e renovação de sessão."),
+                                    .child("ViniciusXL & ZLKing â€” Sistema de busca, integraÃ§Ã£o com a JikanAPI e renovaÃ§Ã£o de sessÃ£o."),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(p.fg)
-                                    .child("KingVegeta — Sistema de Login, Interface e Modo Catálogo."),
+                                    .child("KingVegeta â€” Sistema de Login, Interface e Modo CatÃ¡logo."),
                             )
                             .child(
                                 div()
@@ -3719,7 +3997,7 @@ impl AppView {
                                 div()
                                     .text_xs()
                                     .text_color(p.fg)
-                                    .child("Bryan_ — Cliente nativo em Rust: login Discord, downloads paralelos com retomada, player libmpv embutido e players externos."),
+                                    .child("Bryan_ â€” Cliente nativo em Rust: login Discord, downloads paralelos com retomada, player libmpv embutido e players externos."),
                             )
                             .child(
                                 div()
@@ -3886,7 +4164,7 @@ impl AppView {
                                                     .text_sm()
                                                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                                                     .text_color(p.fg)
-                                                    .child("Downloads simultâneos"),
+                                                    .child("Downloads simultÃ¢neos"),
                                             )
                                             .child(
                                                 div()
@@ -4315,7 +4593,7 @@ impl AppView {
                                                     .text_xs()
                                                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                                                     .text_color(p.fg_muted)
-                                                    .child("Executável do MPV (vazio = PATH)"),
+                                                    .child("ExecutÃ¡vel do MPV (vazio = PATH)"),
                                             )
                                             .child(
                                                 div()
@@ -4346,7 +4624,7 @@ impl AppView {
                                                     .text_xs()
                                                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                                                     .text_color(p.fg_muted)
-                                                    .child("Executável do VLC (vazio = padrão)"),
+                                                    .child("ExecutÃ¡vel do VLC (vazio = padrÃ£o)"),
                                             )
                                             .child(
                                                 div()
@@ -4523,7 +4801,7 @@ impl AppView {
                                         }
                                     }))
                                     .child(icon(AniIcon::ArrowLeft, 13.0, p.fg))
-                                    .child("Página"),
+                                    .child("PÃ¡gina"),
                             )
                             .child(
                                 div()
@@ -4547,7 +4825,7 @@ impl AppView {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.reader_goto(idx + 1, cx);
                                     }))
-                                    .child("Próxima")
+                                    .child("PrÃ³xima")
                                     .child(icon(AniIcon::ArrowRight, 13.0, p.primary_fg)),
                             ),
                     ),
@@ -4573,250 +4851,502 @@ impl AppView {
                         div()
                             .text_sm()
                             .text_color(p.fg_muted)
-                            .child("Carregando página...")
+                            .child("Carregando pÃ¡gina...")
                             .into_any_element()
                     }),
             )
             .into_any_element()
     }
 
-    fn render_player_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_player_overlay(
+        &self,
+        geom: Option<PlayerGeom>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let p = self.palette;
-        let Some(ps) = &self.player else {
+        let (Some(ps), Some(g)) = (&self.player, geom) else {
             return div().into_any_element();
         };
-
+        let white: gpui_kit::Hsla = gpui_kit::rgb(0xffffff).into();
+        let white_dim: gpui_kit::Hsla = gpui_kit::rgba(0xffffffeb).into();
+        let track_bg: gpui_kit::Hsla = gpui_kit::rgb(0x27272a).into();
+        let buffer_bg: gpui_kit::Hsla = gpui_kit::rgb(0x71717a).into();
+        let gray_bbb: gpui_kit::Hsla = gpui_kit::rgb(0xbbbbbb).into();
+        let gray_mid: gpui_kit::Hsla = gpui_kit::rgb(0x71717a).into();
         let skip_info = media::skip_chapter_at(&ps.chapters, ps.duration, ps.time_pos);
-        let has_prev = ps.queue_pos > 0;
         let has_next = ps.queue_pos + 1 < ps.queue.len();
-
-        let segments_total = 40usize;
-        let mut seek_segments = Vec::with_capacity(segments_total);
-        let ratio = if ps.duration > 0.0 {
-            (ps.time_pos / ps.duration).clamp(0.0, 1.0)
+        let frac = if ps.duration > 0.0 {
+            (ps.time_pos / ps.duration).clamp(0.0, 1.0) as f32
         } else {
             0.0
         };
-        let filled_count = (ratio * segments_total as f64).round() as usize;
-        let dur = ps.duration;
-        for idx in 0..segments_total {
-            let filled = idx < filled_count;
-            let target_sec = if dur > 0.0 {
-                ((idx as f64 + 0.5) / segments_total as f64) * dur
-            } else {
-                0.0
-            };
-            seek_segments.push(
+        let cache_frac = if ps.duration <= 0.0 || ps.time_pos + ps.cache_ahead >= ps.duration - 0.5 {
+            0.0
+        } else {
+            ((ps.time_pos + ps.cache_ahead) / ps.duration).clamp(0.0, 1.0) as f32
+        };
+        let vol_open = ps.vol_hover
+            || ps.vol_dragging
+            || ps.vol_at.elapsed() < Duration::from_millis(400);
+        let vol_frac = if ps.muted {
+            0.0
+        } else {
+            (ps.volume / 100.0).clamp(0.0, 1.0) as f32
+        };
+        let vol_cx = g.row_x + 88.0 + 22.0;
+        let vol_panel_x = vol_cx - 22.0;
+        let vol_panel_y = g.row_top - 108.0;
+        let vol_hint_fresh = ps
+            .vol_hint_at
+            .map(|t| t.elapsed() < Duration::from_millis(1600))
+            .unwrap_or(false);
+
+        // Menu da engrenagem (cartÃ£o 320px): linhas por pÃ¡gina, como no player_menu_ui do egui.
+        #[derive(Clone, Copy)]
+        enum MenuAct {
+            Back,
+            Open(PlayerMenu),
+            PickSpeed(f64),
+            PickTrack(&'static str, i64),
+            DisableTrack(&'static str),
+            Prev,
+        }
+        let menu_el: Option<gpui_kit::AnyElement> = ps.menu.map(|menu| {
+            let (mx, my, _mh) = menu_rect_of(&g, menu, &ps.tracks, ps.queue_pos > 0);
+            let make_row = |idx: usize,
+                            act: MenuAct,
+                            label: String,
+                            value: Option<String>,
+                            chevron: bool,
+                            selected: bool,
+                            disabled: bool,
+                            back: bool,
+                            cx: &mut Context<Self>| {
                 div()
-                    .id(("seek-seg", idx))
-                    .flex_1()
-                    .h_full()
+                    .id(("pm", idx))
+                    .h(px(50.0))
+                    .w_full()
+                    .px(px(20.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .cursor_pointer()
-                    .bg(if filled { p.primary } else { p.surface_elevated })
+                    .hover(|s| {
+                        s.bg(if disabled {
+                            gpui_kit::rgba(0xffffff00)
+                        } else {
+                            gpui_kit::rgba(0xffffff0e)
+                        })
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(pl) = &this.player {
-                            pl.mpv.seek_exact(target_sec);
+                        if disabled {
+                            return;
+                        }
+                        match act {
+                            MenuAct::Back => {
+                                if let Some(p2) = &mut this.player {
+                                    p2.menu = Some(PlayerMenu::Main);
+                                }
+                            }
+                            MenuAct::Open(m) => {
+                                if let Some(p2) = &mut this.player {
+                                    p2.menu = Some(m);
+                                }
+                            }
+                            MenuAct::Prev => {
+                                if let Some(p2) = &mut this.player {
+                                    p2.menu = None;
+                                }
+                                this.step_episode_internal(-1);
+                            }
+                            MenuAct::PickSpeed(s) => {
+                                if let Some(p2) = &this.player {
+                                    p2.mpv.set_speed(s);
+                                }
+                                if let Some(p2) = &mut this.player {
+                                    p2.menu = Some(PlayerMenu::Main);
+                                }
+                            }
+                            MenuAct::DisableTrack(kind) => {
+                                if let Some(p2) = &this.player {
+                                    p2.mpv.disable_track(kind);
+                                }
+                                if let Some(p2) = &mut this.player {
+                                    p2.menu = Some(PlayerMenu::Main);
+                                }
+                            }
+                            MenuAct::PickTrack(kind, id) => {
+                                if let Some(p2) = &this.player {
+                                    p2.mpv.set_track(kind, id);
+                                }
+                                if let Some(p2) = &mut this.player {
+                                    p2.menu = Some(PlayerMenu::Main);
+                                }
+                            }
                         }
                         cx.notify();
                     }))
+                    .when(back, |el| {
+                        el.child(icon(AniIcon::ArrowLeft, 16.0, gpui_kit::rgb(0x71717a).into()))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(if disabled { gray_mid } else { white })
+                            .truncate()
+                            .child(label),
+                    )
+                    .when_some(value, |el, v| {
+                        el.child(
+                            div()
+                                .text_sm()
+                                .text_color(gray_bbb)
+                                .child(v),
+                        )
+                    })
+                    .when(chevron, |el| {
+                        el.child(icon(AniIcon::ChevronRight, 16.0, gpui_kit::rgb(0xbbbbbb).into()))
+                    })
+                    .when(selected, |el| el.child(icon(AniIcon::Check, 16.0, p.primary)))
+                    .into_any_element()
+            };
+            let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+            match menu {
+                PlayerMenu::Main => {
+                    let cur = |kind: &str| {
+                        ps.tracks
+                            .iter()
+                            .find(|t| t.kind == kind && t.selected)
+                            .map(|t| t.label())
+                            .unwrap_or_else(|| "Nenhum".to_owned())
+                    };
+                    rows.push(make_row(
+                        0,
+                        MenuAct::Open(PlayerMenu::Audio),
+                        "Ãudio".into(),
+                        Some(cur("audio")),
+                        true,
+                        false,
+                        false,
+                        false,
+                        cx,
+                    ));
+                    rows.push(make_row(
+                        1,
+                        MenuAct::Open(PlayerMenu::Sub),
+                        "Legendas/CC".into(),
+                        Some(cur("sub")),
+                        true,
+                        false,
+                        false,
+                        false,
+                        cx,
+                    ));
+                    rows.push(make_row(
+                        2,
+                        MenuAct::Open(PlayerMenu::Speed),
+                        "Velocidade de reproduÃ§Ã£o".into(),
+                        Some(format!("{}x", ps.speed)),
+                        true,
+                        false,
+                        false,
+                        false,
+                        cx,
+                    ));
+                    if ps.queue_pos > 0 {
+                        rows.push(make_row(
+                            3,
+                            MenuAct::Prev,
+                            "EpisÃ³dio anterior".into(),
+                            None,
+                            false,
+                            false,
+                            false,
+                            false,
+                            cx,
+                        ));
+                    }
+                }
+                PlayerMenu::Audio | PlayerMenu::Sub => {
+                    let kind = if menu == PlayerMenu::Audio { "audio" } else { "sub" };
+                    rows.push(make_row(
+                        0,
+                        MenuAct::Back,
+                        if kind == "audio" {
+                            "Ãudio".into()
+                        } else {
+                            "Legendas/CC".into()
+                        },
+                        None,
+                        false,
+                        false,
+                        false,
+                        true,
+                        cx,
+                    ));
+                    let mut idx = 1usize;
+                    if kind == "sub" {
+                        let sel = !ps.tracks.iter().any(|t| t.kind == "sub" && t.selected);
+                        rows.push(make_row(
+                            idx,
+                            MenuAct::DisableTrack("sub"),
+                            "Desativadas".into(),
+                            None,
+                            false,
+                            sel,
+                            false,
+                            false,
+                            cx,
+                        ));
+                        idx += 1;
+                    }
+                    for t in ps.tracks.iter().filter(|t| t.kind == kind) {
+                        rows.push(make_row(
+                            idx,
+                            MenuAct::PickTrack(kind, t.id),
+                            t.label(),
+                            None,
+                            false,
+                            t.selected,
+                            false,
+                            false,
+                            cx,
+                        ));
+                        idx += 1;
+                    }
+                    if rows.len() == 1 {
+                        rows.push(make_row(
+                            1,
+                            MenuAct::Back,
+                            "Nenhuma faixa disponÃ­vel".into(),
+                            None,
+                            false,
+                            false,
+                            true,
+                            false,
+                            cx,
+                        ));
+                    }
+                }
+                PlayerMenu::Speed => {
+                    rows.push(make_row(
+                        0,
+                        MenuAct::Back,
+                        "Velocidade".into(),
+                        None,
+                        false,
+                        false,
+                        false,
+                        true,
+                        cx,
+                    ));
+                    for (i, s) in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].iter().enumerate() {
+                        rows.push(make_row(
+                            1 + i,
+                            MenuAct::PickSpeed(*s),
+                            format!("{s}x"),
+                            None,
+                            false,
+                            (ps.speed - s).abs() < 0.01,
+                            false,
+                            false,
+                            cx,
+                        ));
+                    }
+                }
+            }
+            div()
+                .absolute()
+                .left(px(mx))
+                .top(px(my))
+                .w(px(320.0))
+                .rounded_lg()
+                .bg(gpui_kit::rgb(0x121215))
+                .border_1()
+                .border_color(gpui_kit::rgb(0x27272a))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .children(rows)
+                .into_any_element()
+        });
+
+        // DegradÃªs do topo (tÃ­tulo) e da barra: faixas de alfa decrescente/crescente.
+        let top_h = 92.0f32.min(g.video_h * 0.45);
+        let mut top_strips: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (i, a) in [0xaa_u32, 0x80, 0x55, 0x2a].iter().enumerate() {
+            top_strips.push(
+                div()
+                    .absolute()
+                    .left(px(g.video_x))
+                    .top(px(g.video_y + top_h * i as f32 / 4.0))
+                    .w(px(g.video_w))
+                    .h(px(top_h / 4.0 + 1.0))
+                    .bg(gpui_kit::rgba((*a) << 24))
                     .into_any_element(),
             );
         }
-
-        let mut audio_rows = Vec::new();
-        let mut sub_rows = Vec::new();
-        for (i, tr) in ps.tracks.iter().enumerate() {
-            let tid = tr.id;
-            let kind = tr.kind.clone();
-            let selected = tr.selected;
-            let row = div()
-                .id(("track-row", i))
-                .px_3()
-                .py(px(6.0))
-                .rounded_lg()
-                .cursor_pointer()
-                .bg(if selected {
-                    p.primary_soft
-                } else {
-                    p.surface_elevated
-                })
-                .border_1()
-                .border_color(if selected { p.primary } else { p.border })
-                .text_xs()
-                .text_color(if selected { p.primary } else { p.fg })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(pl) = &this.player {
-                        pl.mpv.set_track(&kind, tid);
-                    }
-                    cx.notify();
-                }))
-                .child(tr.label())
-                .into_any_element();
-            if tr.kind == "audio" {
-                audio_rows.push(row);
-            } else {
-                sub_rows.push(row);
-            }
+        let mut bot_strips: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (i, a) in [0x00_u32, 0x2a, 0x55, 0x80, 0xaa, 0xd2, 0xff].iter().enumerate() {
+            bot_strips.push(
+                div()
+                    .absolute()
+                    .left(px(g.video_x))
+                    .top(px(g.bar_top + 116.0 * i as f32 / 7.0))
+                    .w(px(g.video_w))
+                    .h(px(116.0 / 7.0 + 1.0))
+                    .bg(gpui_kit::rgba((*a) << 24))
+                    .into_any_element(),
+            );
         }
 
         div()
             .id("player-root")
             .track_focus(&self.player_focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                this.handle_player_key(ev, cx);
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                this.handle_player_key(ev, window, cx);
             }))
+            .on_key_up(cx.listener(|this, ev: &KeyUpEvent, _, _| {
+                if matches!(ev.keystroke.key.as_str(), "up" | "down") {
+                    if let Some(p2) = &mut this.player {
+                        p2.vol_keys.pressed_at = None;
+                    }
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                let mut seek_to: Option<f64> = None;
+                let mut vol_to: Option<f64> = None;
+                let mut changed = false;
+                if let Some(p2) = &mut this.player {
+                    p2.last_mouse = Instant::now();
+                    changed = true;
+                    if p2.seeking || p2.vol_dragging {
+                        let g2 = player_geom_of(
+                            window.viewport_size().width / px(1.0),
+                            window.viewport_size().height / px(1.0),
+                            p2.fullscreen,
+                        );
+                        if p2.seeking {
+                            let ratio = (((ev.position.x / px(1.0)) - g2.track_x)
+                                / g2.track_w.max(1.0))
+                            .clamp(0.0, 1.0);
+                            p2.seek_hover = Some(ratio);
+                            seek_to = Some(ratio as f64 * p2.duration);
+                        }
+                        if p2.vol_dragging {
+                            vol_to = Some(volume_from_y(ev.position.y / px(1.0), &g2));
+                        }
+                    }
+                }
+                if let Some(t) = seek_to {
+                    if let Some(p2) = &this.player {
+                        p2.mpv.seek(t);
+                    }
+                }
+                if let Some(v) = vol_to {
+                    this.apply_player_volume(v);
+                }
+                if changed {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    let Some(p2) = &this.player else {
+                        return;
+                    };
+                    if p2.menu.is_some() {
+                        let g2 = player_geom_of(
+                            window.viewport_size().width / px(1.0),
+                            window.viewport_size().height / px(1.0),
+                            p2.fullscreen,
+                        );
+                        let (mx, my, mh) =
+                            menu_rect_of(&g2, p2.menu.unwrap(), &p2.tracks, p2.queue_pos > 0);
+                        let (x, y) = (ev.position.x / px(1.0), ev.position.y / px(1.0));
+                        let in_card = x >= mx && x <= mx + 320.0 && y >= my && y <= my + mh;
+                        let in_gear = x >= g2.gear_x
+                            && x <= g2.gear_x + 44.0
+                            && y >= g2.row_top
+                            && y <= g2.row_top + 44.0;
+                        if !in_card && !in_gear {
+                            if let Some(p3) = &mut this.player {
+                                p3.menu = None;
+                            }
+                            cx.notify();
+                        }
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    let mut seek_end: Option<f64> = None;
+                    if let Some(p2) = &mut this.player {
+                        if p2.seeking {
+                            let g2 = player_geom_of(
+                                window.viewport_size().width / px(1.0),
+                                window.viewport_size().height / px(1.0),
+                                p2.fullscreen,
+                            );
+                            let ratio =
+                                (((ev.position.x / px(1.0)) - g2.track_x) / g2.track_w.max(1.0))
+                                    .clamp(0.0, 1.0);
+                            seek_end = Some(ratio as f64 * p2.duration);
+                            p2.seeking = false;
+                        }
+                        p2.vol_dragging = false;
+                    }
+                    if let Some(t) = seek_end {
+                        if let Some(p2) = &this.player {
+                            p2.mpv.seek_exact(t);
+                        }
+                        cx.notify();
+                    }
+                }),
+            )
             .absolute()
             .inset_0()
-            .bg(p.bg)
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_3()
+            .bg(if ps.fullscreen {
+                gpui_kit::rgb(0x000000)
+            } else {
+                gpui_kit::rgba(0x000000b3)
+            })
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .id("player-back")
-                                    .px_3()
-                                    .py(px(6.0))
-                                    .rounded_lg()
-                                    .bg(p.surface)
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .hover(|s| s.border_color(p.primary))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .text_xs()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(p.fg)
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_player(cx)))
-                                    .child(icon(AniIcon::ArrowLeft, 14.0, p.fg))
-                                    .child("Voltar ao acervo"),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(p.fg_bright)
-                                    .truncate()
-                                    .child(ps.title.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .when(has_prev, |el| {
-                                el.child(
-                                    div()
-                                        .id("ep-prev")
-                                        .px_3()
-                                        .py(px(6.0))
-                                        .rounded_lg()
-                                        .bg(p.surface)
-                                        .border_1()
-                                        .border_color(p.border)
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .text_xs()
-                                        .text_color(p.fg)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.step_episode_internal(-1);
-                                            cx.notify();
-                                        }))
-                                        .child(icon(AniIcon::SkipBack, 13.0, p.fg))
-                                        .child("Anterior"),
-                                )
-                            })
-                            .when(has_next, |el| {
-                                el.child(
-                                    div()
-                                        .id("ep-next")
-                                        .px_3()
-                                        .py(px(6.0))
-                                        .rounded_lg()
-                                        .bg(p.surface)
-                                        .border_1()
-                                        .border_color(p.border)
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .text_xs()
-                                        .text_color(p.fg)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.step_episode_internal(1);
-                                            cx.notify();
-                                        }))
-                                        .child("Próximo")
-                                        .child(icon(AniIcon::SkipForward, 13.0, p.fg)),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .id("tracks-toggle")
-                                    .px_3()
-                                    .py(px(6.0))
-                                    .rounded_lg()
-                                    .bg(if ps.show_tracks {
-                                        p.primary_soft
-                                    } else {
-                                        p.surface
-                                    })
-                                    .border_1()
-                                    .border_color(if ps.show_tracks {
-                                        p.primary
-                                    } else {
-                                        p.border
-                                    })
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .text_color(if ps.show_tracks { p.primary } else { p.fg })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(pl) = &mut this.player {
-                                            pl.show_tracks = !pl.show_tracks;
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child("Áudio / Legendas"),
-                            ),
-                    ),
+                    .absolute()
+                    .left(px(g.card_x))
+                    .top(px(g.card_y))
+                    .w(px(g.card_w))
+                    .h(px(g.card_h))
+                    .rounded_2xl()
+                    .bg(gpui_kit::rgb(0x000000)),
             )
             .child(
                 div()
                     .id("video-stage")
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .rounded_2xl()
+                    .absolute()
+                    .left(px(g.video_x))
+                    .top(px(g.video_y))
+                    .w(px(g.video_w))
+                    .h(px(g.video_h))
                     .overflow_hidden()
-                    .bg(rgb(0x000000))
-                    .border_1()
-                    .border_color(p.border)
+                    .rounded_2xl()
+                    .bg(gpui_kit::rgb(0x000000))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.player_focus.focus(window, cx);
-                        if let Some(pl) = &this.player {
-                            pl.mpv.toggle_pause();
+                        if let Some(p2) = &this.player {
+                            if p2.fullscreen {
+                                p2.mpv.toggle_pause();
+                            }
                         }
                         cx.notify();
                     }))
@@ -4828,319 +5358,569 @@ impl AppView {
                     } else {
                         div()
                             .text_sm()
-                            .text_color(p.fg_muted)
+                            .text_color(white_dim)
                             .child(if ps.is_audio {
-                                "Reproduzindo áudio..."
+                                "Reproduzindo Ã¡udio..."
                             } else {
-                                "Carregando vídeo..."
+                                "Carregando vÃ­deo..."
                             })
                             .into_any_element()
-                    })
-                    .when_some(skip_info, |el, (kind, target)| {
-                        let label = match kind {
-                            media::SkipKind::Opening => "Pular Abertura",
-                            media::SkipKind::Ending => "Pular Encerramento",
-                        };
-                        el.child(
-                            div()
-                                .id("skip-op-ed")
-                                .absolute()
-                                .bottom_5()
-                                .right_5()
-                                .px_4()
-                                .py_2()
-                                .rounded_full()
-                                .bg(p.primary)
-                                .hover(|s| s.bg(p.primary_hover))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .text_xs()
-                                .font_weight(gpui_kit::FontWeight::BOLD)
-                                .text_color(p.primary_fg)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    if let Some(pl) = &this.player {
-                                        pl.mpv.seek_exact(target);
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(label)
-                                .child(icon(AniIcon::SkipForward, 13.0, p.primary_fg)),
-                        )
                     }),
             )
-            .when(ps.show_tracks, |el| {
-                el.child(
-                    div()
-                        .p_4()
-                        .rounded_xl()
-                        .bg(p.surface)
-                        .border_1()
-                        .border_color(p.border)
-                        .flex()
-                        .gap_6()
-                        .flex_wrap()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui_kit::FontWeight::BOLD)
-                                        .text_color(p.fg_muted)
-                                        .child("ÁUDIO"),
-                                )
-                                .child(div().flex().gap_2().flex_wrap().children(audio_rows)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui_kit::FontWeight::BOLD)
-                                        .text_color(p.fg_muted)
-                                        .child("LEGENDAS"),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .flex_wrap()
-                                        .child(
-                                            div()
-                                                .id("sub-off")
-                                                .px_3()
-                                                .py(px(6.0))
-                                                .rounded_lg()
-                                                .cursor_pointer()
-                                                .bg(p.surface_elevated)
-                                                .border_1()
-                                                .border_color(p.border)
-                                                .text_xs()
-                                                .text_color(p.fg_muted)
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    if let Some(pl) = &this.player {
-                                                        pl.mpv.disable_track("sub");
-                                                    }
-                                                    cx.notify();
-                                                }))
-                                                .child("Desligada"),
-                                        )
-                                        .children(sub_rows),
-                                ),
-                        ),
-                )
-            })
-            .child(
-                div()
-                    .p_3()
-                    .rounded_xl()
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.border)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+            .when(ps.controls_visible, |el| {
+                el.children(top_strips)
                     .child(
                         div()
-                            .h(px(8.0))
-                            .w_full()
+                            .absolute()
+                            .left(px(g.video_x + 20.0))
+                            .top(px(g.video_y + 16.0))
+                            .right(px(g.win_w - (g.video_x + g.video_w) + 20.0))
+                            .text_base()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(white)
+                            .truncate()
+                            .child(ps.title.clone()),
+                    )
+                    .when_some(ps.error.clone(), |el, err| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(0.0))
+                                .right(px(0.0))
+                                .top(px(g.video_y + 56.0))
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .h(px(26.0))
+                                        .px_3()
+                                        .rounded_full()
+                                        .bg(gpui_kit::rgba(0x000000c8))
+                                        .flex()
+                                        .items_center()
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .text_color(p.destructive)
+                                        .child(err),
+                                ),
+                        )
+                    })
+                    .children(bot_strips)
+                    .child(
+                        div()
+                            .id("pl-play")
+                            .absolute()
+                            .left(px(g.row_x))
+                            .top(px(g.row_top))
+                            .w(px(44.0))
+                            .h(px(44.0))
                             .rounded_full()
-                            .overflow_hidden()
                             .flex()
-                            .children(seek_segments),
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(gpui_kit::rgba(0xffffff1a)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(p2) = &this.player {
+                                    p2.mpv.toggle_pause();
+                                }
+                                cx.notify();
+                            }))
+                            .child(icon(
+                                if ps.paused { AniIcon::Play } else { AniIcon::Pause },
+                                20.0,
+                                white_dim,
+                            )),
                     )
                     .child(
                         div()
+                            .id("pl-next")
+                            .absolute()
+                            .left(px(g.row_x + 44.0))
+                            .top(px(g.row_top))
+                            .w(px(44.0))
+                            .h(px(44.0))
+                            .rounded_full()
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .gap_3()
+                            .justify_center()
+                            .cursor_pointer()
+                            .opacity(if has_next { 1.0 } else { 0.35 })
+                            .hover(|s| s.bg(gpui_kit::rgba(0xffffff1a)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(p2) = &this.player {
+                                    if p2.queue_pos + 1 < p2.queue.len() {
+                                        this.step_episode_internal(1);
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                            .child(icon(AniIcon::SkipForward, 22.0, white_dim)),
+                    )
+                    .child(
+                        div()
+                            .id("pl-volume-btn")
+                            .absolute()
+                            .left(px(g.row_x + 88.0))
+                            .top(px(g.row_top))
+                            .w(px(44.0))
+                            .h(px(44.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(gpui_kit::rgba(0xffffff1a)))
+                            .on_hover(cx.listener(|this, hovered: &bool, _, _| {
+                                if let Some(p2) = &mut this.player {
+                                    p2.vol_hover = *hovered;
+                                    p2.vol_at = Instant::now();
+                                }
+                            }))
+                            .on_mouse_move(cx.listener(|this, _, _, _| {
+                                if let Some(p2) = &mut this.player {
+                                    p2.vol_at = Instant::now();
+                                }
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(p2) = &this.player {
+                                    p2.mpv.toggle_mute();
+                                }
+                                cx.notify();
+                            }))
+                            .child(icon(
+                                if ps.muted { AniIcon::VolumeX } else { AniIcon::Volume },
+                                22.0,
+                                white_dim,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("pl-back10")
+                            .absolute()
+                            .left(px(g.row_x + 132.0))
+                            .top(px(g.row_top))
+                            .w(px(44.0))
+                            .h(px(44.0))
+                            .rounded_full()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(gpui_kit::rgba(0xffffff1a)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(p2) = &this.player {
+                                    p2.mpv.skip(-10.0);
+                                }
+                                cx.notify();
+                            }))
+                            .child(icon(AniIcon::SkipBack, 20.0, white_dim))
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .id("play-pause-btn")
-                                            .px_3()
-                                            .py(px(5.0))
-                                            .rounded_lg()
-                                            .bg(p.primary)
-                                            .hover(|s| s.bg(p.primary_hover))
-                                            .cursor_pointer()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .text_xs()
-                                            .font_weight(gpui_kit::FontWeight::BOLD)
-                                            .text_color(p.primary_fg)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Some(pl) = &this.player {
-                                                    pl.mpv.toggle_pause();
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child(icon(
-                                                if ps.paused {
-                                                    AniIcon::Play
-                                                } else {
-                                                    AniIcon::Pause
-                                                },
-                                                13.0,
-                                                p.primary_fg,
-                                            ))
-                                            .child(if ps.paused { "Tocar" } else { "Pausar" }),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("skip-back-10")
-                                            .px_2()
-                                            .py(px(5.0))
-                                            .rounded_lg()
-                                            .bg(p.surface_elevated)
-                                            .cursor_pointer()
-                                            .text_xs()
-                                            .text_color(p.fg)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Some(pl) = &this.player {
-                                                    pl.mpv.skip(-10.0);
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child("-10s"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("skip-fwd-10")
-                                            .px_2()
-                                            .py(px(5.0))
-                                            .rounded_lg()
-                                            .bg(p.surface_elevated)
-                                            .cursor_pointer()
-                                            .text_xs()
-                                            .text_color(p.fg)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Some(pl) = &this.player {
-                                                    pl.mpv.skip(10.0);
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child("+10s"),
-                                    )
-                                    .child(
-                                        div()
-                                            .ml_2()
-                                            .text_xs()
-                                            .text_color(p.fg_muted)
-                                            .child(format!(
-                                                "{} / {}",
-                                                format_time(ps.time_pos),
-                                                format_time(ps.duration)
-                                            )),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .id("vol-mute")
-                                            .w(px(28.0))
-                                            .h(px(28.0))
-                                            .rounded_lg()
-                                            .bg(p.surface_elevated)
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Some(pl) = &this.player {
-                                                    pl.mpv.toggle_mute();
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child(icon(
-                                                if ps.muted {
-                                                    AniIcon::VolumeX
-                                                } else {
-                                                    AniIcon::Volume
-                                                },
-                                                14.0,
-                                                p.fg,
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("vol-down")
-                                            .px_2()
-                                            .py(px(5.0))
-                                            .rounded_lg()
-                                            .bg(p.surface_elevated)
-                                            .cursor_pointer()
-                                            .text_xs()
-                                            .text_color(p.fg)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                let saved = if let Some(pl) = &mut this.player {
-                                                    let v = (pl.volume - 10.0).clamp(0.0, 100.0);
-                                                    pl.mpv.set_volume(v);
-                                                    pl.volume = v;
-                                                    Some((v, pl.is_audio))
-                                                } else {
-                                                    None
-                                                };
-                                                if let Some((v, is_audio)) = saved {
-                                                    this.save_player_volume(v, is_audio);
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child("-"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.fg_muted)
-                                            .child(format!("{:.0}%", ps.volume)),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("vol-up")
-                                            .px_2()
-                                            .py(px(5.0))
-                                            .rounded_lg()
-                                            .bg(p.surface_elevated)
-                                            .cursor_pointer()
-                                            .text_xs()
-                                            .text_color(p.fg)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                let saved = if let Some(pl) = &mut this.player {
-                                                    let v = (pl.volume + 10.0).clamp(0.0, 100.0);
-                                                    pl.mpv.set_volume(v);
-                                                    pl.volume = v;
-                                                    Some((v, pl.is_audio))
-                                                } else {
-                                                    None
-                                                };
-                                                if let Some((v, is_audio)) = saved {
-                                                    this.save_player_volume(v, is_audio);
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child("+"),
-                                    ),
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .text_color(white_dim)
+                                    .child("10"),
                             ),
-                    ),
-            )
+                    )
+                    .child(
+                        div()
+                            .id("pl-fwd10")
+                            .absolute()
+                            .left(px(g.row_x + 176.0))
+                            .top(px(g.row_top))
+                            .w(px(44.0))
+                            .h(px(44.0))
+                            .rounded_full()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(gpui_kit::rgba(0xffffff1a)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(p2) = &this.player {
+                                    p2.mpv.skip(10.0);
+                                }
+                                cx.notify();
+                            }))
+                            .child(icon(AniIcon::SkipForward, 20.0, white_dim))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .text_color(white_dim)
+                                    .child("10"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("pl-fs")
+                            .absolute()
+                            .left(px(g.row_x + g.row_w - 44.0))
+                            .top(px(g.row_top))
+                            .w(px(44.0))
+                            .h(px(44.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(gpui_kit::rgba(0xffffff1a)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.flip_player_fullscreen(window, cx);
+                            }))
+                            .child(icon(
+                                if ps.fullscreen {
+                                    AniIcon::Minimize
+                                } else {
+                                    AniIcon::Maximize
+                                },
+                                20.0,
+                                white_dim,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("pl-gear")
+                            .absolute()
+                            .left(px(g.row_x + g.row_w - 88.0))
+                            .top(px(g.row_top))
+                            .w(px(44.0))
+                            .h(px(44.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .bg(if ps.menu.is_some() {
+                                gpui_kit::rgba(0xffffff1a)
+                            } else {
+                                gpui_kit::rgba(0xffffff00)
+                            })
+                            .hover(|s| s.bg(gpui_kit::rgba(0xffffff1a)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(p2) = &mut this.player {
+                                    p2.menu = match p2.menu {
+                                        Some(PlayerMenu::Main) => None,
+                                        _ => Some(PlayerMenu::Main),
+                                    };
+                                    p2.last_mouse = Instant::now();
+                                }
+                                cx.notify();
+                            }))
+                            .child(icon(AniIcon::Settings, 20.0, white_dim)),
+                    )
+                    .child(
+                        div()
+                            .id("pl-close")
+                            .absolute()
+                            .left(px(g.row_x + g.row_w - 132.0))
+                            .top(px(g.row_top))
+                            .w(px(44.0))
+                            .h(px(44.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(gpui_kit::rgba(0xffffff1a)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                if this.player.as_ref().map(|p2| p2.fullscreen).unwrap_or(false) {
+                                    this.flip_player_fullscreen(window, cx);
+                                }
+                                this.close_player(cx);
+                            }))
+                            .child(icon(AniIcon::X, 20.0, white_dim)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(g.time_l_x))
+                            .top(px(g.row_top + 55.5))
+                            .w(px(100.0))
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(white)
+                            .child(format_time(ps.time_pos)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(g.time_r_x))
+                            .top(px(g.row_top + 55.5))
+                            .w(px(100.0))
+                            .flex()
+                            .justify_end()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .text_color(white)
+                            .child(format_time(ps.duration)),
+                    )
+                    .child(
+                        div()
+                            .id("pl-track")
+                            .absolute()
+                            .left(px(g.track_x))
+                            .top(px(g.track_y - 10.0))
+                            .w(px(g.track_w))
+                            .h(px(24.0))
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let gg = g;
+                                    move |this, ev: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        if let Some(p2) = &mut this.player {
+                                            let ratio = (((ev.position.x / px(1.0)) - gg.track_x)
+                                                / gg.track_w.max(1.0))
+                                            .clamp(0.0, 1.0);
+                                            p2.seeking = true;
+                                            p2.seek_hover = Some(ratio);
+                                            p2.last_mouse = Instant::now();
+                                            p2.mpv.seek(ratio as f64 * p2.duration);
+                                        }
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .on_mouse_move(cx.listener({
+                                let gg = g;
+                                move |this, ev: &MouseMoveEvent, _, _| {
+                                    if let Some(p2) = &mut this.player {
+                                        let ratio = (((ev.position.x / px(1.0)) - gg.track_x)
+                                            / gg.track_w.max(1.0))
+                                        .clamp(0.0, 1.0);
+                                        p2.seek_hover = Some(ratio);
+                                    }
+                                }
+                            }))
+                            .on_hover(cx.listener(|this, hovered: &bool, _, _| {
+                                if !*hovered {
+                                    if let Some(p2) = &mut this.player {
+                                        if !p2.seeking {
+                                            p2.seek_hover = None;
+                                        }
+                                    }
+                                }
+                            }))
+                            .child(
+                                div()
+                                    .relative()
+                                    .w_full()
+                                    .h(px(if ps.seek_hover.is_some() { 6.0 } else { 4.0 }))
+                                    .rounded_full()
+                                    .bg(track_bg)
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left(px(0.0))
+                                            .top(px(0.0))
+                                            .h_full()
+                                            .w(px(frac * g.track_w))
+                                            .rounded_full()
+                                            .bg(p.primary),
+                                    )
+                                    .when(cache_frac > frac, |el| {
+                                        el.child(
+                                            div()
+                                                .absolute()
+                                                .left(px(frac * g.track_w))
+                                                .top(px(0.0))
+                                                .h_full()
+                                                .w(px((cache_frac - frac) * g.track_w))
+                                                .rounded_full()
+                                                .bg(buffer_bg),
+                                        )
+                                    })
+                                    .when(ps.seek_hover.is_some(), |el| {
+                                        el.child(
+                                            div()
+                                                .absolute()
+                                                .left(px(frac * g.track_w - 7.0))
+                                                .top(px(if ps.seek_hover.is_some() { -5.0 } else { -5.0 }))
+                                                .w(px(14.0))
+                                                .h(px(14.0))
+                                                .rounded_full()
+                                                .bg(p.primary)
+                                                .border_2()
+                                                .border_color(gpui_kit::rgb(0x000000)),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .when_some(ps.seek_hover, |el, ratio| {
+                        let hx = g.track_x + ratio * g.track_w;
+                        let cx_pos = hx.clamp(
+                            g.track_x + 34.0,
+                            (g.track_x + g.track_w - 34.0).max(g.track_x + 34.0),
+                        );
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(cx_pos - 26.0))
+                                .top(px(g.track_y - 38.0))
+                                .w(px(52.0))
+                                .h(px(22.0))
+                                .rounded_full()
+                                .bg(gpui_kit::rgba(0x000000d2))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(white)
+                                .child(format_time(ratio as f64 * ps.duration)),
+                        )
+                    })
+                    .when(vol_open, |el| {
+                        el.child(
+                            div()
+                                .id("pl-vol-popup")
+                                .absolute()
+                                .left(px(vol_panel_x))
+                                .top(px(vol_panel_y))
+                                .w(px(44.0))
+                                .h(px(100.0))
+                                .rounded_lg()
+                                .bg(gpui_kit::rgba(0x000000d7))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_hover(cx.listener(|this, hovered: &bool, _, _| {
+                                    if let Some(p2) = &mut this.player {
+                                        p2.vol_hover = *hovered;
+                                        p2.vol_at = Instant::now();
+                                    }
+                                }))
+                                .on_mouse_move(cx.listener(|this, _, _, _| {
+                                    if let Some(p2) = &mut this.player {
+                                        p2.vol_at = Instant::now();
+                                    }
+                                }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener({
+                                        let gg = g;
+                                        move |this, ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            if let Some(p2) = &mut this.player {
+                                                p2.vol_dragging = true;
+                                            }
+                                            let v = volume_from_y(ev.position.y / px(1.0), &gg);
+                                            this.apply_player_volume(v);
+                                        }
+                                    }),
+                                )
+                                .child(
+                                    div()
+                                        .relative()
+                                        .w(px(4.0))
+                                        .h(px(76.0))
+                                        .rounded_full()
+                                        .bg(track_bg)
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(px(0.0))
+                                                .bottom(px(0.0))
+                                                .w_full()
+                                                .h(px(vol_frac * 76.0))
+                                                .rounded_full()
+                                                .bg(p.primary),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(px(16.0))
+                                        .top(px(82.0 - vol_frac * 76.0))
+                                        .w(px(12.0))
+                                        .h(px(12.0))
+                                        .rounded_full()
+                                        .bg(white),
+                                ),
+                        )
+                    })
+                    .when(vol_hint_fresh, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(vol_cx - 30.0))
+                                .top(px(if vol_open {
+                                    vol_panel_y - 30.0
+                                } else {
+                                    g.row_top - 30.0
+                                }))
+                                .w(px(60.0))
+                                .h(px(22.0))
+                                .rounded_md()
+                                .bg(gpui_kit::rgba(0x000000d7))
+                                .border_1()
+                                .border_color(gpui_kit::rgb(0x27272a))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::BOLD)
+                                .text_color(white)
+                                .child(format!("{:.0}%", ps.volume.clamp(0.0, 100.0))),
+                        )
+                    })
+                    .when_some(skip_info, |el, (kind, target)| {
+                        let label = match kind {
+                            media::SkipKind::Opening => "Pular abertura",
+                            media::SkipKind::Ending => "Pular encerramento",
+                        };
+                        el.child(
+                            div()
+                                .id("pl-skip-chapter")
+                                .absolute()
+                                .right(px(g.win_w - (g.video_x + g.video_w) + 20.0))
+                                .top(px(g.bar_top - 40.0))
+                                .h(px(28.0))
+                                .px_3()
+                                .rounded_md()
+                                .bg(gpui_kit::rgb(0x121215))
+                                .border_1()
+                                .border_color(gpui_kit::rgb(0x27272a))
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(gpui_kit::rgb(0x1f1f24)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(p2) = &this.player {
+                                        p2.mpv.seek_exact(target);
+                                    }
+                                    if let Some(p2) = &mut this.player {
+                                        p2.last_mouse = Instant::now();
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::BOLD)
+                                        .text_color(white)
+                                        .child(label),
+                                ),
+                        )
+                    })
+                    .when_some(menu_el, |el, menu| el.child(menu))
+            })
             .into_any_element()
     }
     fn open_playlist_item(&mut self, pl_id: u64, pos: usize, cx: &mut Context<Self>) {
@@ -5194,7 +5974,21 @@ impl AppView {
                     queue_pos: pos,
                     chapters: Vec::new(),
                     tracks: Vec::new(),
-                    show_tracks: false,
+                    menu: None,
+                    speed: 1.0,
+                    cache_ahead: 0.0,
+                    seeking: false,
+                    seek_hover: None,
+                    vol_hover: false,
+                    vol_dragging: false,
+                    vol_at: Instant::now(),
+                    vol_hint_at: None,
+                    vol_keys: VolumeKeys::default(),
+                    last_mouse: Instant::now(),
+                    controls_visible: true,
+                    error: None,
+                    fullscreen: false,
+                    sub_pos_applied: 100.0,
                     time_pos: 0.0,
                     duration: 0.0,
                     paused: false,
@@ -5220,7 +6014,7 @@ impl AppView {
                 .p_4()
                 .text_xs()
                 .text_color(p.fg_muted)
-                .child("Playlist não encontrada.")
+                .child("Playlist nÃ£o encontrada.")
                 .into_any_element();
         };
         let name = pl.name.clone();
@@ -5412,7 +6206,7 @@ impl AppView {
                     .border_color(p.border)
                     .text_xs()
                     .text_color(p.fg_muted)
-                    .child("Playlist vazia. Clique com o botão direito em qualquer arquivo para adicionar.")
+                    .child("Playlist vazia. Clique com o botÃ£o direito em qualquer arquivo para adicionar.")
                     .into_any_element()
             } else {
                 div()
@@ -5597,7 +6391,7 @@ impl AppView {
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::BOLD)
                             .text_color(p.fg_muted)
-                            .child("ADICIONAR À PLAYLIST")
+                            .child("ADICIONAR Ã€ PLAYLIST")
                             .into_any_element(),
                     );
                     for (idx, pl) in self.playlists.playlists.iter().take(6).enumerate() {
@@ -5702,11 +6496,37 @@ impl Render for AppView {
                         .update(cx, |s, cx| s.set_value(q, window, cx));
                     self.run_search(cx);
                 }
+                Some("player") => {
+                    if let Some(first) = self.playlists.playlists.first() {
+                        let pid = first.id;
+                        self.open_playlist_item(pid, 0, cx);
+                    }
+                }
                 _ => {}
             }
         }
+        let win_w = window.viewport_size().width / px(1.0);
+        let win_h = window.viewport_size().height / px(1.0);
+        let player_geom = self
+            .player
+            .as_ref()
+            .map(|ps| player_geom_of(win_w, win_h, ps.fullscreen));
+        if let (Some(ps), Some(g)) = (&mut self.player, &player_geom) {
+            let wanted = if ps.controls_visible {
+                sub_pos_for(g.video_h)
+            } else {
+                100.0
+            };
+            if (wanted - ps.sub_pos_applied).abs() > 0.01 {
+                ps.sub_pos_applied = wanted;
+                ps.mpv.set_sub_pos(wanted);
+            }
+        }
         if let Some(ps) = &mut self.player {
-            if let Some(next_frame) = ps.mpv.render_frame(1280, 720) {
+            let (fw, fh) = player_geom
+                .map(|g| (g.video_w as u32, g.video_h as u32))
+                .unwrap_or((1280, 720));
+            if let Some(next_frame) = ps.mpv.render_frame(fw, fh) {
                 if let Some(prev) = ps.frame.replace(next_frame) {
                     let _ = window.drop_image(prev);
                 }
@@ -5840,7 +6660,7 @@ impl Render for AppView {
                                         .child(if self.show_transfers {
                                             "Ocultar fila"
                                         } else {
-                                            "Transferências"
+                                            "TransferÃªncias"
                                         }),
                                 )
                                 .child(
@@ -5945,7 +6765,7 @@ impl Render for AppView {
                                             cx.notify();
                                         }))
                                         .child(icon(AniIcon::Settings, 13.0, p.fg))
-                                        .child("Configurações"),
+                                        .child("ConfiguraÃ§Ãµes"),
                                 )
                                 .child(
                                     div()
@@ -6000,7 +6820,7 @@ impl Render for AppView {
                 el.child(self.render_ctx_menu(menu, cx))
             })
             .when(self.player.is_some(), |el| {
-                el.child(self.render_player_overlay(cx))
+                el.child(self.render_player_overlay(player_geom, cx))
             })
             .when(self.reader.is_some(), |el| {
                 el.child(self.render_reader_overlay(cx))
