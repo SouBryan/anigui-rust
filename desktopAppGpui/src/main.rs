@@ -356,6 +356,15 @@ struct AppView {
     search_page: bool,
     search_loading: bool,
     search_hits: Vec<catalog::Entry>,
+    draft_theme: ThemeMode,
+    draft_player: String,
+    draft_discord: bool,
+    draft_threads: u32,
+    draft_concurrency: u32,
+    settings_dir_input: Entity<InputState>,
+    settings_mpv_input: Entity<InputState>,
+    settings_vlc_input: Entity<InputState>,
+    settings_error: Option<String>,
     favorites: Vec<String>,
     playlists: playlist::Store,
     catalog: Vec<catalog::Entry>,
@@ -399,6 +408,9 @@ impl AppView {
         let playlists = playlist::load();
 
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Buscar pastas..."));
+        let settings_dir_input = cx.new(|cx| InputState::new(window, cx).placeholder(""));
+        let settings_mpv_input = cx.new(|cx| InputState::new(window, cx).placeholder(""));
+        let settings_vlc_input = cx.new(|cx| InputState::new(window, cx).placeholder(""));
         let sub = cx.subscribe_in(&search_input, window, {
             let search_input = search_input.clone();
             move |this, _, ev: &InputEvent, _window, cx| match ev {
@@ -452,6 +464,15 @@ impl AppView {
             search_page: false,
             search_loading: false,
             search_hits: Vec::new(),
+            draft_theme: ThemeMode::Dark,
+            draft_player: String::new(),
+            draft_discord: true,
+            draft_threads: 1,
+            draft_concurrency: 2,
+            settings_dir_input,
+            settings_mpv_input,
+            settings_vlc_input,
+            settings_error: None,
             favorites,
             playlists,
             catalog: cached_catalog,
@@ -1079,11 +1100,6 @@ impl AppView {
             format!("Já está na playlist: {name}")
         });
         cx.notify();
-    }
-
-    fn cycle_theme(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
-        let next = self.palette.mode.next();
-        self.set_theme(next, window, cx);
     }
 
     fn set_theme(&mut self, mode: ThemeMode, window: Option<&mut Window>, cx: &mut Context<Self>) {
@@ -1916,23 +1932,7 @@ impl AppView {
                                 ),
                         )
                     })
-                    .when(!is_ready, |el| {
-                        el.child(
-                            div()
-                                .id("theme-toggle-pre")
-                                .px_3()
-                                .py(px(6.0))
-                                .rounded_lg()
-                                .bg(p.surface_elevated)
-                                .border_1()
-                                .border_color(p.border)
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(p.fg)
-                                .on_click(cx.listener(|this, _, _, cx| this.cycle_theme(None, cx)))
-                                .child(p.mode.label()),
-                        )
-                    }),
+
             )
     }
 
@@ -3557,48 +3557,26 @@ impl AppView {
             })
     }
 
+    fn sync_settings_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft_theme = self.palette.mode;
+        self.draft_player = self.settings.player.clone();
+        self.draft_discord = self.settings.discord_presence;
+        self.draft_threads = self.settings.threads;
+        self.draft_concurrency = self.settings.concurrency;
+        self.settings_error = None;
+        let dir = self.settings.download_dir.clone();
+        let mpv = self.settings.mpv_path.clone();
+        let vlc = self.settings.vlc_path.clone();
+        self.settings_dir_input
+            .update(cx, |s, cx| s.set_value(dir, window, cx));
+        self.settings_mpv_input
+            .update(cx, |s, cx| s.set_value(mpv, window, cx));
+        self.settings_vlc_input
+            .update(cx, |s, cx| s.set_value(vlc, window, cx));
+    }
+
     fn render_modal(&self, kind: ModalKind, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let theme_btn = |id: &'static str, mode: ThemeMode, cx: &mut Context<Self>| {
-            let active = p.mode == mode;
-            div()
-                .id(id)
-                .px_3()
-                .py(px(6.0))
-                .rounded_lg()
-                .cursor_pointer()
-                .bg(if active { p.primary } else { p.surface_elevated })
-                .border_1()
-                .border_color(if active { p.primary } else { p.border })
-                .text_xs()
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_color(if active { p.primary_fg } else { p.fg })
-                .on_click(cx.listener(move |this, _, _, cx| this.set_theme(mode, None, cx)))
-                .child(mode.label())
-        };
-        let player_btn =
-            |id: &'static str, key: &'static str, label: &'static str, cx: &mut Context<Self>| {
-                let active = self.settings.player.eq_ignore_ascii_case(key);
-                div()
-                    .id(id)
-                    .px_3()
-                    .py(px(6.0))
-                    .rounded_lg()
-                    .cursor_pointer()
-                    .bg(if active { p.primary } else { p.surface_elevated })
-                    .border_1()
-                    .border_color(if active { p.primary } else { p.border })
-                    .text_xs()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(if active { p.primary_fg } else { p.fg })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings.player = key.to_owned();
-                        let _ = settings::save(&this.settings);
-                        cx.notify();
-                    }))
-                    .child(label)
-            };
-
         div()
             .id("modal-backdrop")
             .absolute()
@@ -3629,30 +3607,22 @@ impl AppView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(
-                                div()
+                            .child(match kind {
+                                ModalKind::Settings => div()
+                                    .text_lg()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .text_color(p.fg_bright)
+                                    .child("Configurações")
+                                    .into_any_element(),
+                                ModalKind::About => div()
                                     .flex()
                                     .items_center()
-                                    .gap_2()
-                                    .child(icon(
-                                        match kind {
-                                            ModalKind::Settings => AniIcon::Settings,
-                                            ModalKind::About => AniIcon::Info,
-                                        },
-                                        18.0,
-                                        p.primary,
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_lg()
-                                            .font_weight(gpui_kit::FontWeight::BOLD)
-                                            .text_color(p.fg_bright)
-                                            .child(match kind {
-                                                ModalKind::Settings => "Configurações",
-                                                ModalKind::About => "Sobre o AniGUI",
-                                            }),
-                                    ),
-                            )
+                                    .text_xl()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .child(div().text_color(p.fg_bright).child("Ani"))
+                                    .child(div().text_color(p.primary).child("GUI"))
+                                    .into_any_element(),
+                            })
                             .child(
                                 div()
                                     .id("close-modal")
@@ -3675,29 +3645,97 @@ impl AppView {
                         ModalKind::About => div()
                             .flex()
                             .flex_col()
-                            .gap_3()
+                            .gap_2()
                             .child(
                                 div()
-                                    .p_4()
-                                    .rounded_xl()
-                                    .bg(p.bg)
-                                    .border_1()
-                                    .border_color(p.border)
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(p.fg_muted)
+                                    .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                            )
+                            .child(
+                                div()
+                                    .mt_2()
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .text_color(p.fg_bright)
+                                    .child("Créditos:"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .text_color(p.primary)
+                                    .child("AniGUI Legado:"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.fg)
+                                    .child("Mahakali — Primeira Ideia, Streaming e desenvolvimento das primeiras versões."),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.fg)
+                                    .child("ViniciusXL & ZLKing — Sistema de busca, integração com a JikanAPI e renovação de sessão."),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.fg)
+                                    .child("KingVegeta — Sistema de Login, Interface e Modo Catálogo."),
+                            )
+                            .child(
+                                div()
+                                    .mt_2()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .text_color(p.primary)
+                                    .child("AniGUI Rust:"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.fg)
+                                    .child("Bryan_ — Cliente nativo em Rust: login Discord, downloads paralelos com retomada, player libmpv embutido e players externos."),
+                            )
+                            .child(
+                                div()
+                                    .mt_3()
                                     .flex()
-                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
                                     .gap_1()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(p.fg_muted)
+                                    .child("Anitsu Cloud feito com")
+                                    .child(icon(AniIcon::Heart, 12.0, p.primary))
+                                    .child("por Skap"),
+                            )
+                            .child(
+                                div()
+                                    .mt_4()
+                                    .flex()
+                                    .justify_end()
                                     .child(
                                         div()
+                                            .id("about-close")
+                                            .px_5()
+                                            .py(px(8.0))
+                                            .rounded_lg()
+                                            .bg(p.primary)
+                                            .hover(|s| s.bg(p.primary_hover))
+                                            .cursor_pointer()
                                             .text_sm()
-                                            .font_weight(gpui_kit::FontWeight::BOLD)
-                                            .text_color(p.fg_bright)
-                                            .child("AniGUI Desktop (GPUI) · v0.7.0-dev.3"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.fg_muted)
-                                            .child("Cliente desktop para acervo Anitsu com player libmpv embutido, leitor .cbz, downloads paralelos e Discord Rich Presence."),
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(p.primary_fg)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.modal = None;
+                                                cx.notify();
+                                            }))
+                                            .child("Fechar"),
                                     ),
                             )
                             .into_any_element(),
@@ -3712,18 +3750,189 @@ impl AppView {
                                     .gap_2()
                                     .child(
                                         div()
-                                            .text_xs()
-                                            .font_weight(gpui_kit::FontWeight::BOLD)
-                                            .text_color(p.fg_muted)
-                                            .child("TEMA"),
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .text_color(p.fg)
+                                            .child("Destino dos downloads"),
                                     )
                                     .child(
                                         div()
+                                            .h(px(36.0))
+                                            .px_2()
+                                            .rounded_lg()
+                                            .bg(p.surface_elevated)
+                                            .border_1()
+                                            .border_color(p.border)
                                             .flex()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(Input::new(&self.settings_dir_input)),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
                                             .gap_2()
-                                            .child(theme_btn("st-dark", ThemeMode::Dark, cx))
-                                            .child(theme_btn("st-light", ThemeMode::Light, cx))
-                                            .child(theme_btn("st-twice", ThemeMode::Twice, cx)),
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(p.fg)
+                                                    .child("Threads por arquivo"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .h(px(36.0))
+                                                    .px_2()
+                                                    .rounded_lg()
+                                                    .bg(p.surface_elevated)
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .text_color(p.fg)
+                                                            .child(format!("{}", self.draft_threads)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .gap_1()
+                                                            .child(
+                                                                div()
+                                                                    .id("st-th-minus")
+                                                                    .w(px(28.0))
+                                                                    .h(px(28.0))
+                                                                    .rounded_md()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .cursor_pointer()
+                                                                    .hover(|s| s.bg(p.surface_hover))
+                                                                    .text_sm()
+                                                                    .text_color(p.fg)
+                                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                                        this.draft_threads =
+                                                                            this.draft_threads.saturating_sub(1).max(1);
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("-"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id("st-th-plus")
+                                                                    .w(px(28.0))
+                                                                    .h(px(28.0))
+                                                                    .rounded_md()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .cursor_pointer()
+                                                                    .hover(|s| s.bg(p.surface_hover))
+                                                                    .text_sm()
+                                                                    .text_color(p.fg)
+                                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                                        this.draft_threads =
+                                                                            (this.draft_threads + 1).min(4);
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("+"),
+                                                            ),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(p.fg)
+                                                    .child("Downloads simultâneos"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .h(px(36.0))
+                                                    .px_2()
+                                                    .rounded_lg()
+                                                    .bg(p.surface_elevated)
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .text_color(p.fg)
+                                                            .child(format!(
+                                                                "{}",
+                                                                self.draft_concurrency
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .gap_1()
+                                                            .child(
+                                                                div()
+                                                                    .id("st-cc-minus")
+                                                                    .w(px(28.0))
+                                                                    .h(px(28.0))
+                                                                    .rounded_md()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .cursor_pointer()
+                                                                    .hover(|s| s.bg(p.surface_hover))
+                                                                    .text_sm()
+                                                                    .text_color(p.fg)
+                                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                                        this.draft_concurrency =
+                                                                            this.draft_concurrency.saturating_sub(1).max(1);
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("-"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id("st-cc-plus")
+                                                                    .w(px(28.0))
+                                                                    .h(px(28.0))
+                                                                    .rounded_md()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .cursor_pointer()
+                                                                    .hover(|s| s.bg(p.surface_hover))
+                                                                    .text_sm()
+                                                                    .text_color(p.fg)
+                                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                                        this.draft_concurrency =
+                                                                            (this.draft_concurrency + 1).min(4);
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("+"),
+                                                            ),
+                                                    ),
+                                            ),
                                     ),
                             )
                             .child(
@@ -3733,44 +3942,10 @@ impl AppView {
                                     .gap_2()
                                     .child(
                                         div()
-                                            .text_xs()
-                                            .font_weight(gpui_kit::FontWeight::BOLD)
-                                            .text_color(p.fg_muted)
-                                            .child("PLAYER"),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap_2()
-                                            .flex_wrap()
-                                            .child(player_btn(
-                                                "pl-emb",
-                                                "embedded",
-                                                "Embutido (libmpv)",
-                                                cx,
-                                            ))
-                                            .child(player_btn("pl-mpv", "mpv", "MPV Externo", cx))
-                                            .child(player_btn("pl-vlc", "vlc", "VLC Externo", cx)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .p_3()
-                                    .rounded_lg()
-                                    .bg(p.bg)
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .child(
-                                        div()
-                                            .text_xs()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
                                             .text_color(p.fg)
-                                            .child(format!(
-                                                "Threads: {} · Concorrência: {}",
-                                                self.settings.threads, self.settings.concurrency
-                                            )),
+                                            .child("Tema"),
                                     )
                                     .child(
                                         div()
@@ -3778,89 +3953,463 @@ impl AppView {
                                             .gap_2()
                                             .child(
                                                 div()
-                                                    .id("th-minus")
-                                                    .px_2()
-                                                    .py(px(2.0))
-                                                    .rounded_md()
-                                                    .bg(p.surface_elevated)
+                                                    .id("st-theme-dark")
+                                                    .flex_1()
+                                                    .h(px(34.0))
+                                                    .rounded_lg()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
                                                     .cursor_pointer()
-                                                    .text_xs()
-                                                    .text_color(p.fg)
+                                                    .bg(if self.draft_theme == ThemeMode::Dark {
+                                                        p.primary
+                                                    } else {
+                                                        p.surface_elevated
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if self.draft_theme == ThemeMode::Dark {
+                                                        p.primary
+                                                    } else {
+                                                        p.border
+                                                    })
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(if self.draft_theme == ThemeMode::Dark {
+                                                        p.primary_fg
+                                                    } else {
+                                                        p.fg
+                                                    })
                                                     .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.settings.threads =
-                                                            this.settings.threads.saturating_sub(1).max(1);
-                                                        let _ = settings::save(&this.settings);
+                                                        this.draft_theme = ThemeMode::Dark;
                                                         cx.notify();
                                                     }))
-                                                    .child("-"),
+                                                    .child("Escuro"),
                                             )
                                             .child(
                                                 div()
-                                                    .id("th-plus")
-                                                    .px_2()
-                                                    .py(px(2.0))
-                                                    .rounded_md()
-                                                    .bg(p.surface_elevated)
+                                                    .id("st-theme-light")
+                                                    .flex_1()
+                                                    .h(px(34.0))
+                                                    .rounded_lg()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
                                                     .cursor_pointer()
-                                                    .text_xs()
-                                                    .text_color(p.fg)
+                                                    .bg(if self.draft_theme == ThemeMode::Light {
+                                                        p.primary
+                                                    } else {
+                                                        p.surface_elevated
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if self.draft_theme == ThemeMode::Light {
+                                                        p.primary
+                                                    } else {
+                                                        p.border
+                                                    })
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(if self.draft_theme == ThemeMode::Light {
+                                                        p.primary_fg
+                                                    } else {
+                                                        p.fg
+                                                    })
                                                     .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.settings.threads =
-                                                            (this.settings.threads + 1).min(8);
-                                                        let _ = settings::save(&this.settings);
+                                                        this.draft_theme = ThemeMode::Light;
                                                         cx.notify();
                                                     }))
-                                                    .child("+"),
+                                                    .child("Claro"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("st-theme-twice")
+                                                    .flex_1()
+                                                    .h(px(34.0))
+                                                    .rounded_lg()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .bg(if self.draft_theme == ThemeMode::Twice {
+                                                        p.primary
+                                                    } else {
+                                                        p.surface_elevated
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if self.draft_theme == ThemeMode::Twice {
+                                                        p.primary
+                                                    } else {
+                                                        p.border
+                                                    })
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(if self.draft_theme == ThemeMode::Twice {
+                                                        p.primary_fg
+                                                    } else {
+                                                        p.fg
+                                                    })
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.draft_theme = ThemeMode::Twice;
+                                                        cx.notify();
+                                                    }))
+                                                    .child("TWICE"),
                                             ),
                                     ),
                             )
                             .child(
                                 div()
-                                    .id("discord-rpc-toggle")
-                                    .px_3()
-                                    .py(px(8.0))
-                                    .rounded_lg()
-                                    .cursor_pointer()
-                                    .bg(if self.settings.discord_presence {
-                                        p.primary_soft
-                                    } else {
-                                        p.surface_elevated
-                                    })
-                                    .border_1()
-                                    .border_color(if self.settings.discord_presence {
-                                        p.primary
-                                    } else {
-                                        p.border
-                                    })
-                                    .text_xs()
-                                    .text_color(if self.settings.discord_presence {
-                                        p.primary
-                                    } else {
-                                        p.fg_muted
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.settings.discord_presence =
-                                            !this.settings.discord_presence;
-                                        let _ = settings::save(&this.settings);
-                                        this.sync_presence();
-                                        cx.notify();
-                                    }))
-                                    .child(if self.settings.discord_presence {
-                                        "Discord Rich Presence: Ativo"
-                                    } else {
-                                        "Discord Rich Presence: Desligado"
-                                    }),
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .text_color(p.fg)
+                                            .child("Discord Rich Presence"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .id("st-disc-on")
+                                                    .flex_1()
+                                                    .h(px(34.0))
+                                                    .rounded_lg()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .bg(if self.draft_discord {
+                                                        p.primary
+                                                    } else {
+                                                        p.surface_elevated
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if self.draft_discord {
+                                                        p.primary
+                                                    } else {
+                                                        p.border
+                                                    })
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(if self.draft_discord {
+                                                        p.primary_fg
+                                                    } else {
+                                                        p.fg
+                                                    })
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.draft_discord = true;
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Ligado"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("st-disc-off")
+                                                    .flex_1()
+                                                    .h(px(34.0))
+                                                    .rounded_lg()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .bg(if !self.draft_discord {
+                                                        p.primary
+                                                    } else {
+                                                        p.surface_elevated
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if !self.draft_discord {
+                                                        p.primary
+                                                    } else {
+                                                        p.border
+                                                    })
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(if !self.draft_discord {
+                                                        p.primary_fg
+                                                    } else {
+                                                        p.fg
+                                                    })
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.draft_discord = false;
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Desligado"),
+                                            ),
+                                    ),
                             )
                             .child(
                                 div()
-                                    .p_3()
-                                    .rounded_lg()
-                                    .bg(p.bg)
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .text_xs()
-                                    .text_color(p.fg_muted)
-                                    .child(format!("Downloads: {}", self.settings.download_dir)),
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .text_color(p.fg)
+                                            .child("Player"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .id("st-pl-emb")
+                                                    .flex_1()
+                                                    .h(px(34.0))
+                                                    .rounded_lg()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .bg(
+                                                        if self.draft_player.eq_ignore_ascii_case("embedded") {
+                                                            p.primary
+                                                        } else {
+                                                            p.surface_elevated
+                                                        },
+                                                    )
+                                                    .border_1()
+                                                    .border_color(
+                                                        if self.draft_player.eq_ignore_ascii_case("embedded") {
+                                                            p.primary
+                                                        } else {
+                                                            p.border
+                                                        },
+                                                    )
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(
+                                                        if self.draft_player.eq_ignore_ascii_case("embedded") {
+                                                            p.primary_fg
+                                                        } else {
+                                                            p.fg
+                                                        },
+                                                    )
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.draft_player = "embedded".to_owned();
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Embutido"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("st-pl-mpv")
+                                                    .flex_1()
+                                                    .h(px(34.0))
+                                                    .rounded_lg()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .bg(
+                                                        if self.draft_player.eq_ignore_ascii_case("mpv") {
+                                                            p.primary
+                                                        } else {
+                                                            p.surface_elevated
+                                                        },
+                                                    )
+                                                    .border_1()
+                                                    .border_color(
+                                                        if self.draft_player.eq_ignore_ascii_case("mpv") {
+                                                            p.primary
+                                                        } else {
+                                                            p.border
+                                                        },
+                                                    )
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(
+                                                        if self.draft_player.eq_ignore_ascii_case("mpv") {
+                                                            p.primary_fg
+                                                        } else {
+                                                            p.fg
+                                                        },
+                                                    )
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.draft_player = "mpv".to_owned();
+                                                        cx.notify();
+                                                    }))
+                                                    .child("MPV externo"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("st-pl-vlc")
+                                                    .flex_1()
+                                                    .h(px(34.0))
+                                                    .rounded_lg()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .bg(
+                                                        if self.draft_player.eq_ignore_ascii_case("vlc") {
+                                                            p.primary
+                                                        } else {
+                                                        p.surface_elevated
+                                                        },
+                                                    )
+                                                    .border_1()
+                                                    .border_color(
+                                                        if self.draft_player.eq_ignore_ascii_case("vlc") {
+                                                            p.primary
+                                                        } else {
+                                                            p.border
+                                                        },
+                                                    )
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(
+                                                        if self.draft_player.eq_ignore_ascii_case("vlc") {
+                                                            p.primary_fg
+                                                        } else {
+                                                            p.fg
+                                                        },
+                                                    )
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.draft_player = "vlc".to_owned();
+                                                        cx.notify();
+                                                    }))
+                                                    .child("VLC"),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(p.fg_muted)
+                                                    .child("Executável do MPV (vazio = PATH)"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .h(px(36.0))
+                                                    .px_2()
+                                                    .rounded_lg()
+                                                    .bg(p.surface_elevated)
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .flex()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .child(Input::new(&self.settings_mpv_input)),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(p.fg_muted)
+                                                    .child("Executável do VLC (vazio = padrão)"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .h(px(36.0))
+                                                    .px_2()
+                                                    .rounded_lg()
+                                                    .bg(p.surface_elevated)
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .flex()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .child(Input::new(&self.settings_vlc_input)),
+                                                    ),
+                                            ),
+                                    ),
+                            )
+                            .when_some(self.settings_error.clone(), |el, err| {
+                                el.child(div().text_xs().text_color(p.destructive).child(err))
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .id("settings-cancel")
+                                            .px_4()
+                                            .py(px(7.0))
+                                            .rounded_lg()
+                                            .bg(p.surface_elevated)
+                                            .border_1()
+                                            .border_color(p.border)
+                                            .cursor_pointer()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .text_color(p.fg)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.modal = None;
+                                                cx.notify();
+                                            }))
+                                            .child("Cancelar"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("settings-save")
+                                            .px_4()
+                                            .py(px(7.0))
+                                            .rounded_lg()
+                                            .bg(p.primary)
+                                            .hover(|s| s.bg(p.primary_hover))
+                                            .cursor_pointer()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(p.primary_fg)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.settings.download_dir =
+                                                    this.settings_dir_input.read(cx).value().to_string();
+                                                this.settings.mpv_path =
+                                                    this.settings_mpv_input.read(cx).value().to_string();
+                                                this.settings.vlc_path =
+                                                    this.settings_vlc_input.read(cx).value().to_string();
+                                                this.settings.threads = this.draft_threads;
+                                                this.settings.concurrency = this.draft_concurrency;
+                                                this.settings.player = this.draft_player.clone();
+                                                this.settings.discord_presence = this.draft_discord;
+                                                match settings::save(&this.settings) {
+                                                    Ok(()) => {
+                                                        this.settings_error = None;
+                                                        this.set_theme(this.draft_theme, None, cx);
+                                                        this.sync_presence();
+                                                        this.modal = None;
+                                                    }
+                                                    Err(e) => this.settings_error = Some(e),
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child("Salvar"),
+                                    ),
                             )
                             .into_any_element(),
                     }),
@@ -5330,21 +5879,6 @@ impl Render for AppView {
                                 .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                                 .child(
                                     div()
-                                        .id("menu-theme")
-                                        .px_3()
-                                        .py(px(7.0))
-                                        .rounded_lg()
-                                        .hover(|s| s.bg(p.surface_hover))
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(p.fg)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.cycle_theme(None, cx);
-                                        }))
-                                        .child(format!("Tema: {}", p.mode.label())),
-                                )
-                                .child(
-                                    div()
                                         .id("menu-settings")
                                         .px_3()
                                         .py(px(7.0))
@@ -5356,12 +5890,13 @@ impl Render for AppView {
                                         .gap_2()
                                         .text_xs()
                                         .text_color(p.fg)
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                        .on_click(cx.listener(|this, _, window, cx| {
                                             this.show_user_menu = false;
+                                            this.sync_settings_draft(window, cx);
                                             this.modal = Some(ModalKind::Settings);
                                             cx.notify();
                                         }))
-                                        .child(icon(AniIcon::Settings, 13.0, p.fg_muted))
+                                        .child(icon(AniIcon::Settings, 13.0, p.fg))
                                         .child("Configurações"),
                                 )
                                 .child(
@@ -5382,7 +5917,7 @@ impl Render for AppView {
                                             this.modal = Some(ModalKind::About);
                                             cx.notify();
                                         }))
-                                        .child(icon(AniIcon::Info, 13.0, p.fg_muted))
+                                        .child(icon(AniIcon::Info, 13.0, p.fg))
                                         .child("Sobre"),
                                 )
                                 .child(div().h(px(1.0)).bg(p.border))
@@ -5394,6 +5929,9 @@ impl Render for AppView {
                                         .rounded_lg()
                                         .hover(|s| s.bg(p.primary_soft))
                                         .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
                                         .text_xs()
                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .text_color(p.primary)
@@ -5401,7 +5939,8 @@ impl Render for AppView {
                                             this.show_user_menu = false;
                                             this.logout(cx);
                                         }))
-                                        .child("Sair"),
+                                        .child(icon(AniIcon::ArrowLeft, 13.0, p.primary))
+                                        .child("Logout"),
                                 ),
                         ),
                 )
