@@ -1,9 +1,10 @@
-//! AniGUI Desktop (GPUI Kit) â€” v0.7.0-dev.3
+//! AniGUI Desktop (GPUI Kit) — v0.7.0-dev.3
 //! Layout 1:1 com o AniGUI desktop (`browser_panel` + `transfer_panel`),
-//! Ã­cones SVG Lucide (`gpui-kit-assets`), `Input` nativo (`gpui-component`),
+//! ícones SVG Lucide (`gpui-kit-assets`), `Input` nativo (`gpui-component`),
 //! paleta 1:1 de DESIGN.md (Anitsu Dark/Light) e DESIGN-TWICESTANS.md (Twice Stans).
 
 #![cfg_attr(all(not(debug_assertions), not(test)), windows_subsystem = "windows")]
+#![allow(dead_code)] // módulos compartilhados com o desktopApp via #[path]: cada binário usa um subconjunto
 
 #[path = "../../desktopApp/src/anitsu.rs"]
 mod anitsu;
@@ -171,7 +172,7 @@ enum Msg {
 
 fn client_for(session: &mut Value) -> Result<anitsu::Client, String> {
     if auth::needs_refresh(session, auth::now()) {
-        let refreshed = auth::refresh(session).map_err(|e| format!("SessÃ£o expirada: {e}"))?;
+        let refreshed = auth::refresh(session).map_err(|e| format!("Sessão expirada: {e}"))?;
         *session = auth::merge_refresh(session, refreshed);
         let json = serde_json::to_string(session).map_err(|e| e.to_string())?;
         let _ = vault::save(&json);
@@ -205,7 +206,7 @@ fn session_display_name(session: &Value) -> String {
     "Conta".to_owned()
 }
 
-/// Nome de exibiÃ§Ã£o do Discord (`global_name`), nÃ£o o `@`.
+/// Nome de exibição do Discord (`global_name`), não o `@`.
 fn fetch_discord_name(session: &Value) -> Option<String> {
     let token = session["provider_token"].as_str()?;
     let http = reqwest::blocking::Client::builder()
@@ -245,10 +246,10 @@ fn stream_url_for(remote: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
-/// Fonte do player embutido: com sessÃ£o, a mÃ­dia remota vai pelo proxy local
-/// (`external::start_proxy`) porque o libmpv empacotado nÃ£o tem CA store no
-/// Windows e HTTPS direto morre em erro SSL (DOCS Â§4.5). O `Stream` devolvido
-/// precisa viver enquanto o player existir â€” ele vai para dentro do `MpvPlayer`.
+/// Fonte do player embutido: com sessão, a mídia remota vai pelo proxy local
+/// (`external::start_proxy`) porque o libmpv empacotado não tem CA store no
+/// Windows e HTTPS direto morre em erro SSL (DOCS §4.5). O `Stream` devolvido
+/// precisa viver enquanto o player existir — ele vai para dentro do `MpvPlayer`.
 fn player_source(
     remote: &str,
     cookie: Option<&str>,
@@ -677,8 +678,8 @@ impl AppView {
 
         view.spawn_restore();
         Self::start_poller(cx);
-        // Modo smoke (sÃ³ com ANIGUI_SCREENSHOT): forÃ§a o estado pedido via env e
-        // sai depois da espera â€” a captura Ã© externa (PrintWindow/CopyFromScreen).
+        // Modo smoke (só com ANIGUI_SCREENSHOT): força o estado pedido via env e
+        // sai depois da espera — a captura é externa (PrintWindow/CopyFromScreen).
         if std::env::var_os("ANIGUI_SCREENSHOT").is_some() {
             let wait_ms: u64 = std::env::var("ANIGUI_SHOT_WAIT_MS")
                 .ok()
@@ -790,7 +791,7 @@ impl AppView {
                                 }
                             }
                             self.show_transfers = true;
-                            self.status_toast = Some(format!("Adicionados {count} arquivos de {folder_name} Ã  fila"));
+                            self.status_toast = Some(format!("Adicionados {count} arquivos de {folder_name} à fila"));
                         }
                         Msg::LoggedOut => {
                             self.session = None;
@@ -821,7 +822,7 @@ impl AppView {
                                     self.sync_presence();
                                 }
                                 _ => {
-                                    // Vazio ou fora do ar: o catÃ¡logo local cobre a consulta (como no egui).
+                                    // Vazio ou fora do ar: o catálogo local cobre a consulta (como no egui).
                                     let q = self.search_query.clone();
                                     self.search_hits = catalog::search(&self.catalog, &q)
                                         .into_iter()
@@ -839,7 +840,7 @@ impl AppView {
                         }
                         Msg::CatalogFailed(err) => {
                             self.catalog_busy = false;
-                            self.status_toast = Some(format!("CatÃ¡logo: {err}"));
+                            self.status_toast = Some(format!("Catálogo: {err}"));
                         }
                         Msg::CoverReady { id, image, weight } => {
                             if let Some(img) = image {
@@ -994,7 +995,7 @@ impl AppView {
                         }
                         Err(e) => {
                             let _ = tx.send(Msg::SessionExpired(format!(
-                                "SessÃ£o recusada pela nuvem: {e}"
+                                "Sessão recusada pela nuvem: {e}"
                             )));
                         }
                     },
@@ -1003,7 +1004,7 @@ impl AppView {
                     }
                 },
                 Err(e) => {
-                    let _ = tx.send(Msg::SessionExpired(format!("Cofre invÃ¡lido: {e}")));
+                    let _ = tx.send(Msg::SessionExpired(format!("Cofre inválido: {e}")));
                 }
             },
             Ok(None) => {
@@ -1211,7 +1212,7 @@ impl AppView {
         }
         self.search_page = true;
         self.search_dirty_at = None;
-        // Se o popover jÃ¡ buscou esta consulta, nÃ£o repete a chamada.
+        // Se o popover já buscou esta consulta, não repete a chamada.
         if self.search_results.is_none() && self.search_hits.is_empty() && !self.search_loading {
             self.run_search(cx);
         } else {
@@ -1231,9 +1232,9 @@ impl AppView {
             .unwrap_or(false);
         if added {
             self.show_transfers = true;
-            self.status_toast = Some(format!("Adicionado Ã  fila: {}", file.name));
+            self.status_toast = Some(format!("Adicionado à fila: {}", file.name));
         } else {
-            self.status_toast = Some(format!("JÃ¡ estÃ¡ na fila: {}", file.name));
+            self.status_toast = Some(format!("Já está na fila: {}", file.name));
         }
         cx.notify();
     }
@@ -1284,9 +1285,9 @@ impl AppView {
         );
         let _ = playlist::save(&self.playlists);
         self.status_toast = Some(if added > 0 {
-            format!("Adicionado Ã  playlist: {name}")
+            format!("Adicionado à playlist: {name}")
         } else {
-            format!("JÃ¡ estÃ¡ na playlist: {name}")
+            format!("Já está na playlist: {name}")
         });
         cx.notify();
     }
@@ -1464,7 +1465,7 @@ impl AppView {
         };
         let remote = media::join_path(&self.current_path, &file.name);
         let title = file.name.clone();
-        self.status_toast = Some(format!("Abrindo mangÃ¡: {}...", title));
+        self.status_toast = Some(format!("Abrindo mangá: {}...", title));
         cx.notify();
 
         let tx = self.tx.clone();
@@ -1509,7 +1510,7 @@ impl AppView {
                 },
                 Ok(_) => {
                     let _ = tx.send(Msg::ReaderFailed(
-                        "Nenhuma pÃ¡gina encontrada no .cbz".into(),
+                        "Nenhuma página encontrada no .cbz".into(),
                     ));
                 }
                 Err(e) => {
@@ -2171,7 +2172,7 @@ impl AppView {
                                     this.sync_presence();
                                     cx.notify();
                                 }))
-                                .child("CatÃ¡logo"),
+                                .child("Catálogo"),
                         )
                         .child(
                             div()
@@ -2366,7 +2367,7 @@ impl AppView {
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::BOLD)
                             .text_color(p.fg_muted)
-                            .child("DIRETÃ“RIOS"),
+                            .child("DIRETÓRIOS"),
                     )
                     .child(
                         div()
@@ -2504,14 +2505,14 @@ impl AppView {
         let p = self.palette;
         let (title, subtitle, show_login, err_text) = match &self.phase {
             Phase::Loading => (
-                "Restaurando sessÃ£o...",
+                "Restaurando sessão...",
                 "Verificando credenciais salvas no cofre do sistema.",
                 false,
                 None,
             ),
             Phase::LoggingIn => (
                 "Aguardando Discord...",
-                "Conclua a autorizaÃ§Ã£o no navegador que acabou de abrir.",
+                "Conclua a autorização no navegador que acabou de abrir.",
                 false,
                 None,
             ),
@@ -2522,8 +2523,8 @@ impl AppView {
                 None,
             ),
             Phase::Error(msg) => (
-                "NÃ£o foi possÃ­vel conectar",
-                "VocÃª pode tentar entrar novamente pelo Discord.",
+                "Não foi possível conectar",
+                "Você pode tentar entrar novamente pelo Discord.",
                 true,
                 Some(msg.clone()),
             ),
@@ -2604,7 +2605,7 @@ impl AppView {
                 .justify_center()
                 .text_sm()
                 .text_color(p.fg_muted)
-                .child("Carregando catÃ¡logo e capas...")
+                .child("Carregando catálogo e capas...")
                 .into_any_element();
         }
 
@@ -2723,7 +2724,7 @@ impl AppView {
                     .text_sm()
                     .font_weight(gpui_kit::FontWeight::BOLD)
                     .text_color(p.fg_bright)
-                    .child(format!("CatÃ¡logo ({} sÃ©ries)", self.catalog.len())),
+                    .child(format!("Catálogo ({} séries)", self.catalog.len())),
             )
             .child(div().flex().flex_wrap().gap_3().children(cards))
             .into_any_element()
@@ -2734,14 +2735,14 @@ impl AppView {
             return None;
         }
         let p = self.palette;
-        // (nome, caminho, rÃ³tulo, Ã© pasta) â€” servidor primeiro, catÃ¡logo sÃ³ no fallback.
+        // (nome, caminho, rótulo, é pasta) — servidor primeiro, catálogo só no fallback.
         let mut rows: Vec<(String, String, String, bool)> = Vec::new();
         if !self.search_hits.is_empty() {
             rows = self
                 .search_hits
                 .iter()
                 .take(6)
-                .map(|e| (e.name.clone(), e.folder(), "catÃ¡logo".to_owned(), true))
+                .map(|e| (e.name.clone(), e.folder(), "catálogo".to_owned(), true))
                 .collect();
         } else if let Some(results) = &self.search_results {
             let (matched, others) = split_hits(&results.results, self.search_query.trim());
@@ -2750,8 +2751,8 @@ impl AppView {
                 .chain(others.iter())
                 .take(6)
                 .map(|r| {
-                    // O servidor rotula a pasta pelo tipo (anime/manga/...), nÃ£o "directory":
-                    // quem decide pasta vs arquivo Ã© a extensÃ£o do caminho.
+                    // O servidor rotula a pasta pelo tipo (anime/manga/...), não "directory":
+                    // quem decide pasta vs arquivo é a extensão do caminho.
                     let name = r.path.rsplit('/').next().unwrap_or(&r.path);
                     let is_dir = !media::is_downloadable(name);
                     (r.name.clone(), r.path.clone(), r.kind.clone(), is_dir)
@@ -2831,7 +2832,7 @@ impl AppView {
             .gap_1();
         Some(if row_els.is_empty() {
             let msg = if self.search_loading {
-                "Buscandoâ€¦"
+                "Buscando…"
             } else {
                 "Nenhum resultado. Enter abre a busca completa."
             };
@@ -2878,7 +2879,7 @@ impl AppView {
                                     .text_xs()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(p.fg_muted)
-                                    .child("catÃ¡logo"),
+                                    .child("catálogo"),
                             )
                             .child(
                                 div()
@@ -2904,7 +2905,7 @@ impl AppView {
                             .into_any_element(),
                     );
                 }
-                format!("{} no catÃ¡logo local para \"{}\"", self.search_hits.len(), q)
+                format!("{} no catálogo local para \"{}\"", self.search_hits.len(), q)
             } else if let Some(search) = &self.search_results {
                 let (matched, others) = split_hits(&search.results, &q);
                 let split = matched.len();
@@ -2924,7 +2925,7 @@ impl AppView {
                                 .text_xs()
                                 .font_weight(gpui_kit::FontWeight::BOLD)
                                 .text_color(p.fg_muted)
-                                .child("Outros resultados (por aproximaÃ§Ã£o)")
+                                .child("Outros resultados (por aproximação)")
                                 .into_any_element(),
                         );
                     }
@@ -2994,7 +2995,7 @@ impl AppView {
                 }
                 if has_others {
                     format!(
-                        "{} resultados para \"{}\" â€” {} casam e {} sÃ£o aproximados",
+                        "{} resultados para \"{}\" — {} casam e {} são aproximados",
                         total, q, split, total - split
                     )
                 } else {
@@ -3014,7 +3015,7 @@ impl AppView {
                     .text_sm()
                     .text_color(p.fg_muted)
                     .child(if self.search_loading {
-                        "Buscandoâ€¦"
+                        "Buscando…"
                     } else {
                         "Nenhum resultado encontrado"
                     })
@@ -3085,7 +3086,7 @@ impl AppView {
                                     this.search_page = false;
                                     cx.notify();
                                 }))
-                                .child("Voltar Ã s pastas"),
+                                .child("Voltar às pastas"),
                         ),
                 )
                 .child(div().flex().flex_col().gap_2().children(rows))
@@ -3101,7 +3102,7 @@ impl AppView {
                 .justify_center()
                 .text_sm()
                 .text_color(p.fg_muted)
-                .child("Carregando diretÃ³rio...")
+                .child("Carregando diretório...")
                 .into_any_element();
         };
 
@@ -3185,14 +3186,14 @@ impl AppView {
             if date_str.is_empty() {
                 "Folder".into()
             } else {
-                format!("Folder Â· {date_str}").into()
+                format!("Folder · {date_str}").into()
             }
         } else {
             let sz = media::format_size(item.size);
             if date_str.is_empty() {
                 sz.into()
             } else {
-                format!("{sz} Â· {date_str}").into()
+                format!("{sz} · {date_str}").into()
             }
         };
 
@@ -3555,14 +3556,14 @@ impl AppView {
             } else if let Some(err) = &job.error {
                 format!("Erro: {err}")
             } else if job.finished {
-                "ConcluÃ­do".to_owned()
+                "Concluído".to_owned()
             } else if job.pause.load(Ordering::Relaxed) {
                 "Pausado".to_owned()
             } else if job.waiting {
                 "Na fila...".to_owned()
             } else {
                 format!(
-                    "{:.0}% Â· {}",
+                    "{:.0}% · {}",
                     pct * 100.0,
                     downloads::format_speed(job.speed_bps)
                 )
@@ -3719,9 +3720,9 @@ impl AppView {
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(p.fg_bright)
                                     .child(if active_count > 0 {
-                                        format!("TransferÃªncias ({active_count})")
+                                        format!("Transferências ({active_count})")
                                     } else {
-                                        "TransferÃªncias".to_owned()
+                                        "Transferências".to_owned()
                                     }),
                             ),
                     )
@@ -3806,13 +3807,13 @@ impl AppView {
                             .text_sm()
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(p.fg_muted)
-                            .child("Nenhuma transferÃªncia"),
+                            .child("Nenhuma transferência"),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(p.fg_muted)
-                            .child("Clique em um episÃ³dio para tocar ou baixar"),
+                            .child("Clique em um episódio para tocar ou baixar"),
                     )
                     .into_any_element()
             } else {
@@ -3911,7 +3912,7 @@ impl AppView {
                                     .text_lg()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(p.fg_bright)
-                                    .child("ConfiguraÃ§Ãµes")
+                                    .child("Configurações")
                                     .into_any_element(),
                                 ModalKind::About => div()
                                     .flex()
@@ -3958,7 +3959,7 @@ impl AppView {
                                     .text_sm()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .text_color(p.fg_bright)
-                                    .child("CrÃ©ditos:"),
+                                    .child("Créditos:"),
                             )
                             .child(
                                 div()
@@ -3971,19 +3972,19 @@ impl AppView {
                                 div()
                                     .text_xs()
                                     .text_color(p.fg)
-                                    .child("Mahakali â€” Primeira Ideia, Streaming e desenvolvimento das primeiras versÃµes."),
+                                    .child("Mahakali — Primeira Ideia, Streaming e desenvolvimento das primeiras versões."),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(p.fg)
-                                    .child("ViniciusXL & ZLKing â€” Sistema de busca, integraÃ§Ã£o com a JikanAPI e renovaÃ§Ã£o de sessÃ£o."),
+                                    .child("ViniciusXL & ZLKing — Sistema de busca, integração com a JikanAPI e renovação de sessão."),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(p.fg)
-                                    .child("KingVegeta â€” Sistema de Login, Interface e Modo CatÃ¡logo."),
+                                    .child("KingVegeta — Sistema de Login, Interface e Modo Catálogo."),
                             )
                             .child(
                                 div()
@@ -3997,7 +3998,7 @@ impl AppView {
                                 div()
                                     .text_xs()
                                     .text_color(p.fg)
-                                    .child("Bryan_ â€” Cliente nativo em Rust: login Discord, downloads paralelos com retomada, player libmpv embutido e players externos."),
+                                    .child("Bryan_ — Cliente nativo em Rust: login Discord, downloads paralelos com retomada, player libmpv embutido e players externos."),
                             )
                             .child(
                                 div()
@@ -4164,7 +4165,7 @@ impl AppView {
                                                     .text_sm()
                                                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                                                     .text_color(p.fg)
-                                                    .child("Downloads simultÃ¢neos"),
+                                                    .child("Downloads simultâneos"),
                                             )
                                             .child(
                                                 div()
@@ -4593,7 +4594,7 @@ impl AppView {
                                                     .text_xs()
                                                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                                                     .text_color(p.fg_muted)
-                                                    .child("ExecutÃ¡vel do MPV (vazio = PATH)"),
+                                                    .child("Executável do MPV (vazio = PATH)"),
                                             )
                                             .child(
                                                 div()
@@ -4624,7 +4625,7 @@ impl AppView {
                                                     .text_xs()
                                                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                                                     .text_color(p.fg_muted)
-                                                    .child("ExecutÃ¡vel do VLC (vazio = padrÃ£o)"),
+                                                    .child("Executável do VLC (vazio = padrão)"),
                                             )
                                             .child(
                                                 div()
@@ -4801,7 +4802,7 @@ impl AppView {
                                         }
                                     }))
                                     .child(icon(AniIcon::ArrowLeft, 13.0, p.fg))
-                                    .child("PÃ¡gina"),
+                                    .child("Página"),
                             )
                             .child(
                                 div()
@@ -4825,7 +4826,7 @@ impl AppView {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.reader_goto(idx + 1, cx);
                                     }))
-                                    .child("PrÃ³xima")
+                                    .child("Próxima")
                                     .child(icon(AniIcon::ArrowRight, 13.0, p.primary_fg)),
                             ),
                     ),
@@ -4851,7 +4852,7 @@ impl AppView {
                         div()
                             .text_sm()
                             .text_color(p.fg_muted)
-                            .child("Carregando pÃ¡gina...")
+                            .child("Carregando página...")
                             .into_any_element()
                     }),
             )
@@ -4901,7 +4902,7 @@ impl AppView {
             .map(|t| t.elapsed() < Duration::from_millis(1600))
             .unwrap_or(false);
 
-        // Menu da engrenagem (cartÃ£o 320px): linhas por pÃ¡gina, como no player_menu_ui do egui.
+        // Menu da engrenagem (cartão 320px): linhas por página, como no player_menu_ui do egui.
         #[derive(Clone, Copy)]
         enum MenuAct {
             Back,
@@ -5026,7 +5027,7 @@ impl AppView {
                     rows.push(make_row(
                         0,
                         MenuAct::Open(PlayerMenu::Audio),
-                        "Ãudio".into(),
+                        "Áudio".into(),
                         Some(cur("audio")),
                         true,
                         false,
@@ -5048,7 +5049,7 @@ impl AppView {
                     rows.push(make_row(
                         2,
                         MenuAct::Open(PlayerMenu::Speed),
-                        "Velocidade de reproduÃ§Ã£o".into(),
+                        "Velocidade de reprodução".into(),
                         Some(format!("{}x", ps.speed)),
                         true,
                         false,
@@ -5060,7 +5061,7 @@ impl AppView {
                         rows.push(make_row(
                             3,
                             MenuAct::Prev,
-                            "EpisÃ³dio anterior".into(),
+                            "Episódio anterior".into(),
                             None,
                             false,
                             false,
@@ -5076,7 +5077,7 @@ impl AppView {
                         0,
                         MenuAct::Back,
                         if kind == "audio" {
-                            "Ãudio".into()
+                            "Áudio".into()
                         } else {
                             "Legendas/CC".into()
                         },
@@ -5121,7 +5122,7 @@ impl AppView {
                         rows.push(make_row(
                             1,
                             MenuAct::Back,
-                            "Nenhuma faixa disponÃ­vel".into(),
+                            "Nenhuma faixa disponível".into(),
                             None,
                             false,
                             false,
@@ -5174,7 +5175,7 @@ impl AppView {
                 .into_any_element()
         });
 
-        // DegradÃªs do topo (tÃ­tulo) e da barra: faixas de alfa decrescente/crescente.
+        // Degradês do topo (título) e da barra: faixas de alfa decrescente/crescente.
         let top_h = 92.0f32.min(g.video_h * 0.45);
         let mut top_strips: Vec<gpui_kit::AnyElement> = Vec::new();
         for (i, a) in [0xaa_u32, 0x80, 0x55, 0x2a].iter().enumerate() {
@@ -5190,7 +5191,9 @@ impl AppView {
             );
         }
         let mut bot_strips: Vec<gpui_kit::AnyElement> = Vec::new();
-        for (i, a) in [0x00_u32, 0x2a, 0x55, 0x80, 0xaa, 0xd2, 0xff].iter().enumerate() {
+        // Piso de alfa no degradê: fundo escuro translúcido atrás da barra para o HUD
+        // não sumir em frames claros do episódio (pedido do usuário; egui é transparente→preto).
+        for (i, a) in [0x59_u32, 0x73, 0x8c, 0xa6, 0xc0, 0xd9, 0xf2].iter().enumerate() {
             bot_strips.push(
                 div()
                     .absolute()
@@ -5360,9 +5363,9 @@ impl AppView {
                             .text_sm()
                             .text_color(white_dim)
                             .child(if ps.is_audio {
-                                "Reproduzindo Ã¡udio..."
+                                "Reproduzindo áudio..."
                             } else {
-                                "Carregando vÃ­deo..."
+                                "Carregando vídeo..."
                             })
                             .into_any_element()
                     }),
@@ -6014,7 +6017,7 @@ impl AppView {
                 .p_4()
                 .text_xs()
                 .text_color(p.fg_muted)
-                .child("Playlist nÃ£o encontrada.")
+                .child("Playlist não encontrada.")
                 .into_any_element();
         };
         let name = pl.name.clone();
@@ -6206,7 +6209,7 @@ impl AppView {
                     .border_color(p.border)
                     .text_xs()
                     .text_color(p.fg_muted)
-                    .child("Playlist vazia. Clique com o botÃ£o direito em qualquer arquivo para adicionar.")
+                    .child("Playlist vazia. Clique com o botão direito em qualquer arquivo para adicionar.")
                     .into_any_element()
             } else {
                 div()
@@ -6391,7 +6394,7 @@ impl AppView {
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::BOLD)
                             .text_color(p.fg_muted)
-                            .child("ADICIONAR Ã€ PLAYLIST")
+                            .child("ADICIONAR À PLAYLIST")
                             .into_any_element(),
                     );
                     for (idx, pl) in self.playlists.playlists.iter().take(6).enumerate() {
@@ -6660,7 +6663,7 @@ impl Render for AppView {
                                         .child(if self.show_transfers {
                                             "Ocultar fila"
                                         } else {
-                                            "TransferÃªncias"
+                                            "Transferências"
                                         }),
                                 )
                                 .child(
@@ -6765,7 +6768,7 @@ impl Render for AppView {
                                             cx.notify();
                                         }))
                                         .child(icon(AniIcon::Settings, 13.0, p.fg))
-                                        .child("ConfiguraÃ§Ãµes"),
+                                        .child("Configurações"),
                                 )
                                 .child(
                                     div()
