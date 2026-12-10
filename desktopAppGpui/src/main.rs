@@ -162,8 +162,10 @@ enum Msg {
         avatar: Option<Arc<RenderImage>>,
         discord_name: Option<String>,
     },
-    FolderFiles {
-        folder_name: String,
+    FolderPlan {
+        name: String,
+        dirs_only: bool,
+        dirs: Vec<String>,
         files: Vec<(String, String, i64)>,
     },
 }
@@ -258,6 +260,80 @@ fn player_source(
     }
 }
 
+fn scan_folder(
+    client: &anitsu::Client,
+    root: &str,
+    seen: &std::sync::atomic::AtomicUsize,
+) -> Result<(Vec<String>, Vec<(String, String, i64)>), String> {
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    let mut pending = vec![(root.to_owned(), String::new())];
+    while let Some((path, rel)) = pending.pop() {
+        let listing = client.list(&path).map_err(|e| e.to_string())?;
+        for f in listing.files {
+            let child_rel = if rel.is_empty() {
+                f.name.clone()
+            } else {
+                format!("{rel}/{}", f.name)
+            };
+            let child = media::join_path(&path, &f.name);
+            if f.is_directory {
+                dirs.push(child_rel.clone());
+                pending.push((child, child_rel));
+            } else if media::is_downloadable(&f.name) {
+                files.push((child, child_rel, f.size));
+            }
+            seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    // De cima para baixo, como a pasta aparece no AniGUI.
+    files.sort_by(|a, b| media::natural_cmp(&a.1, &b.1));
+    Ok((dirs, files))
+}
+
+#[derive(Clone, Copy)]
+struct TableCols {
+    size_w: f32,
+    date_w: f32,
+}
+
+fn table_cols(content_w: f32) -> TableCols {
+    let inner_w = (content_w - 2.0).max(1.0);
+    TableCols {
+        size_w: (inner_w * 0.18).clamp(90.0, 187.0),
+        date_w: (inner_w * 0.22).clamp(110.0, 237.0),
+    }
+}
+
+fn checkbox_visual(p: Palette, checked: bool) -> gpui_kit::AnyElement {
+    div()
+        .w(px(20.0))
+        .h(px(20.0))
+        .rounded_sm()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(if checked { p.primary } else { p.surface })
+        .border_2()
+        .border_color(if checked { p.primary } else { p.border })
+        .child(if checked {
+            icon(AniIcon::Check, 14.0, p.primary_fg).into_any_element()
+        } else {
+            div().into_any_element()
+        })
+        .into_any_element()
+}
+
+fn columns_for_width(width: f32) -> usize {
+    if width >= 1024.0 {
+        3
+    } else if width >= 640.0 {
+        2
+    } else {
+        1
+    }
+}
+
 fn split_hits<'a>(
     results: &'a [anitsu::SearchResult],
     query: &str,
@@ -304,6 +380,13 @@ fn fetch_avatar(session: &Value) -> Option<Arc<RenderImage>> {
     .filter(|u| u.starts_with("https://"))?;
     let bytes = reqwest::blocking::get(url).ok()?.bytes().ok()?;
     decode_render_image(&bytes).map(|(img, _)| img)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum PickerFrom {
+    #[default]
+    Folder,
+    Selected,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -465,7 +548,7 @@ struct PlayerSession {
     title: String,
     is_audio: bool,
     frame: Option<Arc<RenderImage>>,
-    queue: Vec<FileInfo>,
+    queue: Vec<playlist::Item>,
     queue_pos: usize,
     chapters: Vec<player::Chapter>,
     tracks: Vec<player::Track>,
@@ -522,6 +605,22 @@ struct AppView {
     search_page: bool,
     search_loading: bool,
     search_hits: Vec<catalog::Entry>,
+    selected: Vec<String>,
+    hover_card: Option<usize>,
+    play_click: Option<(Instant, FileInfo)>,
+    folder_click: Option<(Instant, String, String)>,
+    folder_confirm: Option<(String, String)>,
+    pl_delete: Option<u64>,
+    pl_pending: Vec<playlist::Item>,
+    pl_picker: bool,
+    pl_picker_from: PickerFrom,
+    folder_plan: Option<String>,
+    plan_seen: Arc<std::sync::atomic::AtomicUsize>,
+    sidebar_scroll: gpui_kit::ScrollHandle,
+    hover_tree: Option<String>,
+    hover_pl: Option<u64>,
+    hover_fav: Option<String>,
+    favorites_open: bool,
     draft_theme: ThemeMode,
     draft_player: String,
     draft_discord: bool,
@@ -632,6 +731,22 @@ impl AppView {
             search_page: false,
             search_loading: false,
             search_hits: Vec::new(),
+            selected: Vec::new(),
+            hover_card: None,
+            play_click: None,
+            folder_click: None,
+            folder_confirm: None,
+            pl_delete: None,
+            pl_pending: Vec::new(),
+            pl_picker: false,
+            pl_picker_from: PickerFrom::Folder,
+            folder_plan: None,
+            plan_seen: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            sidebar_scroll: gpui_kit::ScrollHandle::new(),
+            hover_tree: None,
+            hover_pl: None,
+            hover_fav: None,
+            favorites_open: true,
             draft_theme: ThemeMode::Dark,
             draft_player: String::new(),
             draft_discord: true,
@@ -700,6 +815,7 @@ impl AppView {
                 let alive = this
                     .update(cx, |view, cx| {
                         let msg_changed = view.poll_messages();
+                        let play_changed = view.poll_play_click(cx);
                         let player_changed = view.poll_player();
                         let dl_changed = view.pump_downloads();
                         let mut search_changed = false;
@@ -710,7 +826,7 @@ impl AppView {
                                 search_changed = true;
                             }
                         }
-                        if msg_changed || player_changed || dl_changed || search_changed {
+                        if msg_changed || player_changed || dl_changed || search_changed || play_changed {
                             cx.notify();
                         }
                     })
@@ -775,18 +891,9 @@ impl AppView {
                                 self.discord_name = discord_name;
                             }
                         }
-                        Msg::FolderFiles { folder_name, files } => {
-                            let dir = PathBuf::from(&self.settings.download_dir).join(media::safe_name(&folder_name));
-                            let mut count = 0usize;
-                            if let Ok(mut g) = self.jobs.lock() {
-                                for (remote, name, size) in files {
-                                    if downloads::enqueue_download(&mut g, &dir, remote, name, size) {
-                                        count += 1;
-                                    }
-                                }
-                            }
-                            self.show_transfers = true;
-                            self.status_toast = Some(format!("Adicionados {count} arquivos de {folder_name} à fila"));
+                        Msg::FolderPlan { name, dirs_only, dirs, files } => {
+                            self.folder_plan = None;
+                            self.queue_plan(name, dirs_only, dirs, files);
                         }
                         Msg::LoggedOut => {
                             self.session = None;
@@ -1068,31 +1175,79 @@ impl AppView {
     }
 
     fn navigate_back(&mut self, cx: &mut Context<Self>) {
-        if let Some(spot) = self.history.back() {
-            match spot {
-                history::Spot::Folder(path) => self.load_folder(path, cx),
-                history::Spot::Catalog => {
-                    self.nav = NavSection::Catalog;
-                    self.ensure_catalog(cx);
-                    cx.notify();
-                }
-                _ => {}
+        while let Some(spot) = self.history.back() {
+            if self.show_spot(spot, cx) {
+                break;
             }
         }
     }
 
     fn navigate_forward(&mut self, cx: &mut Context<Self>) {
-        if let Some(spot) = self.history.forward() {
-            match spot {
-                history::Spot::Folder(path) => self.load_folder(path, cx),
-                history::Spot::Catalog => {
-                    self.nav = NavSection::Catalog;
-                    self.ensure_catalog(cx);
-                    cx.notify();
-                }
-                _ => {}
+        while let Some(spot) = self.history.forward() {
+            if self.show_spot(spot, cx) {
+                break;
             }
         }
+    }
+
+    fn show_spot(&mut self, spot: history::Spot, cx: &mut Context<Self>) -> bool {
+        match spot {
+            history::Spot::Folder(path) => {
+                if path == self.current_path
+                    && self.listing.is_some()
+                    && matches!(self.phase, Phase::Ready)
+                {
+                    self.nav = NavSection::Browse;
+                    self.search_page = false;
+                    cx.notify();
+                    return true;
+                }
+                self.load_folder(path, cx);
+                true
+            }
+            history::Spot::Playlist(id) => {
+                if self.playlists.get(id).is_none() {
+                    return false;
+                }
+                self.nav = NavSection::Playlist(id);
+                self.search_page = false;
+                self.sync_presence();
+                cx.notify();
+                true
+            }
+            history::Spot::Catalog => {
+                self.nav = NavSection::Catalog;
+                self.search_page = false;
+                self.ensure_catalog(cx);
+                cx.notify();
+                true
+            }
+            history::Spot::Search(query) => {
+                if query.trim().is_empty() {
+                    return false;
+                }
+                self.search_query = query;
+                self.search_page = true;
+                self.nav = NavSection::Browse;
+                if self.search_results.is_none()
+                    && self.search_hits.is_empty()
+                    && !self.search_loading
+                {
+                    self.run_search(cx);
+                } else {
+                    cx.notify();
+                }
+                true
+            }
+        }
+    }
+
+    fn open_playlist(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.history.push(history::Spot::Playlist(id));
+        self.nav = NavSection::Playlist(id);
+        self.search_page = false;
+        self.sync_presence();
+        cx.notify();
     }
 
     fn load_folder(&mut self, path: String, cx: &mut Context<Self>) {
@@ -1105,6 +1260,8 @@ impl AppView {
         self.search_hits.clear();
         self.search_loading = false;
         self.search_dirty_at = None;
+        self.selected.clear();
+        self.hover_card = None;
         self.status_toast = Some(if path.is_empty() {
             "Carregando Acervo...".into()
         } else {
@@ -1204,6 +1361,9 @@ impl AppView {
             return;
         }
         self.search_page = true;
+        self.nav = NavSection::Browse;
+        self.history
+            .push(history::Spot::Search(self.search_query.trim().to_owned()));
         self.search_dirty_at = None;
         // Se o popover já buscou esta consulta, não repete a chamada.
         if self.search_results.is_none() && self.search_hits.is_empty() && !self.search_loading {
@@ -1215,49 +1375,154 @@ impl AppView {
 
     fn enqueue_file(&mut self, file: &FileInfo, cx: &mut Context<Self>) {
         let remote = media::join_path(&self.current_path, &file.name);
+        self.enqueue_remote(remote, file.name.clone(), file.size, cx);
+    }
+
+    fn enqueue_remote(&mut self, remote: String, name: String, size: i64, cx: &mut Context<Self>) {
         let dir = PathBuf::from(&self.settings.download_dir);
         let added = self
             .jobs
             .lock()
-            .map(|mut g| {
-                downloads::enqueue_download(&mut g, &dir, remote, file.name.clone(), file.size)
-            })
+            .map(|mut g| downloads::enqueue_download(&mut g, &dir, remote, name.clone(), size))
             .unwrap_or(false);
         if added {
-            self.show_transfers = true;
-            self.status_toast = Some(format!("Adicionado à fila: {}", file.name));
+            self.save_queue();
+            self.status_toast = Some(format!("Adicionado à fila: {name}"));
         } else {
-            self.status_toast = Some(format!("Já está na fila: {}", file.name));
+            self.status_toast = Some(format!("Já está na fila: {name}"));
         }
         cx.notify();
     }
 
-    fn enqueue_folder(&mut self, folder_path: String, folder_name: String, cx: &mut Context<Self>) {
+    fn save_queue(&self) {
+        let items: Vec<downloads::QueueItem> = self
+            .jobs
+            .lock()
+            .map(|jobs| {
+                jobs.iter()
+                    .filter(|j| j.is_active())
+                    .map(|j| downloads::QueueItem {
+                        name: j.name.clone(),
+                        remote: j.remote.clone(),
+                        dest: j.dest.display().to_string(),
+                        done: j.done,
+                        total: j.total,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let file = downloads::queue_file();
+        if items.is_empty() {
+            let _ = std::fs::remove_file(file);
+            return;
+        }
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(text) = serde_json::to_string(&items) {
+            let _ = std::fs::write(file, text);
+        }
+    }
+
+    fn selected_items(&self) -> Vec<playlist::Item> {
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
+        listing
+            .files
+            .iter()
+            .filter(|f| !f.is_directory && self.selected.contains(&f.name))
+            .map(|f| playlist::Item {
+                path: media::join_path(&self.current_path, &f.name),
+                name: f.name.clone(),
+                size: f.size,
+            })
+            .collect()
+    }
+
+    fn folder_items(&self) -> Vec<playlist::Item> {
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
+        listing
+            .files
+            .iter()
+            .filter(|f| !f.is_directory && media::is_media(&f.name))
+            .map(|f| playlist::Item {
+                path: media::join_path(&self.current_path, &f.name),
+                name: f.name.clone(),
+                size: f.size,
+            })
+            .collect()
+    }
+
+    fn poll_play_click(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((at, file)) = self.play_click.clone() else {
+            return false;
+        };
+        if Instant::now() < at {
+            return false;
+        }
+        self.play_click = None;
+        self.open_file_item(&file, cx);
+        true
+    }
+
+    fn start_folder_scan(
+        &mut self,
+        root: String,
+        name: String,
+        dirs_only: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(mut session) = self.session.clone() else {
             return;
         };
-        self.status_toast = Some(format!("Listando pasta {folder_name}..."));
-        cx.notify();
+        self.plan_seen.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.folder_plan = Some(name.clone());
+        let seen = self.plan_seen.clone();
         let tx = self.tx.clone();
-        std::thread::spawn(move || match client_for(&mut session) {
-            Ok(client) => match client.list(&folder_path) {
-                Ok(listing) => {
-                    let files: Vec<(String, String, i64)> = listing
-                        .files
-                        .into_iter()
-                        .filter(|f| !f.is_directory)
-                        .map(|f| (media::join_path(&folder_path, &f.name), f.name, f.size))
-                        .collect();
-                    let _ = tx.send(Msg::FolderFiles { folder_name, files });
-                }
-                Err(e) => {
-                    let _ = tx.send(Msg::Failed(format!("Erro ao listar pasta: {e}")));
-                }
-            },
-            Err(e) => {
-                let _ = tx.send(Msg::SessionExpired(e));
-            }
+        std::thread::spawn(move || {
+            let msg = match client_for(&mut session) {
+                Ok(client) => match scan_folder(&client, &root, &seen) {
+                    Ok((dirs, files)) => Msg::FolderPlan {
+                        name,
+                        dirs_only,
+                        dirs,
+                        files,
+                    },
+                    Err(e) => Msg::Failed(format!("não mapeou a pasta: {e}")),
+                },
+                Err(e) => Msg::SessionExpired(e),
+            };
+            let _ = tx.send(msg);
         });
+        cx.notify();
+    }
+
+    fn queue_plan(
+        &mut self,
+        name: String,
+        dirs_only: bool,
+        dirs: Vec<String>,
+        files: Vec<(String, String, i64)>,
+    ) {
+        let base = PathBuf::from(&self.settings.download_dir).join(media::safe_name(&name));
+        if let Err(e) = std::fs::create_dir_all(&base) {
+            self.status_toast = Some(format!("destino inválido: {e}"));
+            return;
+        }
+        for dir in &dirs {
+            let _ = std::fs::create_dir_all(base.join(media::local_rel(dir)));
+        }
+        if dirs_only {
+            return;
+        }
+        {
+            let mut jobs = self.jobs.lock().unwrap();
+            downloads::enqueue_plan_files(&mut jobs, &base, files);
+        }
+        self.save_queue();
     }
 
     fn add_to_playlist(
@@ -1440,17 +1705,27 @@ impl AppView {
             return;
         }
 
-        let queue: Vec<FileInfo> = self
+        let queue: Vec<playlist::Item> = self
             .listing
             .as_ref()
             .map(|l| {
                 l.files
                     .iter()
                     .filter(|f| !f.is_directory && media::is_media(&f.name))
-                    .cloned()
+                    .map(|f| playlist::Item {
+                        path: media::join_path(&self.current_path, &f.name),
+                        name: f.name.clone(),
+                        size: f.size,
+                    })
                     .collect()
             })
-            .unwrap_or_else(|| vec![file.clone()]);
+            .unwrap_or_else(|| {
+                vec![playlist::Item {
+                    path: media::join_path(&self.current_path, &file.name),
+                    name: file.name.clone(),
+                    size: file.size,
+                }]
+            });
         let queue_pos = queue.iter().position(|f| f.name == file.name).unwrap_or(0);
         self.open_from_queue(queue, queue_pos, cx);
     }
@@ -1562,11 +1837,16 @@ impl AppView {
         }
     }
 
-    fn open_from_queue(&mut self, queue: Vec<FileInfo>, queue_pos: usize, cx: &mut Context<Self>) {
-        let Some(file) = queue.get(queue_pos).cloned() else {
+    fn open_from_queue(
+        &mut self,
+        queue: Vec<playlist::Item>,
+        queue_pos: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = queue.get(queue_pos).cloned() else {
             return;
         };
-        let remote = media::join_path(&self.current_path, &file.name);
+        let remote = item.path.clone();
         let Some(mut session) = self.session.clone() else {
             return;
         };
@@ -1588,12 +1868,12 @@ impl AppView {
                 external::Kind::Vlc => self.settings.vlc_path.clone(),
             };
             let pair = cookie.as_deref().map(|c| (remote.as_str(), c));
-            match external::launch(kind, &file.name, None, pair, &configured) {
+            match external::launch(kind, &item.name, None, pair, &configured) {
                 Ok(launch) => {
                     if let Some(stream) = launch.stream {
                         self.external_streams.push(stream);
                     }
-                    self.status_toast = Some(format!("Aberto no player externo: {}", file.name));
+                    self.status_toast = Some(format!("Aberto no player externo: {}", item.name));
                 }
                 Err(e) => {
                     self.status_toast = Some(format!("Erro ao abrir player externo: {e}"));
@@ -1612,7 +1892,7 @@ impl AppView {
             }
         };
 
-        let is_audio = media::is_audio(&file.name);
+        let is_audio = media::is_audio(&item.name);
         let init_vol = if is_audio {
             self.settings.volume_audio as f64
         } else {
@@ -1625,7 +1905,7 @@ impl AppView {
                 self.player = Some(PlayerSession {
                     mpv,
                     remote,
-                    title: file.name,
+                    title: item.name,
                     is_audio,
                     frame: None,
                     queue,
@@ -1674,10 +1954,10 @@ impl AppView {
         }
         let queue = p.queue.clone();
         let next_pos = next_idx as usize;
-        let Some(file) = queue.get(next_pos).cloned() else {
+        let Some(item) = queue.get(next_pos).cloned() else {
             return;
         };
-        let remote = media::join_path(&self.current_path, &file.name);
+        let remote = item.path.clone();
         let cookie = self
             .session
             .as_ref()
@@ -1685,7 +1965,7 @@ impl AppView {
         let Ok((url, stream)) = player_source(&remote, cookie.as_deref()) else {
             return;
         };
-        let is_audio = media::is_audio(&file.name);
+        let is_audio = media::is_audio(&item.name);
         let init_vol = if is_audio {
             self.settings.volume_audio as f64
         } else {
@@ -1696,7 +1976,7 @@ impl AppView {
             self.player = Some(PlayerSession {
                 mpv,
                 remote,
-                title: file.name,
+                title: item.name,
                 is_audio,
                 frame: None,
                 queue,
@@ -2839,7 +3119,7 @@ impl AppView {
         })
     }
 
-    fn render_browse(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_browse(&self, content_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
 
         if self.search_page && (self.search_results.is_some() || !self.search_hits.is_empty()) {
@@ -3140,17 +3420,147 @@ impl AppView {
                         }
                     }))
                     .child(if self.view_mode == ViewMode::Grid {
-                        let mut cards = Vec::with_capacity(listing.files.len());
-                        for (i, item) in listing.files.iter().enumerate() {
-                            cards.push(self.render_grid_card(i, item, cx).into_any_element());
+                        let twice = p.mode == ThemeMode::Twice;
+                        let gap = if twice { 18.0 } else { 16.0 };
+                        let row_gap = if twice { 26.0 } else { 16.0 };
+                        let cols = columns_for_width(content_w);
+                        let card_w =
+                            ((content_w - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
+                        let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                        let mut idx = 0usize;
+                        for chunk in listing.files.chunks(cols) {
+                            let mut row_els: Vec<gpui_kit::AnyElement> = Vec::new();
+                            for item in chunk {
+                                row_els.push(
+                                    self.render_grid_card(idx, item, card_w, cx)
+                                        .into_any_element(),
+                                );
+                                idx += 1;
+                            }
+                            rows.push(
+                                div()
+                                    .flex()
+                                    .gap(px(gap))
+                                    .children(row_els)
+                                    .into_any_element(),
+                            );
                         }
-                        div().flex().flex_wrap().gap_3().children(cards).into_any_element()
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(row_gap))
+                            .children(rows)
+                            .into_any_element()
                     } else {
-                        let mut rows = Vec::with_capacity(listing.files.len());
+                        let tc = table_cols(content_w);
+                        let n = listing.files.len();
+                        let all_selected = n > 0
+                            && listing
+                                .files
+                                .iter()
+                                .all(|f| self.selected.contains(&f.name));
+                        let border_soft = gpui_kit::Hsla { a: 0.5, ..p.border };
+                        let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
                         for (i, item) in listing.files.iter().enumerate() {
-                            rows.push(self.render_list_row(i, item, cx).into_any_element());
+                            rows.push(
+                                self.render_list_row(i, item, tc, i + 1 == n, cx)
+                                    .into_any_element(),
+                            );
                         }
-                        div().flex().flex_col().gap_2().children(rows).into_any_element()
+                        div()
+                            .border_1()
+                            .border_color(border_soft)
+                            .rounded_lg()
+                            .overflow_hidden()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .h(px(44.5))
+                                    .flex()
+                                    .items_center()
+                                    .border_b_1()
+                                    .border_color(gpui_kit::Hsla { a: 0.3, ..p.border })
+                                    .child(
+                                        div()
+                                            .w(px(48.0))
+                                            .h_full()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                div()
+                                                    .id("tbl-check-all")
+                                                    .w(px(32.0))
+                                                    .h(px(32.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        let all = this
+                                                            .listing
+                                                            .as_ref()
+                                                            .map(|l| {
+                                                                !l.files.is_empty()
+                                                                    && l.files.iter().all(|f| {
+                                                                        this.selected
+                                                                            .contains(&f.name)
+                                                                    })
+                                                            })
+                                                            .unwrap_or(false);
+                                                        if all {
+                                                            this.selected.clear();
+                                                        } else if let Some(l) = &this.listing {
+                                                            for f in &l.files {
+                                                                if !this.selected.contains(&f.name) {
+                                                                    this.selected
+                                                                        .push(f.name.clone());
+                                                                }
+                                                            }
+                                                        }
+                                                        cx.notify();
+                                                    }))
+                                                    .child(checkbox_visual(p, all_selected)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .text_color(p.fg_muted)
+                                            .child("Nome"),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(tc.size_w))
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .text_color(p.fg_muted)
+                                            .child("Tamanho"),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(tc.date_w))
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .text_color(p.fg_muted)
+                                            .child("Modificado"),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(72.0))
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .text_color(p.fg_muted)
+                                            .child("Ações"),
+                                    ),
+                            )
+                            .children(rows)
+                            .into_any_element()
                     }),
             )
             .into_any_element()
@@ -3160,43 +3570,58 @@ impl AppView {
         &self,
         index: usize,
         item: &FileInfo,
+        card_w: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let p = self.palette;
         let full_path = media::join_path(&self.current_path, &item.name);
-        let is_fav = item.is_directory && self.is_favorite(&full_path);
+        let is_selected = self.selected.contains(&item.name);
+        let hovered = self.hover_card == Some(index);
+        let twice = p.mode == ThemeMode::Twice;
 
-        let (card_bg, title_fg, meta_fg, card_border) = if item.is_directory {
-            if p.mode == ThemeMode::Twice {
-                p.folder_card_colors(index)
+        let (card_bg, title_fg, meta_fg, card_border) = if twice {
+            if item.is_directory {
+                let (bg, fg, meta, border) = p.folder_card_colors(index);
+                (bg, fg, meta, border)
             } else {
-                (p.bg, p.fg_bright, p.fg_muted, p.border)
+                (p.surface, p.fg, p.fg_muted, p.border)
             }
+        } else if is_selected {
+            (p.surface_hover, p.fg, p.fg_muted, p.primary)
+        } else if hovered {
+            (
+                p.surface_hover,
+                p.primary,
+                p.fg_muted,
+                gpui_kit::Hsla { a: 0.3, ..p.primary },
+            )
         } else {
-            (p.bg, p.fg_bright, p.fg_muted, p.border)
+            (
+                p.surface,
+                p.fg,
+                p.fg_muted,
+                gpui_kit::Hsla { a: 0.5, ..p.border },
+            )
         };
 
         let date_str = media::format_date(&item.modified);
         let meta: SharedString = if item.is_directory {
+            let label = if twice { "pasta" } else { "Folder" };
             if date_str.is_empty() {
-                "Folder".into()
+                label.into()
             } else {
-                format!("Folder · {date_str}").into()
+                format!("{label} • {date_str}").into()
             }
         } else {
             let sz = media::format_size(item.size);
             if date_str.is_empty() {
                 sz.into()
             } else {
-                format!("{sz} · {date_str}").into()
+                format!("{sz} • {date_str}").into()
             }
         };
 
-        let item_click = item.clone();
-        let item_dbl = item.clone();
-        let item_dl = item.clone();
         let nav_path = full_path.clone();
-        let fav_path = full_path.clone();
         let ctx_target = if item.is_directory {
             CtxTarget::Folder {
                 path: full_path,
@@ -3209,22 +3634,34 @@ impl AppView {
                 size: item.size,
             }
         };
+        let chk_name = item.name.clone();
+        let item_click = item.clone();
 
         div()
             .id(("grid-card", index))
-            .w(px(296.0))
-            .h(px(78.0))
+            .relative()
+            .w(px(card_w))
+            .h(px(82.0))
             .px_4()
             .rounded_xl()
             .bg(card_bg)
             .border_1()
             .border_color(card_border)
-            .hover(|s| s.border_color(p.primary))
+            .shadow_sm()
             .cursor_pointer()
             .flex()
             .items_center()
-            .justify_between()
-            .gap_3()
+            .gap_4()
+            .on_hover(cx.listener({
+                let idx = index;
+                move |this, hovered: &bool, _, _| {
+                    if *hovered {
+                        this.hover_card = Some(idx);
+                    } else if this.hover_card == Some(idx) {
+                        this.hover_card = None;
+                    }
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -3238,95 +3675,117 @@ impl AppView {
             )
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 if item_click.is_directory {
-                    this.navigate_to(nav_path.clone(), cx);
+                    let is_double = this
+                        .folder_click
+                        .as_ref()
+                        .map(|(at, path, _)| {
+                            path == &nav_path && at.elapsed() < Duration::from_millis(320)
+                        })
+                        .unwrap_or(false);
+                    if is_double {
+                        this.folder_click = None;
+                        this.folder_confirm =
+                            Some((nav_path.clone(), item_click.name.clone()));
+                    } else {
+                        cx.stop_propagation();
+                        this.folder_click = Some((
+                            Instant::now(),
+                            nav_path.clone(),
+                            item_click.name.clone(),
+                        ));
+                        this.navigate_to(nav_path.clone(), cx);
+                        return;
+                    }
                 } else if ev.click_count() >= 2 {
-                    this.enqueue_file(&item_dbl, cx);
+                    cx.stop_propagation();
+                    this.play_click = None;
+                    this.enqueue_file(&item_click, cx);
                 } else {
-                    this.open_file_item(&item_click, cx);
+                    this.play_click = Some((
+                        Instant::now() + Duration::from_millis(320),
+                        item_click.clone(),
+                    ));
                 }
+                cx.notify();
             }))
             .child(
                 div()
+                    .w(px(48.0))
+                    .h(px(48.0))
+                    .rounded_lg()
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .justify_center()
+                    .bg(if item.is_directory {
+                        if twice {
+                            gpui_kit::rgb(0xff5fa2).into()
+                        } else {
+                            p.primary
+                        }
+                    } else {
+                        p.surface_elevated
+                    })
+                    .child(if item.is_directory {
+                        icon(
+                            AniIcon::Folder,
+                            22.0,
+                            if twice && index % 3 == 2 {
+                                gpui_kit::rgb(0xffffff).into()
+                            } else if twice {
+                                gpui_kit::rgb(0x2a0f22).into()
+                            } else {
+                                p.primary_fg
+                            },
+                        )
+                        .into_any_element()
+                    } else {
+                        icon(AniIcon::File, 22.0, p.fg_muted).into_any_element()
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
                     .min_w_0()
                     .flex_1()
                     .child(
                         div()
-                            .w(px(46.0))
-                            .h(px(46.0))
-                            .rounded_lg()
-                            .bg(if item.is_directory {
-                                p.primary
-                            } else {
-                                p.primary_soft
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(if item.is_directory {
-                                icon(AniIcon::Folder, 20.0, p.primary_fg).into_any_element()
-                            } else {
-                                icon(AniIcon::File, 20.0, p.primary).into_any_element()
-                            }),
+                            .text_base()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(title_fg)
+                            .truncate()
+                            .child(item.name.clone()),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(title_fg)
-                                    .truncate()
-                                    .child(item.name.clone()),
-                            )
-                            .child(div().text_xs().text_color(meta_fg).truncate().child(meta)),
-                    ),
+                    .child(div().text_xs().text_color(meta_fg).truncate().child(meta)),
             )
-            .child(if item.is_directory {
-                div()
-                    .id(("fav-btn", index))
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .rounded_md()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.surface_hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_favorite(&fav_path, cx);
-                    }))
-                    .child(icon(
-                        AniIcon::Star,
-                        15.0,
-                        if is_fav { p.warning } else { meta_fg },
-                    ))
-                    .into_any_element()
-            } else {
-                div()
-                    .id(("dl-btn", index))
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .rounded_md()
-                    .bg(p.surface_elevated)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.enqueue_file(&item_dl, cx);
-                    }))
-                    .child(icon(AniIcon::Download, 14.0, p.fg))
-                    .into_any_element()
+            .when(hovered || is_selected, |el| {
+                el.child(
+                    div()
+                        .id(("grid-chk", index))
+                        .absolute()
+                        .right(px(10.0))
+                        .top(px(10.0))
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(pos) =
+                                this.selected.iter().position(|n| *n == chk_name)
+                            {
+                                this.selected.remove(pos);
+                            } else {
+                                this.selected.push(chk_name.clone());
+                            }
+                            cx.notify();
+                        }))
+                        .child(checkbox_visual(p, is_selected)),
+                )
             })
     }
 
@@ -3334,41 +3793,50 @@ impl AppView {
         &self,
         index: usize,
         item: &FileInfo,
+        cols: TableCols,
+        last: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let p = self.palette;
         let full_path = media::join_path(&self.current_path, &item.name);
-        let item_click = item.clone();
-        let item_dbl = item.clone();
-        let item_dl = item.clone();
+        let is_selected = self.selected.contains(&item.name);
         let nav_path = full_path.clone();
         let ctx_target = if item.is_directory {
             CtxTarget::Folder {
-                path: full_path,
+                path: full_path.clone(),
                 name: item.name.clone(),
             }
         } else {
             CtxTarget::File {
-                remote: full_path,
+                remote: full_path.clone(),
                 name: item.name.clone(),
                 size: item.size,
             }
         };
+        let chk_name = item.name.clone();
+        let item_click = item.clone();
+        let act_name = item.name.clone();
+        let act_size = item.size;
+        let act_path = full_path.clone();
+        let is_dir = item.is_directory;
 
         div()
             .id(("list-row", index))
-            .px_3()
-            .py(px(8.0))
-            .rounded_lg()
-            .bg(p.bg)
-            .border_1()
-            .border_color(p.border)
-            .hover(|s| s.border_color(p.primary))
-            .cursor_pointer()
+            .h(px(49.0))
+            .w_full()
             .flex()
             .items_center()
-            .justify_between()
-            .gap_3()
+            .cursor_pointer()
+            .bg(if is_selected {
+                p.surface_hover
+            } else {
+                gpui_kit::transparent_black()
+            })
+            .hover(|s| s.bg(p.surface_hover))
+            .when(!last, |el| {
+                el.border_b_1()
+                    .border_color(gpui_kit::Hsla { a: 0.3, ..p.border })
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -3382,69 +3850,154 @@ impl AppView {
             )
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 if item_click.is_directory {
-                    this.navigate_to(nav_path.clone(), cx);
+                    let is_double = this
+                        .folder_click
+                        .as_ref()
+                        .map(|(at, path, _)| {
+                            path == &nav_path && at.elapsed() < Duration::from_millis(320)
+                        })
+                        .unwrap_or(false);
+                    if is_double {
+                        this.folder_click = None;
+                        this.folder_confirm =
+                            Some((nav_path.clone(), item_click.name.clone()));
+                    } else {
+                        cx.stop_propagation();
+                        this.folder_click = Some((
+                            Instant::now(),
+                            nav_path.clone(),
+                            item_click.name.clone(),
+                        ));
+                        this.navigate_to(nav_path.clone(), cx);
+                        return;
+                    }
                 } else if ev.click_count() >= 2 {
-                    this.enqueue_file(&item_dbl, cx);
+                    cx.stop_propagation();
+                    this.play_click = None;
+                    this.enqueue_file(&item_click, cx);
                 } else {
-                    this.open_file_item(&item_click, cx);
+                    this.play_click = Some((
+                        Instant::now() + Duration::from_millis(320),
+                        item_click.clone(),
+                    ));
                 }
+                cx.notify();
             }))
             .child(
                 div()
+                    .w(px(48.0))
+                    .h_full()
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id(("tbl-chk", index))
+                            .w(px(32.0))
+                            .h(px(32.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(pos) =
+                                    this.selected.iter().position(|n| *n == chk_name)
+                                {
+                                    this.selected.remove(pos);
+                                } else {
+                                    this.selected.push(chk_name.clone());
+                                }
+                                cx.notify();
+                            }))
+                            .child(checkbox_visual(p, is_selected)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .child(icon(
-                        if item.is_directory {
+                        if is_dir {
                             AniIcon::Folder
                         } else {
                             AniIcon::File
                         },
-                        16.0,
-                        p.primary,
+                        20.0,
+                        if is_dir { p.primary } else { p.fg_muted },
                     ))
                     .child(
                         div()
-                            .text_xs()
+                            .text_base()
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_color(p.fg_bright)
+                            .text_color(p.fg)
+                            .truncate()
                             .child(item.name.clone()),
                     ),
             )
             .child(
                 div()
+                    .w(px(cols.size_w))
+                    .text_sm()
+                    .text_color(p.fg_muted)
+                    .child(if is_dir {
+                        "—".to_owned()
+                    } else {
+                        media::format_size(act_size)
+                    }),
+            )
+            .child(
+                div()
+                    .w(px(cols.date_w))
+                    .text_sm()
+                    .text_color(p.fg_muted)
+                    .child(media::format_date(&item.modified)),
+            )
+            .child(
+                div()
+                    .w(px(72.0))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .justify_center()
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(p.fg_muted)
-                            .child(if item.is_directory {
-                                media::format_date(&item.modified)
-                            } else {
-                                media::format_size(item.size)
-                            }),
-                    )
-                    .when(!item.is_directory, |el| {
-                        el.child(
-                            div()
-                                .id(("list-dl", index))
-                                .w(px(26.0))
-                                .h(px(26.0))
-                                .rounded_md()
-                                .bg(p.surface_elevated)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.enqueue_file(&item_dl, cx);
-                                }))
-                                .child(icon(AniIcon::Download, 13.0, p.fg)),
-                        )
-                    }),
+                            .id(("tbl-act", index))
+                            .w(px(32.0))
+                            .h(px(32.0))
+                            .rounded_md()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.surface_hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if is_dir {
+                                    this.navigate_to(act_path.clone(), cx);
+                                } else {
+                                    this.enqueue_remote(
+                                        act_path.clone(),
+                                        act_name.clone(),
+                                        act_size,
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .child(icon(
+                                if is_dir {
+                                    AniIcon::ChevronRight
+                                } else {
+                                    AniIcon::Download
+                                },
+                                16.0,
+                                p.fg_muted,
+                            )),
+                    ),
             )
     }
 
@@ -5921,82 +6474,11 @@ impl AppView {
         let Some(pl) = self.playlists.get(pl_id) else {
             return;
         };
-        let Some(item) = pl.items.get(pos).cloned() else {
+        if pl.items.get(pos).is_none() {
             return;
-        };
-        let Some(mut session) = self.session.clone() else {
-            return;
-        };
-        let cookie = client_for(&mut session)
-            .ok()
-            .and_then(|_| auth::cookie_from_session(&session).ok());
-        let (url, stream) = match player_source(&item.path, cookie.as_deref()) {
-            Ok(v) => v,
-            Err(e) => {
-                self.status_toast = Some(e);
-                cx.notify();
-                return;
-            }
-        };
-        let is_audio = media::is_audio(&item.name);
-        let init_vol = if is_audio {
-            self.settings.volume_audio as f64
-        } else {
-            self.settings.volume_video as f64
-        };
-        let queue: Vec<FileInfo> = pl
-            .items
-            .iter()
-            .map(|it| FileInfo {
-                name: it.name.clone(),
-                is_directory: false,
-                size: it.size,
-                modified: String::new(),
-                extension: None,
-            })
-            .collect();
-        self.player = None;
-        match player::MpvPlayer::open(&url, init_vol, stream) {
-            Ok(mpv) => {
-                self.player = Some(PlayerSession {
-                    mpv,
-                    remote: item.path,
-                    title: item.name,
-                    is_audio,
-                    frame: None,
-                    queue,
-                    queue_pos: pos,
-                    chapters: Vec::new(),
-                    tracks: Vec::new(),
-                    menu: None,
-                    speed: 1.0,
-                    cache_ahead: 0.0,
-                    seeking: false,
-                    seek_hover: None,
-                    vol_hover: false,
-                    vol_dragging: false,
-                    vol_at: Instant::now(),
-                    vol_hint_at: None,
-                    vol_keys: VolumeKeys::default(),
-                    last_mouse: Instant::now(),
-                    controls_visible: true,
-                    error: None,
-                    fullscreen: false,
-                    sub_pos_applied: 100.0,
-                    time_pos: 0.0,
-                    duration: 0.0,
-                    paused: false,
-                    volume: init_vol,
-                    muted: false,
-                    tick_count: 0,
-                });
-                self.sync_presence();
-            }
-            Err(e) => {
-                self.status_toast = Some(format!("Player: {e}"));
-            }
         }
-        cx.notify();
+        let items = pl.items.clone();
+        self.open_from_queue(items, pos, cx);
     }
 
     fn render_playlist(&self, pid: u64, cx: &mut Context<Self>) -> impl IntoElement {
@@ -6292,7 +6774,7 @@ impl AppView {
                         .text_color(p.fg)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.ctx_menu = None;
-                            this.enqueue_folder(dl_path.clone(), dl_name.clone(), cx);
+                            this.start_folder_scan(dl_path.clone(), dl_name.clone(), false, cx);
                         }))
                         .child(icon(AniIcon::Download, 13.0, p.fg_muted))
                         .child("Baixar pasta")
@@ -6540,11 +7022,13 @@ impl Render for AppView {
         let p = self.palette;
         let is_ready = matches!(self.phase, Phase::Ready);
 
+        // Largura útil do miolo do browse (janela menos raiz, sidebar, transferências e paddings).
+        let browse_w = (win_w - 632.0).max(200.0);
         let browser_body = if !is_ready {
             self.render_auth_card(cx).into_any_element()
         } else {
             let main_content = match self.nav {
-                NavSection::Browse => self.render_browse(cx).into_any_element(),
+                NavSection::Browse => self.render_browse(browse_w, cx).into_any_element(),
                 NavSection::Catalog => self.render_catalog(cx).into_any_element(),
                 NavSection::Favorites => self.render_favorites(cx).into_any_element(),
                 NavSection::Playlist(pid) => self.render_playlist(pid, cx).into_any_element(),
