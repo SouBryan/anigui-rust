@@ -466,6 +466,29 @@ impl MpvPlayer {
         self.command(&["set", "volume", &format!("{v:.0}")]);
     }
 
+    pub fn cache_ahead(&self) -> f64 {
+        self.get_double("demuxer-cache-time").unwrap_or(0.0).max(0.0)
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.get_double("speed").unwrap_or(1.0)
+    }
+
+    pub fn set_speed(&self, speed: f64) {
+        self.command(&["set", "speed", &format!("{speed}")]);
+    }
+
+    pub fn seek(&self, seconds: f64) {
+        let v = format!("{seconds:.3}");
+        self.command(&["seek", &v, "absolute"]);
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    pub fn set_sub_pos(&self, percent: f64) {
+        self.command(&["set", "sub-pos", &format!("{percent:.1}")]);
+        self.dirty.store(true, Ordering::Release);
+    }
+
     pub fn muted(&self) -> bool {
         self.get_flag("mute").unwrap_or(false)
     }
