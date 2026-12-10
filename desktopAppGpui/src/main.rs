@@ -78,7 +78,11 @@ fn sync_kit_theme(mode: ThemeMode, p: Palette, window: Option<&mut Window>, cx: 
     let th = KitTheme::global_mut(cx);
     th.background = p.bg;
     th.foreground = p.fg_bright;
-    th.input = p.bg;
+    th.input = if mode == ThemeMode::Twice {
+        gpui_kit::rgb(0xffffff).into()
+    } else {
+        p.bg
+    };
     th.muted_foreground = p.fg_muted;
     th.ring = p.primary;
 }
@@ -405,19 +409,29 @@ fn checkbox_visual(p: Palette, checked: bool) -> gpui_kit::AnyElement {
 
 fn count_badge(p: Palette, ic: AniIcon, count: usize, label: &str) -> gpui_kit::AnyElement {
     let twice = p.mode == ThemeMode::Twice;
+    let is_pastas = label == "pastas";
+    let apricot: gpui_kit::Hsla = gpui_kit::rgb(0xfcc89b).into();
+    let ink2: gpui_kit::Hsla = gpui_kit::rgb(0x2a0f22).into();
+    let white_h = gpui_kit::Hsla { h: 0.0, s: 0.0, l: 1.0, a: 1.0 };
     div()
         .h(px(30.0))
         .px_3()
         .rounded_full()
-        .bg(if twice { p.primary } else { p.surface_elevated })
+        .bg(if twice {
+            if is_pastas { p.primary } else { apricot }
+        } else {
+            p.surface_elevated
+        })
         .flex()
         .items_center()
         .gap_2()
         .child(icon(
             ic,
             12.0,
-            if twice {
-                gpui_kit::rgb(0xffffff).into()
+            if twice && !is_pastas {
+                ink2
+            } else if twice {
+                white_h
             } else {
                 p.fg_muted
             },
@@ -426,8 +440,10 @@ fn count_badge(p: Palette, ic: AniIcon, count: usize, label: &str) -> gpui_kit::
             div()
                 .text_xs()
                 .font_weight(gpui_kit::FontWeight::BOLD)
-                .text_color(if twice {
-                    gpui_kit::Hsla { h: 0.0, s: 0.0, l: 1.0, a: 1.0 }
+                .text_color(if twice && !is_pastas {
+                    ink2
+                } else if twice {
+                    white_h
                 } else {
                     p.fg_bright
                 })
@@ -437,8 +453,10 @@ fn count_badge(p: Palette, ic: AniIcon, count: usize, label: &str) -> gpui_kit::
             div()
                 .text_xs()
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(if twice {
-                    gpui_kit::Hsla { h: 0.0, s: 0.0, l: 1.0, a: 1.0 }
+                .text_color(if twice && !is_pastas {
+                    ink2
+                } else if twice {
+                    white_h
                 } else {
                     p.fg_muted
                 })
@@ -2767,12 +2785,12 @@ impl AppView {
         let twice_hdr = p.mode == ThemeMode::Twice;
         for (i, (label, path)) in crumbs.into_iter().enumerate() {
             let is_last = i == last_idx;
-            if i > 0 && !twice_hdr {
+            if i > 0 {
                 crumb_els.push(
                     div()
                         .text_xs()
-                        .text_color(p.fg_muted)
-                        .child("/")
+                        .text_color(if twice_hdr { p.primary } else { p.fg_muted })
+                        .child(if twice_hdr { "›" } else { "/" })
                         .into_any_element(),
                 );
             }
@@ -2797,16 +2815,28 @@ impl AppView {
                     this.navigate_to(path.clone(), cx);
                 }));
             if twice_hdr {
-                crumb_el = crumb_el
-                    .bg(gpui_kit::rgb(0x2a0f22))
-                    .px_3()
-                    .py(px(5.0))
-                    .rounded_full()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(gpui_kit::rgb(0xfff4ec));
+                crumb_el = if is_last {
+                    crumb_el
+                        .bg(gpui_kit::rgb(0x2a0f22))
+                        .px_3()
+                        .py(px(5.0))
+                        .rounded_full()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(gpui_kit::rgb(0xfcc89b))
+                } else {
+                    crumb_el
+                        .bg(gpui_kit::rgba(0xfcc89bb3))
+                        .px_3()
+                        .py(px(5.0))
+                        .rounded_full()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::BOLD)
+                        .text_color(gpui_kit::rgb(0x2a0f22))
+                };
                 if i == 0 {
                     crumb_el = crumb_el
-                        .child(icon(AniIcon::Home, 12.0, gpui_kit::rgb(0xfff4ec).into()));
+                        .child(icon(AniIcon::Home, 12.0, gpui_kit::rgb(0x2a0f22).into()));
                 }
             }
             crumb_els.push(crumb_el.child(label).into_any_element());
@@ -2850,30 +2880,61 @@ impl AppView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(icon(AniIcon::Cloud, 16.0, p.primary_fg)),
-                            )
-                            .child(
-                                div()
-                                    .font_family(if p.mode == ThemeMode::Twice {
-                                        "Kalam"
+                                    .child(if p.mode == ThemeMode::Twice {
+                                        div()
+                                            .font_family("Bricolage Grotesque")
+                                            .text_base()
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
+                                            .text_color(gpui_kit::rgb(0xffffff))
+                                            .child("Tw")
+                                            .into_any_element()
                                     } else {
-                                        "Inter"
-                                    })
+                                        icon(AniIcon::Cloud, 16.0, p.primary_fg)
+                                            .into_any_element()
+                                    }),
+                            )
+                            .child(if p.mode == ThemeMode::Twice {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .font_family("Bricolage Grotesque")
+                                            .text_base()
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
+                                            .text_color(gpui_kit::rgb(0x2a0f22))
+                                            .child("twice stans"),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .h(px(20.0))
+                                            .rounded_full()
+                                            .bg(gpui_kit::rgb(0xfcc89b))
+                                            .flex()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .font_family("Kalam")
+                                                    .text_xs()
+                                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                                    .text_color(gpui_kit::rgb(0x2a0f22))
+                                                    .child("galeria"),
+                                            ),
+                                    )
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .font_family("Inter")
                                     .flex()
                                     .items_center()
                                     .text_base()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
-                                    .child(
-                                        div()
-                                            .text_color(if p.mode == ThemeMode::Twice {
-                                                p.primary
-                                            } else {
-                                                p.fg_bright
-                                            })
-                                            .child("Ani"),
-                                    )
-                                    .child(div().text_color(p.primary).child("GUI")),
-                            ),
+                                    .child(div().text_color(p.fg_bright).child("Ani"))
+                                    .child(div().text_color(p.primary).child("GUI"))
+                                    .into_any_element()
+                            }),
                     )
                     .when(is_ready, |el| {
                         el.child(div().w(px(1.0)).h(px(22.0)).bg(p.border))
@@ -3037,7 +3098,7 @@ impl AppView {
                                 .border_1()
                                 .border_color(p.border)
                                 .when(p.mode == ThemeMode::Twice, |el| {
-                                    el.h(px(40.0))
+                                    el.h(px(44.0))
                                         .rounded_full()
                                         .border_2()
                                         .border_color(gpui_kit::rgb(0x2a0f22))
@@ -3052,7 +3113,7 @@ impl AppView {
                                         .w(px(28.0))
                                         .h(px(28.0))
                                         .when(p.mode == ThemeMode::Twice, |el| {
-                                            el.w(px(32.0)).h(px(32.0)).rounded_full()
+                                            el.w(px(36.0)).h(px(36.0)).rounded_full()
                                         })
                                         .rounded_md()
                                         .flex()
@@ -3084,7 +3145,7 @@ impl AppView {
                                         .w(px(28.0))
                                         .h(px(28.0))
                                         .when(p.mode == ThemeMode::Twice, |el| {
-                                            el.w(px(32.0)).h(px(32.0)).rounded_full()
+                                            el.w(px(36.0)).h(px(36.0)).rounded_full()
                                         })
                                         .rounded_md()
                                         .flex()
@@ -4896,11 +4957,7 @@ impl AppView {
             .rounded_2xl()
             .bg(p.surface)
             .border_2()
-            .border_color(if is_selected {
-                gpui_kit::Hsla { a: 0.3, ..p.primary }
-            } else {
-                ink_hsla
-            })
+            .border_color(if is_selected { p.primary } else { ink_hsla })
             .p_4()
             .cursor_pointer()
             .flex()
@@ -5226,7 +5283,7 @@ impl AppView {
             .child(if item.is_directory {
                 icon(
                     AniIcon::Folder,
-                    22.0,
+                    if twice { 24.0 } else { 22.0 },
                     if twice && index % 3 == 2 {
                         gpui_kit::rgb(0xffffff).into()
                     } else if twice {
@@ -5260,6 +5317,7 @@ impl AppView {
                     .min_w_0()
                     .font_family(if twice { "Bricolage Grotesque" } else { "Inter" })
                     .text_base()
+                    .when(twice, |el| el.text_lg())
                     .font_weight(if twice {
                         gpui_kit::FontWeight::BOLD
                     } else {
@@ -5555,7 +5613,7 @@ impl AppView {
                             .justify_center()
                             .child(icon(
                                 if is_dir { AniIcon::Folder } else { AniIcon::File },
-                                20.0,
+                                24.0,
                                 gpui_kit::rgb(0x2a0f22).into(),
                             ))
                             .into_any_element()
