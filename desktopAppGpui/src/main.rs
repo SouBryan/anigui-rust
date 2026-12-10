@@ -1328,6 +1328,7 @@ impl AppView {
             return;
         };
         self.nav = NavSection::Browse;
+        self.listing = None;
         self.search_results = None;
         self.search_page = false;
         self.search_hits.clear();
@@ -2650,6 +2651,13 @@ impl AppView {
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
+        let overlay_open = self.modal.is_some()
+            || self.player.is_some()
+            || self.reader.is_some()
+            || self.ctx_menu.is_some()
+            || self.folder_confirm.is_some()
+            || self.pl_delete.is_some()
+            || self.pl_picker;
         let primary10 = gpui_kit::Hsla { a: 0.1, ..p.primary };
         let primary30 = gpui_kit::Hsla { a: 0.3, ..p.primary };
 
@@ -2687,7 +2695,7 @@ impl AppView {
         for (i, (level, label, node_path, active)) in nodes.iter().enumerate() {
             let active = *active;
             let is_fav = !node_path.is_empty() && self.is_favorite(node_path);
-            let hovered = self.hover_tree.as_deref() == Some(node_path.as_str());
+            let hovered = self.hover_tree.as_deref() == Some(node_path.as_str()) && !overlay_open;
             let indent = (*level as f32 * 14.0).min(70.0);
             let nav_path = node_path.clone();
             let star_path = node_path.clone();
@@ -2785,7 +2793,7 @@ impl AppView {
         for (i, pl) in self.playlists.playlists.iter().take(5).enumerate() {
             let pid = pl.id;
             let active = self.nav == NavSection::Playlist(pid);
-            let hovered = self.hover_pl == Some(pid);
+            let hovered = self.hover_pl == Some(pid) && !overlay_open;
             pl_rows.push(
                 div()
                     .id(("side-pl", i))
@@ -2871,7 +2879,7 @@ impl AppView {
                     .to_owned()
                     .into();
                 let active = fav == &self.current_path;
-                let hovered = self.hover_fav.as_deref() == Some(path.as_str());
+                let hovered = self.hover_fav.as_deref() == Some(path.as_str()) && !overlay_open;
                 let nav_path = path.clone();
                 let rm_path = path.clone();
                 let hover_path = path.clone();
@@ -3917,7 +3925,14 @@ impl AppView {
         let p = self.palette;
         let full_path = media::join_path(&self.current_path, &item.name);
         let is_selected = self.selected.contains(&item.name);
-        let hovered = self.hover_card == Some(index);
+        let overlay_open = self.modal.is_some()
+            || self.player.is_some()
+            || self.reader.is_some()
+            || self.ctx_menu.is_some()
+            || self.folder_confirm.is_some()
+            || self.pl_delete.is_some()
+            || self.pl_picker;
+        let hovered = self.hover_card == Some(index) && !overlay_open;
         let twice = p.mode == ThemeMode::Twice;
 
         let (card_bg, title_fg, meta_fg, card_border) = if twice {
@@ -4016,27 +4031,13 @@ impl AppView {
             )
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 if item_click.is_directory {
-                    let is_double = this
-                        .folder_click
-                        .as_ref()
-                        .map(|(at, path, _)| {
-                            path == &nav_path && at.elapsed() < Duration::from_millis(320)
-                        })
-                        .unwrap_or(false);
-                    if is_double {
-                        this.folder_click = None;
-                        this.folder_confirm =
-                            Some((nav_path.clone(), item_click.name.clone()));
-                    } else {
-                        cx.stop_propagation();
-                        this.folder_click = Some((
-                            Instant::now(),
-                            nav_path.clone(),
-                            item_click.name.clone(),
-                        ));
-                        this.navigate_to(nav_path.clone(), cx);
-                        return;
-                    }
+                    cx.stop_propagation();
+                    this.folder_click = Some((
+                        Instant::now(),
+                        nav_path.clone(),
+                        item_click.name.clone(),
+                    ));
+                    this.navigate_to(nav_path.clone(), cx);
                 } else if ev.click_count() >= 2 {
                     cx.stop_propagation();
                     this.play_click = None;
@@ -4060,12 +4061,19 @@ impl AppView {
                     .justify_center()
                     .bg(if item.is_directory {
                         if twice {
-                            gpui_kit::rgb(0xff5fa2).into()
+                            gpui_kit::Background::from(gpui_kit::rgb(0xff5fa2))
                         } else {
-                            p.primary
+                            gpui_kit::linear_gradient(
+                                135.0,
+                                gpui_kit::linear_color_stop(p.primary, 0.0),
+                                gpui_kit::linear_color_stop(
+                                    gpui_kit::Hsla { a: 0.7, ..p.primary },
+                                    1.0,
+                                ),
+                            )
                         }
                     } else {
-                        p.surface_elevated
+                        gpui_kit::Background::from(p.surface_elevated)
                     })
                     .child(if item.is_directory {
                         icon(
@@ -4093,13 +4101,23 @@ impl AppView {
                     .flex_1()
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_base()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(title_fg)
                             .truncate()
                             .child(item.name.clone()),
                     )
-                    .child(div().text_xs().text_color(meta_fg).truncate().child(meta)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(meta_fg)
+                            .truncate()
+                            .child(meta),
+                    ),
             )
             .when(hovered || is_selected, |el| {
                 el.child(
@@ -4191,27 +4209,13 @@ impl AppView {
             )
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 if item_click.is_directory {
-                    let is_double = this
-                        .folder_click
-                        .as_ref()
-                        .map(|(at, path, _)| {
-                            path == &nav_path && at.elapsed() < Duration::from_millis(320)
-                        })
-                        .unwrap_or(false);
-                    if is_double {
-                        this.folder_click = None;
-                        this.folder_confirm =
-                            Some((nav_path.clone(), item_click.name.clone()));
-                    } else {
-                        cx.stop_propagation();
-                        this.folder_click = Some((
-                            Instant::now(),
-                            nav_path.clone(),
-                            item_click.name.clone(),
-                        ));
-                        this.navigate_to(nav_path.clone(), cx);
-                        return;
-                    }
+                    cx.stop_propagation();
+                    this.folder_click = Some((
+                        Instant::now(),
+                        nav_path.clone(),
+                        item_click.name.clone(),
+                    ));
+                    this.navigate_to(nav_path.clone(), cx);
                 } else if ev.click_count() >= 2 {
                     cx.stop_propagation();
                     this.play_click = None;
@@ -4273,6 +4277,8 @@ impl AppView {
                     ))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_base()
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(p.fg)
@@ -4342,7 +4348,7 @@ impl AppView {
             )
     }
 
-    fn render_transfer_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_transfer_panel(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let jobs = self.jobs.lock().map(|g| g.clone()).unwrap_or_default();
         let has_done = jobs.iter().any(|j| !j.is_active());
@@ -4565,7 +4571,7 @@ impl AppView {
         }
 
         div()
-            .w(px(310.0))
+            .w(px(width))
             .h_full()
             .rounded_2xl()
             .bg(p.surface)
@@ -7434,7 +7440,16 @@ impl Render for AppView {
         let is_ready = matches!(self.phase, Phase::Ready);
 
         // Largura útil do miolo do browse (janela menos raiz, sidebar, transferências e paddings).
-        let browse_w = (win_w - 632.0).max(200.0);
+        let stacked = win_w < 960.0;
+        let transfers_w = if win_w >= 1120.0 { 320.0 } else { 280.0 };
+        let show_sidebar = win_w >= 1000.0;
+        let browse_w = (win_w
+            - 32.0
+            - if show_sidebar { 240.0 } else { 0.0 }
+            - if stacked { 0.0 } else { transfers_w + 16.0 }
+            - 32.0
+            - 2.0)
+            .max(200.0);
         let browser_body = if !is_ready {
             self.render_auth_card(cx).into_any_element()
         } else {
@@ -7447,7 +7462,7 @@ impl Render for AppView {
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .child(self.render_sidebar(cx))
+                .when(show_sidebar, |el| el.child(self.render_sidebar(cx)))
                 .child(main_content)
                 .into_any_element()
         };
@@ -7462,6 +7477,7 @@ impl Render for AppView {
             .unwrap_or((0, 0));
 
         let browser_panel = div()
+            .id("browser-panel")
             .flex_1()
             .h_full()
             .rounded_2xl()
@@ -7471,6 +7487,19 @@ impl Render for AppView {
             .overflow_hidden()
             .flex()
             .flex_col()
+            .on_click(cx.listener(|this, _, _, cx| {
+                // Como o check_folder_double do egui: durante o carregamento, qualquer
+                // segundo clique rápido no painel confirma o download da pasta recém-aberta.
+                if this.listing.is_none() {
+                    if let Some((at, path, name)) = this.folder_click.clone() {
+                        if at.elapsed() < Duration::from_millis(320) {
+                            this.folder_click = None;
+                            this.folder_confirm = Some((path, name));
+                            cx.notify();
+                        }
+                    }
+                }
+            }))
             .child(self.render_browser_header(cx))
             .child(browser_body)
             .when(is_ready, |el| {
@@ -7673,12 +7702,23 @@ impl Render for AppView {
             .size_full()
             .p_4()
             .flex()
+            .when(stacked, |el| el.flex_col())
             .gap_4()
             .bg(p.bg)
             .text_color(p.fg)
             .child(browser_panel)
             .when(is_ready, |el| {
-                el.child(self.render_transfer_panel(cx))
+                el.child(
+                    div()
+                        .when(stacked, |el| {
+                            el.w_full()
+                                .h(px(((win_h - 48.0) * 0.35).clamp(140.0, 200.0)))
+                        })
+                        .child(self.render_transfer_panel(
+                            if stacked { win_w - 32.0 } else { transfers_w },
+                            cx,
+                        )),
+                )
             })
             .when(self.pl_picker, |el| {
                 el.child(
@@ -7708,7 +7748,7 @@ impl Render for AppView {
                                 .id("user-menu-card")
                                 .absolute()
                                 .top(px(72.0))
-                                .right(px(342.0))
+                                .right(px(if stacked { 24.0 } else { transfers_w + 22.0 }))
                                 .w(px(220.0))
                                 .p_2()
                                 .rounded_xl()
