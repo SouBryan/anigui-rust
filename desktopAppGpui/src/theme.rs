@@ -47,10 +47,8 @@ pub struct Palette {
     pub fg_bright: Hsla,
     pub border: Hsla,
     pub border_hover: Hsla,
-    pub success: Hsla,
     pub warning: Hsla,
     pub destructive: Hsla,
-    pub apricot: Hsla,
 }
 
 impl Palette {
@@ -71,10 +69,8 @@ impl Palette {
                 fg_bright: rgb(0xffffff).into(),
                 border: rgb(0x27272a).into(),
                 border_hover: rgb(0x3f3f46).into(),
-                success: rgb(0x22c55e).into(),
                 warning: rgb(0xeab308).into(),
                 destructive: rgb(0xdc2626).into(),
-                apricot: rgb(0x27272a).into(),
             },
             ThemeMode::Light => Self {
                 mode,
@@ -91,10 +87,8 @@ impl Palette {
                 fg_bright: rgb(0x09090b).into(),
                 border: rgb(0xe4e4e7).into(),
                 border_hover: rgb(0xd4d4d8).into(),
-                success: rgb(0x16a34a).into(),
                 warning: rgb(0xca8a04).into(),
                 destructive: rgb(0xdc2626).into(),
-                apricot: rgb(0xe4e4e7).into(),
             },
             ThemeMode::Twice => Self {
                 mode,
@@ -111,10 +105,8 @@ impl Palette {
                 fg_bright: rgb(0x2a0f22).into(),
                 border: rgba(0x2a0f2226).into(),
                 border_hover: rgb(0x2a0f22).into(),
-                success: rgb(0x2e7d4f).into(),
                 warning: rgb(0xe0a100).into(),
                 destructive: rgb(0xc0264b).into(),
-                apricot: rgb(0xfcc89b).into(),
             },
         }
     }

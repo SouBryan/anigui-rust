@@ -4,6 +4,7 @@
 /// precisam entrar no histórico com a própria identidade: guardar só o caminho fazia o voltar/
 /// avançar cair na pasta errada (ou trocar de tela por trás do usuário).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // API compartilhada: variantes construídas pelo desktopApp (egui); GPUI consome nas próximas rodadas.
 pub enum Spot {
     Folder(String),
     Playlist(u64),

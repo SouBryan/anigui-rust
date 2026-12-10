@@ -49,6 +49,7 @@ impl std::error::Error for Error {}
 
 impl Error {
     /// Token recusado pelo servidor: repetir com a mesma sessão salva nunca vai funcionar.
+    #[allow(dead_code)] // API compartilhada: usado pelo desktopApp (egui); GPUI consome nas próximas rodadas.
     pub fn is_auth(&self) -> bool {
         matches!(self, Error::Denied(_))
     }

@@ -32,6 +32,7 @@ pub struct Stream {
 /// Processo do player externo + proxy local (quando o arquivo é remoto).
 pub struct Launch {
     pub stream: Option<Stream>,
+    #[allow(dead_code)] // API compartilhada: usado pelo desktopApp (egui); GPUI consome nas próximas rodadas.
     pub child: std::process::Child,
 }
 
@@ -103,6 +104,7 @@ pub fn launch(
 }
 
 /// Abre o player com uma fila inteira de episódios remotos (playlist ou pasta).
+#[allow(dead_code)] // API compartilhada: usado pelo desktopApp (egui); GPUI consome nas próximas rodadas.
 pub fn launch_queue(
     kind: Kind,
     items: &[(&str, &str)],
@@ -141,6 +143,7 @@ pub fn launch_queue(
     Ok(Launch { stream: Some(stream), child })
 }
 
+#[allow(dead_code)] // API compartilhada: usada via launch_queue (egui); GPUI consome nas próximas rodadas.
 fn build_m3u8(kind: Kind, titles: &[&str], urls: &[String], start: usize) -> String {
     let from = match kind {
         // MPV recebe `--playlist-start=<start>`, então mantém os anteriores para voltar.
@@ -162,6 +165,7 @@ pub fn start_proxy(remote: &str, cookie: &str) -> Result<(String, Stream), Strin
 }
 
 /// Sobe um proxy local para múltiplos itens (`/<token>/<indice>`).
+#[allow(dead_code)] // API compartilhada: usado pelo desktopApp (egui); GPUI consome nas próximas rodadas.
 pub fn start_multi_proxy(remotes: &[String], cookie: &str) -> Result<(Vec<String>, Stream), String> {
     let upstream = format!("{}/api/download", crate::config::nuvem_url());
     start_multi_proxy_with(remotes, cookie, &upstream)

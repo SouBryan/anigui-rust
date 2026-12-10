@@ -180,6 +180,7 @@ fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> u64 {
 
 /// Caminho relativo da nuvem → caminho local, um `safe_name` por componente.
 /// Componentes `..` e vazios não sobrevivem, então nada escapa da pasta de downloads.
+#[allow(dead_code)] // API compartilhada: usado pelo desktopApp (egui); GPUI consome nas próximas rodadas.
 pub fn local_rel(rel: &str) -> std::path::PathBuf {
     let mut out = std::path::PathBuf::new();
     for part in rel.split('/').filter(|p| !p.is_empty() && *p != "." && *p != "..") {
