@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "anigui-desktop-gpui"
-version = "0.7.0-dev.3"
+version = "0.7.0-dev.4"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
