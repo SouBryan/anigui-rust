@@ -148,7 +148,6 @@ enum Msg {
         weight: u64,
     },
     ReaderReady {
-        remote: String,
         title: String,
         path: PathBuf,
         pages: Vec<String>,
@@ -846,7 +845,6 @@ impl AppView {
                             }
                         }
                         Msg::ReaderReady {
-                            remote: _,
                             title,
                             path,
                             pages,
@@ -1495,7 +1493,6 @@ impl AppView {
                 Ok(pages) if !pages.is_empty() => match media::cbz_page(&cache_path, &pages[0]) {
                     Ok(rgba) => {
                         let _ = tx.send(Msg::ReaderReady {
-                            remote,
                             title,
                             path: cache_path,
                             pages,
