@@ -15,6 +15,7 @@ const MPV_FORMAT_DOUBLE: c_int = 5;
 const MPV_FORMAT_FLAG: c_int = 3;
 const MPV_EVENT_LOG_MESSAGE: c_int = 2;
 const MPV_EVENT_END_FILE: c_int = 7;
+const MPV_END_FILE_REASON_EOF: c_int = 0;
 
 const MPV_RENDER_PARAM_INVALID: c_int = 0;
 const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
@@ -35,6 +36,12 @@ struct MpvEvent {
     error: c_int,
     reply_userdata: u64,
     data: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvEndFile {
+    reason: c_int,
+    error: c_int,
 }
 
 #[repr(C)]
@@ -300,8 +307,12 @@ impl MpvPlayer {
             if id == 0 {
                 break;
             }
-            if id == MPV_EVENT_END_FILE {
-                self.ended = true;
+            if id == MPV_EVENT_END_FILE && !data.is_null() {
+                // Só o fim natural conta como EOF; erro de carga/stop não avança a fila.
+                let ef = unsafe { &*(data as *const MpvEndFile) };
+                if ef.reason == MPV_END_FILE_REASON_EOF {
+                    self.ended = true;
+                }
             } else if id == MPV_EVENT_LOG_MESSAGE && !data.is_null() {
                 let msg = unsafe { &*(data as *const MpvLogMessage) };
                 if !msg.text.is_null() {

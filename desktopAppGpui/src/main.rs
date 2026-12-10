@@ -3855,6 +3855,7 @@ impl AppView {
                     .justify_center()
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
                         this.player_focus.focus(window, cx);
                         if let Some(pl) = &this.player {
                             pl.mpv.toggle_pause();
