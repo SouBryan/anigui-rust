@@ -256,6 +256,22 @@ fn player_source(
     }
 }
 
+fn split_hits<'a>(
+    results: &'a [anitsu::SearchResult],
+    query: &str,
+) -> (Vec<&'a anitsu::SearchResult>, Vec<&'a anitsu::SearchResult>) {
+    let mut matched = Vec::new();
+    let mut others = Vec::new();
+    for r in results {
+        if catalog::matches(&r.name, query) || catalog::matches(&r.path, query) {
+            matched.push(r);
+        } else {
+            others.push(r);
+        }
+    }
+    (matched, others)
+}
+
 fn decode_render_image(bytes: &[u8]) -> Option<(Arc<RenderImage>, u64)> {
     let dyn_img = image::load_from_memory(bytes).ok()?;
     let mut rgba = dyn_img.into_rgba8();
@@ -335,6 +351,9 @@ struct AppView {
     search_query: String,
     search_dirty_at: Option<Instant>,
     search_results: Option<SearchResponse>,
+    search_page: bool,
+    search_loading: bool,
+    search_hits: Vec<catalog::Entry>,
     favorites: Vec<String>,
     playlists: playlist::Store,
     catalog: Vec<catalog::Entry>,
@@ -381,14 +400,17 @@ impl AppView {
                     if val.trim().is_empty() {
                         this.search_dirty_at = None;
                         this.search_results = None;
-                    } else if this.nav == NavSection::Browse {
+                        this.search_hits.clear();
+                        this.search_loading = false;
+                        this.search_page = false;
+                    } else {
                         this.search_dirty_at = Some(Instant::now() + Duration::from_millis(320));
                     }
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
                     this.search_dirty_at = None;
-                    this.run_search(cx);
+                    this.open_search_page(cx);
                 }
                 _ => {}
             }
@@ -419,6 +441,9 @@ impl AppView {
             search_query: String::new(),
             search_dirty_at: None,
             search_results: None,
+            search_page: false,
+            search_loading: false,
+            search_hits: Vec::new(),
             favorites,
             playlists,
             catalog: cached_catalog,
@@ -563,15 +588,27 @@ impl AppView {
                                 self.phase = Phase::Ready;
                             }
                         }
-                        Msg::Searched(res) => match res {
-                            Ok(resp) => {
-                                self.search_results = Some(resp);
-                                self.sync_presence();
+                        Msg::Searched(res) => {
+                            self.search_loading = false;
+                            match res {
+                                Ok(resp) if !resp.results.is_empty() => {
+                                    self.search_results = Some(resp);
+                                    self.search_hits.clear();
+                                    self.sync_presence();
+                                }
+                                _ => {
+                                    // Vazio ou fora do ar: o catálogo local cobre a consulta (como no egui).
+                                    let q = self.search_query.clone();
+                                    self.search_hits = catalog::search(&self.catalog, &q)
+                                        .into_iter()
+                                        .take(400)
+                                        .cloned()
+                                        .collect();
+                                    self.search_results =
+                                        Some(SearchResponse { query: q, results: Vec::new() });
+                                }
                             }
-                            Err(err) => {
-                                self.status_toast = Some(format!("Erro na busca: {err}"));
-                            }
-                        },
+                        }
                         Msg::CatalogReady(entries) => {
                             self.catalog_busy = false;
                             self.catalog = entries;
@@ -846,6 +883,10 @@ impl AppView {
         };
         self.nav = NavSection::Browse;
         self.search_results = None;
+        self.search_page = false;
+        self.search_hits.clear();
+        self.search_loading = false;
+        self.search_dirty_at = None;
         self.status_toast = Some(if path.is_empty() {
             "Carregando Acervo...".into()
         } else {
@@ -927,7 +968,7 @@ impl AppView {
         let Some(mut session) = self.session.clone() else {
             return;
         };
-        self.nav = NavSection::Browse;
+        self.search_loading = true;
         cx.notify();
 
         let tx = self.tx.clone();
@@ -938,6 +979,20 @@ impl AppView {
             };
             let _ = tx.send(Msg::Searched(res));
         });
+    }
+
+    fn open_search_page(&mut self, cx: &mut Context<Self>) {
+        if self.search_query.trim().is_empty() {
+            return;
+        }
+        self.search_page = true;
+        self.search_dirty_at = None;
+        // Se o popover já buscou esta consulta, não repete a chamada.
+        if self.search_results.is_none() && self.search_hits.is_empty() && !self.search_loading {
+            self.run_search(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     fn enqueue_file(&mut self, file: &FileInfo, cx: &mut Context<Self>) {
@@ -1665,8 +1720,10 @@ impl AppView {
                     .items_center()
                     .gap_2()
                     .when(is_ready, |el| {
+                        let popover = self.search_popover_el(cx);
                         el.child(
                             div()
+                                .relative()
                                 .w(px(220.0))
                                 .h(px(34.0))
                                 .px_2()
@@ -1683,7 +1740,8 @@ impl AppView {
                                         .flex_1()
                                         .min_w_0()
                                         .child(Input::new(&self.search_input).cleanable(true)),
-                                ),
+                                )
+                                .when_some(popover, |el, pop| el.child(pop)),
                         )
                         .child(
                             div()
@@ -2333,82 +2391,296 @@ impl AppView {
             .into_any_element()
     }
 
+    fn search_popover_el(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        if self.search_query.trim().is_empty() || self.search_page {
+            return None;
+        }
+        let p = self.palette;
+        // (nome, caminho, rótulo, é pasta) — servidor primeiro, catálogo só no fallback.
+        let mut rows: Vec<(String, String, String, bool)> = Vec::new();
+        if !self.search_hits.is_empty() {
+            rows = self
+                .search_hits
+                .iter()
+                .take(6)
+                .map(|e| (e.name.clone(), e.folder(), "catálogo".to_owned(), true))
+                .collect();
+        } else if let Some(results) = &self.search_results {
+            let (matched, others) = split_hits(&results.results, self.search_query.trim());
+            rows = matched
+                .iter()
+                .chain(others.iter())
+                .take(6)
+                .map(|r| {
+                    let is_dir = r.kind.eq_ignore_ascii_case("directory")
+                        || r.kind.eq_ignore_ascii_case("dir");
+                    (r.name.clone(), r.path.clone(), r.kind.clone(), is_dir)
+                })
+                .collect();
+        }
+        if rows.is_empty() && !self.search_loading && self.search_results.is_none() {
+            return None;
+        }
+
+        let mut row_els = Vec::with_capacity(rows.len());
+        for (i, (name, path, kind, is_dir)) in rows.iter().enumerate() {
+            let target = path.clone();
+            let is_dir = *is_dir;
+            row_els.push(
+                div()
+                    .id(("sr", i))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .justify_between()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if is_dir {
+                            this.navigate_to(target.clone(), cx);
+                        } else {
+                            let parent = target
+                                .rsplit_once('/')
+                                .map(|(a, _)| a.to_owned())
+                                .unwrap_or_default();
+                            this.navigate_to(parent, cx);
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.fg)
+                                    .truncate()
+                                    .child(name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.fg_muted)
+                                    .truncate()
+                                    .child(path.clone()),
+                            ),
+                    )
+                    .child(div().text_xs().text_color(p.fg_muted).child(kind.clone()))
+                    .into_any_element(),
+            );
+        }
+
+        let panel = div()
+            .absolute()
+            .top(px(38.0))
+            .right_0()
+            .w(px(320.0))
+            .rounded_lg()
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .p_1()
+            .flex()
+            .flex_col()
+            .gap_1();
+        Some(if row_els.is_empty() {
+            let msg = if self.search_loading {
+                "Buscando…"
+            } else {
+                "Nenhum resultado. Enter abre a busca completa."
+            };
+            panel
+                .child(div().px_2().py_2().text_sm().text_color(p.fg_muted).child(msg))
+                .into_any_element()
+        } else {
+            panel.children(row_els).into_any_element()
+        })
+    }
+
     fn render_browse(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
 
-        if let Some(search) = &self.search_results {
-            let mut rows = Vec::with_capacity(search.results.len());
-            for (i, r) in search.results.iter().enumerate() {
-                let target = r.path.clone();
-                let is_dir = r.kind.eq_ignore_ascii_case("directory")
-                    || r.kind.eq_ignore_ascii_case("dir");
-                rows.push(
-                    div()
-                        .id(("search-res", i))
-                        .px_4()
-                        .py_3()
-                        .rounded_xl()
-                        .bg(p.bg)
-                        .border_1()
-                        .border_color(p.border)
-                        .hover(|s| s.border_color(p.primary))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if is_dir {
+        if self.search_page && (self.search_results.is_some() || !self.search_hits.is_empty()) {
+            let q = self.search_query.trim().to_owned();
+            let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+            let label = if !self.search_hits.is_empty() {
+                for (i, e) in self.search_hits.iter().enumerate() {
+                    let target = e.folder();
+                    rows.push(
+                        div()
+                            .id(("search-hit", i))
+                            .px_4()
+                            .py_2()
+                            .rounded_xl()
+                            .bg(p.bg)
+                            .border_1()
+                            .border_color(p.border)
+                            .hover(|s| s.border_color(p.primary))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 this.navigate_to(target.clone(), cx);
-                            } else {
-                                let parent = target
-                                    .rsplit_once('/')
-                                    .map(|(a, _)| a.to_owned())
-                                    .unwrap_or_default();
-                                this.navigate_to(parent, cx);
-                            }
-                        }))
-                        .child(
+                            }))
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(px(2.0))
+                                    .rounded_md()
+                                    .bg(p.surface_elevated)
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .text_color(p.fg_muted)
+                                    .child("catálogo"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(p.fg)
+                                            .truncate()
+                                            .child(e.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.fg_muted)
+                                            .truncate()
+                                            .child(e.folder()),
+                                    ),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                format!("{} no catálogo local para \"{}\"", self.search_hits.len(), q)
+            } else if let Some(search) = &self.search_results {
+                let (matched, others) = split_hits(&search.results, &q);
+                let split = matched.len();
+                let total = matched.len() + others.len();
+                let has_others = split > 0 && split < total;
+                let mut idx = 0usize;
+                for (r, is_matched) in matched
+                    .iter()
+                    .map(|r| (r, true))
+                    .chain(others.iter().map(|r| (r, false)))
+                {
+                    if idx == split && has_others {
+                        rows.push(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .child(icon(
-                                    if is_dir { AniIcon::Folder } else { AniIcon::File },
-                                    16.0,
-                                    p.primary,
-                                ))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                                .text_color(p.fg_bright)
-                                                .child(r.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(p.fg_muted)
-                                                .child(r.path.clone()),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .px_2()
-                                .py(px(2.0))
-                                .rounded_md()
-                                .bg(p.primary_soft)
+                                .px_1()
+                                .pt_2()
                                 .text_xs()
-                                .text_color(p.primary)
-                                .child(if is_dir { "Pasta" } else { "Arquivo" }),
-                        )
-                        .into_any_element(),
-                );
+                                .font_weight(gpui_kit::FontWeight::BOLD)
+                                .text_color(p.fg_muted)
+                                .child("Outros resultados (por aproximação)")
+                                .into_any_element(),
+                        );
+                    }
+                    let target = r.path.clone();
+                    let is_dir = r.kind.eq_ignore_ascii_case("directory")
+                        || r.kind.eq_ignore_ascii_case("dir");
+                    rows.push(
+                        div()
+                            .id(("search-res", idx))
+                            .px_4()
+                            .py_2()
+                            .rounded_xl()
+                            .bg(p.bg)
+                            .border_1()
+                            .border_color(p.border)
+                            .hover(|s| s.border_color(p.primary))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if is_dir {
+                                    this.navigate_to(target.clone(), cx);
+                                } else {
+                                    let parent = target
+                                        .rsplit_once('/')
+                                        .map(|(a, _)| a.to_owned())
+                                        .unwrap_or_default();
+                                    this.navigate_to(parent, cx);
+                                }
+                            }))
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(px(2.0))
+                                    .rounded_md()
+                                    .bg(p.surface_elevated)
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .text_color(if is_matched { p.primary } else { p.fg_muted })
+                                    .child(r.kind.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(if is_matched { p.fg } else { p.fg_muted })
+                                            .truncate()
+                                            .child(r.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.fg_muted)
+                                            .truncate()
+                                            .child(r.path.clone()),
+                                    ),
+                            )
+                            .into_any_element(),
+                    );
+                    idx += 1;
+                }
+                if has_others {
+                    format!(
+                        "{} resultados para \"{}\" — {} casam e {} são aproximados",
+                        total, q, split, total - split
+                    )
+                } else {
+                    format!("{} resultados para \"{}\"", total, q)
+                }
+            } else {
+                String::new()
+            };
+
+            if rows.is_empty() {
+                return div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .text_color(p.fg_muted)
+                    .child(if self.search_loading {
+                        "Buscando…"
+                    } else {
+                        "Nenhum resultado encontrado"
+                    })
+                    .into_any_element();
             }
+
             return div()
                 .id("search-scroll")
                 .flex_1()
@@ -2426,13 +2698,9 @@ impl AppView {
                         .child(
                             div()
                                 .text_sm()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(p.fg_bright)
-                                .child(format!(
-                                    "Resultados para \"{}\" ({})",
-                                    search.query,
-                                    search.results.len()
-                                )),
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .text_color(p.fg_muted)
+                                .child(label),
                         )
                         .child(
                             div()
@@ -2446,13 +2714,11 @@ impl AppView {
                                 .cursor_pointer()
                                 .text_xs()
                                 .text_color(p.fg)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.search_query.clear();
-                                    this.search_results = None;
-                                    this.search_input.update(cx, |s, cx| s.set_value("", window, cx));
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.search_page = false;
                                     cx.notify();
                                 }))
-                                .child("Limpar busca"),
+                                .child("Voltar às pastas"),
                         ),
                 )
                 .child(div().flex().flex_col().gap_2().children(rows))
