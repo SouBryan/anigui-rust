@@ -2794,52 +2794,61 @@ impl AppView {
                         .into_any_element(),
                 );
             }
-            let mut crumb_el = div()
-                .id(("hdr-crumb", i))
-                .px_2()
-                .py(px(4.0))
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|s| s.bg(p.surface_hover))
-                .flex()
-                .items_center()
-                .gap_1()
-                .text_xs()
-                .font_weight(if is_last {
-                    gpui_kit::FontWeight::SEMIBOLD
-                } else {
-                    gpui_kit::FontWeight::NORMAL
-                })
-                .text_color(if is_last { p.fg_bright } else { p.fg_muted })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.navigate_to(path.clone(), cx);
-                }));
             if twice_hdr {
-                crumb_el = if is_last {
-                    crumb_el
-                        .bg(gpui_kit::rgb(0x2a0f22))
-                        .px_3()
-                        .py(px(5.0))
-                        .rounded_full()
-                        .text_sm()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(gpui_kit::rgb(0xfcc89b))
-                } else {
-                    crumb_el
-                        .bg(gpui_kit::rgba(0xfcc89bb3))
-                        .px_3()
-                        .py(px(5.0))
-                        .rounded_full()
-                        .text_sm()
-                        .font_weight(gpui_kit::FontWeight::BOLD)
-                        .text_color(gpui_kit::rgb(0x2a0f22))
-                };
-                if i == 0 {
-                    crumb_el = crumb_el
-                        .child(icon(AniIcon::Home, 12.0, gpui_kit::rgb(0x2a0f22).into()));
-                }
+                let inner = div()
+                    .bg(if is_last {
+                        gpui_kit::rgb(0x2a0f22)
+                    } else {
+                        gpui_kit::rgba(0xfcc89bb3)
+                    })
+                    .px_3()
+                    .py(px(5.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .text_color(if is_last {
+                        gpui_kit::rgb(0xfcc89b)
+                    } else {
+                        gpui_kit::rgb(0x2a0f22)
+                    })
+                    .when(i == 0, |el| {
+                        el.child(icon(AniIcon::Home, 12.0, gpui_kit::rgb(0x2a0f22).into()))
+                    })
+                    .child(label);
+                crumb_els.push(
+                    div()
+                        .id(("hdr-crumb", i))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.navigate_to(path.clone(), cx);
+                        }))
+                        .child(inner)
+                        .into_any_element(),
+                );
+            } else {
+                let crumb_el = div()
+                    .id(("hdr-crumb", i))
+                    .px_2()
+                    .py(px(4.0))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .text_xs()
+                    .font_weight(if is_last {
+                        gpui_kit::FontWeight::SEMIBOLD
+                    } else {
+                        gpui_kit::FontWeight::NORMAL
+                    })
+                    .text_color(if is_last { p.fg_bright } else { p.fg_muted })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.navigate_to(path.clone(), cx);
+                    }))
+                    .child(label);
+                crumb_els.push(crumb_el.into_any_element());
             }
-            crumb_els.push(crumb_el.child(label).into_any_element());
         }
 
         let parent_path = self.listing.as_ref().and_then(|l| l.parent.clone());
@@ -2877,64 +2886,37 @@ impl AppView {
                                     .h(px(30.0))
                                     .rounded_lg()
                                     .bg(p.primary)
+                                    .when(p.mode == ThemeMode::Twice, |el| {
+                                        el.bg(gpui_kit::transparent_black())
+                                    })
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .child(if p.mode == ThemeMode::Twice {
-                                        div()
-                                            .font_family("Bricolage Grotesque")
-                                            .text_base()
-                                            .font_weight(gpui_kit::FontWeight::BOLD)
-                                            .text_color(gpui_kit::rgb(0xffffff))
-                                            .child("Tw")
+                                        img("anigui/twice.png")
+                                            .w(px(30.0))
+                                            .h(px(30.0))
+                                            .object_fit(gpui_kit::ObjectFit::Contain)
                                             .into_any_element()
                                     } else {
                                         icon(AniIcon::Cloud, 16.0, p.primary_fg)
                                             .into_any_element()
                                     }),
                             )
-                            .child(if p.mode == ThemeMode::Twice {
+                            .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .font_family("Bricolage Grotesque")
-                                            .text_base()
-                                            .font_weight(gpui_kit::FontWeight::BOLD)
-                                            .text_color(gpui_kit::rgb(0x2a0f22))
-                                            .child("twice stans"),
-                                    )
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .h(px(20.0))
-                                            .rounded_full()
-                                            .bg(gpui_kit::rgb(0xfcc89b))
-                                            .flex()
-                                            .items_center()
-                                            .child(
-                                                div()
-                                                    .font_family("Kalam")
-                                                    .text_xs()
-                                                    .font_weight(gpui_kit::FontWeight::BOLD)
-                                                    .text_color(gpui_kit::rgb(0x2a0f22))
-                                                    .child("galeria"),
-                                            ),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                div()
-                                    .font_family("Inter")
+                                    .font_family(if p.mode == ThemeMode::Twice {
+                                        "Bricolage Grotesque"
+                                    } else {
+                                        "Inter"
+                                    })
                                     .flex()
                                     .items_center()
                                     .text_base()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
                                     .child(div().text_color(p.fg_bright).child("Ani"))
-                                    .child(div().text_color(p.primary).child("GUI"))
-                                    .into_any_element()
-                            }),
+                                    .child(div().text_color(p.primary).child("GUI")),
+                            ),
                     )
                     .when(is_ready, |el| {
                         el.child(div().w(px(1.0)).h(px(22.0)).bg(p.border))
@@ -5140,7 +5122,7 @@ impl AppView {
                     .child(meta),
             );
 
-        let off = if hovered { 6.0 } else { 4.0 };
+        let off = if hovered { 7.0 } else { 4.0 };
         div()
             .relative()
             .w(px(card_w))
@@ -5443,7 +5425,7 @@ impl AppView {
         }
 
         if twice {
-            let off = if hovered { 6.0 } else { 4.0 };
+            let off = if hovered { 7.0 } else { 4.0 };
             let mut wrap = div()
                 .relative()
                 .w(px(card_w))
@@ -6242,15 +6224,7 @@ impl AppView {
                                     .items_center()
                                     .text_xl()
                                     .font_weight(gpui_kit::FontWeight::BOLD)
-                                    .child(
-                                        div()
-                                            .text_color(if p.mode == ThemeMode::Twice {
-                                                p.primary
-                                            } else {
-                                                p.fg_bright
-                                            })
-                                            .child("Ani"),
-                                    )
+                                    .child(div().text_color(p.fg_bright).child("Ani"))
                                     .child(div().text_color(p.primary).child("GUI"))
                                     .into_any_element(),
                             })

@@ -229,6 +229,20 @@ components:
     boxShadow: "0 0 0 2px #2a0f22, 4px 4px 0 #2a0f22"
   card-hover:
     boxShadow: "0 0 0 2px #2a0f22, 7px 7px 0 #2a0f22"
+  file-card:
+    backgroundColor: "{colors.card}"
+    textColor: "{colors.card-foreground}"
+    rounded: "{rounded.card}"
+    boxShadow: "0 0 0 2px #2a0f22, 4px 4px 0 #2a0f22"
+    height: "158px (largura 289px no container de 1208px; proporção ~0.55)"
+  file-card-name:
+    typography: "{typography.card-title}"
+    lineClamp: 2
+  file-card-meta:
+    fontFamily: "{typography.body-md}"
+    fontSize: 13px
+    fontWeight: 700
+    format: "297.3 MB • 17 de abr. de 2026 (tamanho sempre com 1 casa; data pt-BR abreviada com ponto)"
   card-title:
     textColor: "{colors.ink}"
     typography: "{typography.card-title}"
@@ -243,16 +257,34 @@ components:
     rounded: "{rounded.full}"
     padding: 7px 14px
     boxShadow: "0 0 0 2px #2a0f22"
+  badge-count-folders:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.primary-foreground}"
+    typography: "{typography.label-md}"
+    rounded: "{rounded.full}"
+    padding: 7px 14px
+    boxShadow: "0 0 0 2px #2a0f22"
+  badge-count-files:
+    backgroundColor: "{colors.apricot}"
+    textColor: "{colors.ink}"
+    typography: "{typography.label-md}"
+    rounded: "{rounded.full}"
+    padding: 7px 14px
+    boxShadow: "0 0 0 2px #2a0f22"
   breadcrumb-item:
     backgroundColor: "rgba(252, 200, 155, 0.7)"
     textColor: "{colors.ink}"
     typography: "{typography.crumb}"
     padding: 6px 12px
+    borderRadius: 6px
+    transform: "rotate(-1deg) / rotate(1deg) alternado por item"
   breadcrumb-current:
     backgroundColor: "{colors.ink}"
     textColor: "{colors.apricot}"
     typography: "{typography.crumb}"
     padding: 6px 12px
+    borderRadius: 6px
+    transform: "rotate(-1deg) / rotate(1deg) alternado por item"
   table-wrap:
     backgroundColor: "{colors.card}"
     rounded: "{rounded.lg}"
@@ -269,6 +301,15 @@ components:
     borderColor: "{colors.border}"
     borderWidth: 1px
     height: 63px
+  table-row-name:
+    fontFamily: "\"Bricolage Grotesque\", Karla, sans-serif"
+    fontSize: 16px
+    fontWeight: 800
+  table-row-tile:
+    width: 38px
+    height: 38px
+    borderRadius: "{rounded.icon-table}"
+    boxShadow: "inset 0 0 0 2px #2a0f22"
   checkbox:
     backgroundColor: "{colors.card}"
     rounded: "{rounded.checkbox}"
@@ -289,6 +330,9 @@ components:
   link:
     textColor: "{colors.hot}"
     typography: "{typography.caption}"
+  brand-logo:
+    asset: "twice.png (script Tw rosa sobre transparente, 581x527)"
+    wordmark: "Bricolage Grotesque 800 (no app desktop o texto e o nome do app, ex. AniGUI, na fonte do site)"
 ---
 
 # AniGUI Desktop — referência visual alternativa Twice Stans Galeria
@@ -297,7 +341,7 @@ components:
 
 **Extração 1:1**, em 07/12/2026, da aplicação `https://www.twicestans.moe/` (`/login/` e área autenticada `/`) e de `https://nuvem.twicestans.moe/` (`Twice Stans · Galeria`). O objetivo é documentar fielmente a identidade visual alternativa do projeto — papel creme/pêssego pontilhado, tinta berinjela escura, rosa chiclete/magenta, contornos sólidos de `2px` e sombras rígidas deslocadas no estilo neo-brutalista/sticker — seguindo o mesmo formato do [DESIGN.md](DESIGN.md).
 
-As medições foram coletadas diretamente no DOM autenticado em execução no Chromium (ShardBrowser, perfil `anigui`, viewport **1904×936**, DPR 1), inspecionando `:root`, estilos computados e as folhas CSS carregadas (`/login/`, `/` e `/` da Galeria em modo Cartões e Lista). Tokens não exercitados em tela (como estados de erro em produção) não foram inventados.
+As medições foram coletadas diretamente no DOM autenticado em execução no Chromium (ShardBrowser, perfil `anigui`, viewport **1904×936**, DPR 1), inspecionando `:root`, estilos computados e as folhas CSS carregadas (`/login/`, `/` e `/` da Galeria em modo Cartões e Lista). Tokens não exercitados em tela (como estados de erro em produção) não foram inventados. Revalidado no DOM ao vivo em 2026-12-10 (anatomia dos cards de arquivo, badges de contagem por tipo, breadcrumb inclinado e logo `twice.png`), com correções nos componentes acima.
 
 **Referência visual alternativa, não substituição automática do app atual:** enquanto [DESIGN.md](DESIGN.md) descreve o visual escuro neutro/rubi do legado Anitsu Cloud, este documento registra o visual completo do ecossistema `twicestans.moe` para um eventual tema alternativo ou modo visual dedicado no AniGUI desktop.
 
@@ -353,7 +397,7 @@ Fluxo vertical centralizado em container máximo **1240px** (`padding: 0 16px`, 
 - **Fundo global:** `#fff4ec` com grade de pontos rosa (`radial-gradient(rgba(255, 95, 162, 0.22) 1.2px, transparent 1.3px)`, `22px × 22px`).
 - **Top bar:** `76px` de altura total (`padding-top: 20px`), marca à esquerda (`twice stans` + tag inclinada `"galeria"` em `#fcc89b`) e pill branca `voltar ao site` à direita.
 - **Hero da Galeria:** `padding-top: 40px`, subtítulo `Kalam` inclinado (`-2deg`), mega título `GALERIA` (`GALE` em `#2a0f22` + `RIA` vazado com `-webkit-text-stroke: 3px #ff2e88`), e chips contadores (`rounded-full`, `0 0 0 2px #2a0f22`).
-- **Breadcrumbs (`.ts-crumbs`):** itens tipo etiqueta em `#fcc89b` (`rgba(252, 200, 155, 0.7)`) levemente inclinados (`rotate(-1deg)` / `+1deg`), item atual em `#2a0f22` com texto `#fcc89b`, separador em `#ff2e88`.
+- **Breadcrumbs (`.ts-crumbs`):** itens tipo etiqueta em `#fcc89b` (`rgba(252, 200, 155, 0.7)`) levemente inclinados (`rotate(-1deg)` / `+1deg`, raio ~6px), item atual em `#2a0f22` com texto `#fcc89b`, separador em `#ff2e88`.
 - **Busca (`.ts-search__input`):** até **560px × 52px**, `border-radius: 999px`, fundo `#ffffff`, padding `0 48px 0 50px`, contorno `2px #2a0f22` + sombra `4px 4px 0 #2a0f22` (no foco muda sombra para `#ff5fa2`).
 - **Toggle Cartões/Lista (`.ts-toggle`):** pill branca `0 0 0 2px #2a0f22` com `padding: 4px` e `gap: 4px`; botões `38px × 36px` (`999px`), ativo em `#ff5fa2` com ícone branco.
 - **Grade (`.ts-grid`):** `repeat(auto-fill, minmax(min(100%, 280px), 1fr))`, gap **22px** vertical e **18px** horizontal (4 colunas em `1208px`, largura medida de `288.5px` por card × `80px` de altura).
@@ -377,14 +421,15 @@ A profundidade **não** usa sombras difusas escuras nem transparência discreta 
 ## Shapes
 
 - **Pills (`999px`):** botões principais, chips, barra de busca, toggles de visualização, tags, botões de ícone circulares (`38×38px`) e barra flutuante de seleção.
-- **Pasta física (`.ts-card--folder`):** `border-radius: 18px` com canto superior esquerdo reto (`0px`) e aba superior (`::before` de `42% × 16px`, `border-radius: 10px 14px 0 0`, contorno `2px #2a0f22`).
+- **Pasta física (`.ts-card--folder`):** `border-radius: 18px` com canto superior esquerdo reto (`0px`) e aba superior (`::before` de `42% × 16px` a `-14px` do topo, `border-radius: 10px 14px 0 0`, contorno `2px #2a0f22`); altura de `80px` em 4 colunas de `1208px`.
 - **Containers grandes:** `20px` na tabela, popover de busca e cards explicativos; `24px` na barra de progresso flutuante; `28px` na seção escura.
 - **Ícones e checkboxes:** `14px` no tile do card (`48×48px`), `12px` no tile da tabela (`38×38px`), `6px` no checkbox (`20×20px`).
 
 ## Components
 
 - **Botão primário (`.ts-btn` / `.pass__cta`):** pill em `#ff5fa2` (hover `#ff2e88`), texto branco `Bricolage Grotesque 800`, contorno e sombra `2px / 3px` em `#2a0f22`.
-- **Cards de pasta alternados:** ciclo de cores `.ts-card--c0` (`#ff5fa2`), `.ts-card--c1` (`#fcc89b`), `.ts-card--c2` (`#ffffff`), `.ts-card--c3` (`#2a0f22`), sempre com tile de ícone `48×48px` (`box-shadow: 0 0 0 2px #2a0f22`).
+- **Cards de pasta alternados:** ciclo de cores `.ts-card--c0` (`#ff5fa2`), `.ts-card--c1` (`#fcc89b`), `.ts-card--c2` (`#ffffff`), `.ts-card--c3` (`#2a0f22`), sempre com tile de ícone `48×48px` (`box-shadow: 0 0 0 2px #2a0f22`). No DOM ao vivo (2026-12-10) a sequência observada na raiz foi damasco/branco/tinta/damasco/tinta/damasco/tinta — a cor parece atribuída por pasta, não por índice; o app desktop mantém o ciclo por índice do egui (divergência conhecida).
+- **Cards de arquivo (`.ts-card--file`):** brancos, `158px` de altura (proporção ~0.55 da largura), topo com checkbox `20px` (raio `6px`, anel interno `2px`), tile de mídia `48×48px` (vídeo em `#ff5fa2` com ícone branco), tag de extensão em pílula tinta com texto damasco `Bricolage Grotesque 800 10px`, botão de download circular `38px` à direita; nome em `Bricolage Grotesque 800 17px` com quebra em 2 linhas e meta `Karla 700 13px` em tinta no formato `297.3 MB • 17 de abr. de 2026`.
 - **Tiles de mídia:** vídeo em `#ff5fa2` (ícone branco), imagem em `#fcc89b` (ícone `#2a0f22`), áudio em `#2a0f22` (ícone `#fcc89b`).
 - **Barra de progresso (`.ts-bar`):** faixa listrada diagonal animada entre `#ff5fa2` e `#ff2e88`.
 - **Login (`/login/`):** layout em 2 colunas com mega título `TWICE STANS`, botão `Entrar com Discord` (`.pass__cta`), selo de calendário inclinado (`+2deg`) no topo e photocard interativo 3D (`.pc`, `270×416px` / `340×524px` na home) com brilho holográfico.
