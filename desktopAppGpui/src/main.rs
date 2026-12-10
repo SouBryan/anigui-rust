@@ -57,6 +57,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Root, Theme as KitTheme, ThemeMode as KitThemeMode};
 use gpui_kit::{
     App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, ImageSource, KeyDownEvent,
+    deferred,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage,
     SharedString, Subscription,
     WeakEntity, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, rgba, size,
@@ -1754,7 +1755,7 @@ impl AppView {
                                         .min_w_0()
                                         .child(Input::new(&self.search_input).cleanable(true)),
                                 )
-                                .when_some(popover, |el, pop| el.child(pop)),
+                                .when_some(popover, |el, pop| el.child(deferred(pop))),
                         )
                         .child(
                             div()
