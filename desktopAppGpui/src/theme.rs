@@ -29,21 +29,6 @@ impl ThemeMode {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Dark => "Anitsu Dark",
-            Self::Light => "Anitsu Light",
-            Self::Twice => "Twice Stans",
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            Self::Dark => Self::Light,
-            Self::Light => Self::Twice,
-            Self::Twice => Self::Dark,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
