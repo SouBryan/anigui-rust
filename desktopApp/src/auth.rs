@@ -101,6 +101,7 @@ pub fn login_wait(listener: &TcpListener, verifier: &str) -> Result<Value, Error
 }
 
 /// Igual a `login_wait`, mas abre a URL por um meio próprio (teste manual/CI).
+#[allow(dead_code)] // API compartilhada: usado pelo desktopApp (egui); o GPUI usa login_begin/login_wait p/ capturar a URL.
 pub fn login_with_opener(open: impl FnOnce(&str) -> Result<(), Error>) -> Result<Value, Error> {
     let (listener, url, verifier) = login_begin()?;
     open(&url)?;

@@ -112,17 +112,35 @@ impl Palette {
     }
 
     /// Cores alternadas dos cards de pasta no tema Twice (`--c1` damasco, `--c2` branco, `--c3` ink).
-    /// Retorna `(card_bg, title_fg, meta_fg, border)`.
-    pub fn folder_card_colors(&self, index: usize) -> (Hsla, Hsla, Hsla, Hsla) {
+    /// Retorna `(card_bg, title_fg, meta_fg, tile_bg, border)` — espelha `twice_folder_palette` do egui.
+    pub fn folder_card_colors(&self, index: usize) -> (Hsla, Hsla, Hsla, Hsla, Hsla) {
         if self.mode != ThemeMode::Twice {
-            return (self.surface, self.fg_bright, self.fg_muted, self.border);
+            return (
+                self.surface,
+                self.fg_bright,
+                self.fg_muted,
+                self.surface_elevated,
+                self.border,
+            );
         }
         let ink: Hsla = rgb(0x2a0f22).into();
         let soft: Hsla = rgb(0x6b4a5e).into();
+        let tile_white = Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 1.0,
+            a: 225.0 / 255.0,
+        };
         match index % 3 {
-            0 => (rgb(0xfcc89b).into(), ink, soft, ink),
-            1 => (rgb(0xffffff).into(), ink, soft, ink),
-            _ => (ink, rgb(0xffe8f3).into(), rgba(0xffe8f3c3).into(), ink),
+            0 => (rgb(0xfcc89b).into(), ink, soft, tile_white, ink),
+            1 => (rgb(0xffffff).into(), ink, soft, tile_white, ink),
+            _ => (
+                ink,
+                rgb(0xffe8f3).into(),
+                rgba(0xffe8f3c3).into(),
+                rgb(0xff5fa2).into(),
+                ink,
+            ),
         }
     }
 }
