@@ -407,6 +407,90 @@ fn columns_for_width(width: f32) -> usize {
     }
 }
 
+// Diálogo nativo de arquivo (comdlg32), sem dependência nova — portado do desktopApp (egui).
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct OpenFileNameW {
+    struct_size: u32,
+    hwnd_owner: *mut core::ffi::c_void,
+    instance: *mut core::ffi::c_void,
+    filter: *const u16,
+    custom_filter: *mut u16,
+    max_custom_filter: u32,
+    filter_index: u32,
+    file: *mut u16,
+    max_file: u32,
+    file_title: *mut u16,
+    max_file_title: u32,
+    initial_dir: *const u16,
+    title: *const u16,
+    flags: u32,
+    file_offset: u16,
+    file_extension: u16,
+    def_ext: *const u16,
+    custom_data: usize,
+    hook: *mut core::ffi::c_void,
+    template_name: *const u16,
+    reserved: *mut core::ffi::c_void,
+    reserved2: u32,
+    flags_ex: u32,
+}
+
+#[cfg(target_os = "windows")]
+fn pick_image() -> Option<std::path::PathBuf> {
+    #[link(name = "comdlg32")]
+    unsafe extern "system" {
+        fn GetOpenFileNameW(ofn: *mut OpenFileNameW) -> i32;
+    }
+
+    const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+    const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
+    const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+    const OFN_EXPLORER: u32 = 0x0008_0000;
+
+    let filter: Vec<u16> = "Imagens\0*.png;*.jpg;*.jpeg\0Todos os arquivos\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+    let title: Vec<u16> = "Escolher capa\0".encode_utf16().collect();
+    let mut file = vec![0u16; 1024];
+    let mut ofn = OpenFileNameW {
+        struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+        hwnd_owner: std::ptr::null_mut(),
+        instance: std::ptr::null_mut(),
+        filter: filter.as_ptr(),
+        custom_filter: std::ptr::null_mut(),
+        max_custom_filter: 0,
+        filter_index: 1,
+        file: file.as_mut_ptr(),
+        max_file: file.len() as u32,
+        file_title: std::ptr::null_mut(),
+        max_file_title: 0,
+        initial_dir: std::ptr::null(),
+        title: title.as_ptr(),
+        flags: OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
+        file_offset: 0,
+        file_extension: 0,
+        def_ext: std::ptr::null(),
+        custom_data: 0,
+        hook: std::ptr::null_mut(),
+        template_name: std::ptr::null(),
+        reserved: std::ptr::null_mut(),
+        reserved2: 0,
+        flags_ex: 0,
+    };
+    // SAFETY: layout e ordem dos campos espelham OPENFILENAMEW; os buffers vivem até o retorno.
+    if unsafe { GetOpenFileNameW(&mut ofn) } == 0 {
+        return None;
+    }
+    let len = file.iter().position(|&c| c == 0).unwrap_or(file.len());
+    Some(std::path::PathBuf::from(String::from_utf16_lossy(&file[..len])))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn pick_image() -> Option<std::path::PathBuf> {
+    None
+}
+
 fn split_hits<'a>(
     results: &'a [anitsu::SearchResult],
     query: &str,
@@ -688,6 +772,14 @@ struct AppView {
     pl_picker: bool,
     pl_picker_from: PickerFrom,
     pl_target: Option<u64>,
+    pl_rename: Option<u64>,
+    pl_rename_input: Entity<InputState>,
+    pl_cover_picker: bool,
+    pl_cover_error: Option<String>,
+    pl_cover_picks: Vec<i64>,
+    pl_custom: Option<(String, Option<Arc<RenderImage>>)>,
+    hover_plcover: bool,
+    hover_plrow: Option<usize>,
     folder_plan: Option<String>,
     plan_seen: Arc<std::sync::atomic::AtomicUsize>,
     sidebar_scroll: gpui_kit::ScrollHandle,
@@ -749,6 +841,7 @@ impl AppView {
 
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Buscar pastas..."));
         let settings_dir_input = cx.new(|cx| InputState::new(window, cx).placeholder(""));
+        let pl_rename_input = cx.new(|cx| InputState::new(window, cx).placeholder(""));
         let settings_mpv_input = cx.new(|cx| InputState::new(window, cx).placeholder(""));
         let settings_vlc_input = cx.new(|cx| InputState::new(window, cx).placeholder(""));
         let sub = cx.subscribe_in(&search_input, window, {
@@ -773,6 +866,30 @@ impl AppView {
                     this.open_search_page(cx);
                 }
                 _ => {}
+            }
+        });
+
+        let rename_sub = cx.subscribe_in(&pl_rename_input, window, {
+            let pl_rename_input = pl_rename_input.clone();
+            move |this, _, ev: &InputEvent, _window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    let name = pl_rename_input.read(cx).value().trim().to_owned();
+                    if let Some(id) = this.pl_rename.take() {
+                        if !name.is_empty() {
+                            let mut changed = false;
+                            if let Some(pl) = this.playlists.get_mut(id) {
+                                if pl.name != name {
+                                    pl.name = name;
+                                    changed = true;
+                                }
+                            }
+                            if changed {
+                                let _ = playlist::save(&this.playlists);
+                            }
+                        }
+                        cx.notify();
+                    }
+                }
             }
         });
 
@@ -814,6 +931,14 @@ impl AppView {
             pl_picker: false,
             pl_picker_from: PickerFrom::Folder,
             pl_target: None,
+            pl_rename: None,
+            pl_rename_input,
+            pl_cover_picker: false,
+            pl_cover_error: None,
+            pl_cover_picks: Vec::new(),
+            pl_custom: None,
+            hover_plcover: false,
+            hover_plrow: None,
             folder_plan: None,
             plan_seen: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sidebar_scroll: gpui_kit::ScrollHandle::new(),
@@ -856,7 +981,7 @@ impl AppView {
             status_toast: None,
             tx,
             rx,
-            _subscriptions: vec![sub],
+            _subscriptions: vec![sub, rename_sub],
         };
 
         view.spawn_restore();
@@ -1315,15 +1440,171 @@ impl AppView {
         }
     }
 
+    fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.pl_rename.take() else {
+            return;
+        };
+        let name = self.pl_rename_input.read(cx).value().trim().to_owned();
+        if !name.is_empty() {
+            let mut changed = false;
+            if let Some(pl) = self.playlists.get_mut(id) {
+                if pl.name != name {
+                    pl.name = name;
+                    changed = true;
+                }
+            }
+            if changed {
+                let _ = playlist::save(&self.playlists);
+            }
+        }
+    }
+
+    fn playlist_chosen_entry(&self, pid: u64) -> Option<catalog::Entry> {
+        let pl = self.playlists.get(pid)?;
+        if let Some(spec) = pl.cover.as_deref() {
+            if let Some(want) = spec
+                .strip_prefix("anime:")
+                .and_then(|s| s.parse::<i64>().ok())
+            {
+                return self.catalog.iter().find(|e| e.id == want).cloned();
+            }
+            return None;
+        }
+        pl.items.iter().find_map(|item| {
+            self.catalog
+                .iter()
+                .find(|e| item.path.starts_with(&e.folder()))
+                .cloned()
+        })
+    }
+
+    fn ensure_pl_cover(&mut self, name: &str) {
+        if self.pl_custom.as_ref().is_some_and(|(k, _)| k == name) {
+            return;
+        }
+        let file = vault::data_dir().join("covers").join(name);
+        let tex = std::fs::read(&file)
+            .ok()
+            .and_then(|b| decode_render_image(&b).map(|(img, _)| img));
+        self.pl_custom = Some((name.to_owned(), tex));
+    }
+
+    fn set_cover(&mut self, id: u64, spec: Option<String>) {
+        if let Some(pl) = self.playlists.get_mut(id) {
+            pl.cover = spec;
+        }
+        self.pl_custom = None;
+        let _ = playlist::save(&self.playlists);
+    }
+
+    fn prepare_playlist_covers(&mut self, id: u64) {
+        let file_cover = self
+            .playlists
+            .get(id)
+            .and_then(|pl| pl.cover.clone())
+            .and_then(|s| s.strip_prefix("file:").map(|n| n.to_owned()));
+        if let Some(name) = file_cover {
+            self.ensure_pl_cover(&name);
+        }
+        let mut seen: Vec<i64> = Vec::new();
+        if let Some(e) = self.playlist_chosen_entry(id) {
+            seen.push(e.id);
+            self.request_cover(&e);
+        }
+        if let Some(pl) = self.playlists.get(id).cloned() {
+            for item in &pl.items {
+                if let Some(e) = self
+                    .catalog
+                    .iter()
+                    .find(|e| item.path.starts_with(&e.folder()) && !e.image.is_empty())
+                    .cloned()
+                {
+                    if !seen.contains(&e.id) {
+                        seen.push(e.id);
+                        self.request_cover(&e);
+                    }
+                }
+            }
+        }
+    }
+
+    fn play_playlist_items(
+        &mut self,
+        id: u64,
+        start: usize,
+        shuffle: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_rename(cx);
+        let Some(pl) = self.playlists.get(id).cloned() else {
+            return;
+        };
+        if pl.items.is_empty() {
+            return;
+        }
+        let start = start.min(pl.items.len() - 1);
+        let (order, pos) = if shuffle {
+            let chosen = pl.items[start].clone();
+            let rest: Vec<playlist::Item> = pl
+                .items
+                .iter()
+                .filter(|i| i.path != chosen.path)
+                .cloned()
+                .collect();
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(7);
+            let mut order = playlist::shuffled(&rest, seed);
+            order.insert(0, chosen);
+            (order, 0)
+        } else {
+            (pl.items, start)
+        };
+        self.open_from_queue(order, pos, cx);
+    }
+
+    fn pick_cover_file(&mut self, id: u64) {
+        let Some(path) = pick_image() else { return };
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.pl_cover_error = Some(format!("não abriu a imagem: {e}"));
+                return;
+            }
+        };
+        let img = match image::load_from_memory(&bytes) {
+            Ok(i) => i,
+            Err(_) => {
+                self.pl_cover_error = Some("formato não suportado, use PNG ou JPG".to_owned());
+                return;
+            }
+        };
+        let dir = vault::data_dir().join("covers");
+        let _ = std::fs::create_dir_all(&dir);
+        let name = format!("playlist-{id}.png");
+        if let Err(e) = img.thumbnail(720, 1080).save(dir.join(&name)) {
+            self.pl_cover_error = Some(format!("gravar capa: {e}"));
+            return;
+        }
+        self.pl_cover_error = None;
+        self.set_cover(id, Some(format!("file:{name}")));
+        self.ensure_pl_cover(&name);
+        self.pl_cover_picker = false;
+    }
+
     fn open_playlist(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.commit_rename(cx);
         self.history.push(history::Spot::Playlist(id));
         self.nav = NavSection::Playlist(id);
         self.search_page = false;
+        self.prepare_playlist_covers(id);
         self.sync_presence();
         cx.notify();
     }
 
     fn load_folder(&mut self, path: String, cx: &mut Context<Self>) {
+        self.commit_rename(cx);
         let Some(mut session) = self.session.clone() else {
             return;
         };
@@ -2720,12 +3001,13 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, _| {
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {
                             this.hover_tree = Some(hover_path.clone());
                         } else if this.hover_tree.as_deref() == Some(hover_path.as_str()) {
                             this.hover_tree = None;
                         }
+                        cx.notify();
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !active {
@@ -2814,12 +3096,13 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .on_hover(cx.listener(move |this, hov: &bool, _, _| {
+                    .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
                         if *hov {
                             this.hover_pl = Some(pid);
                         } else if this.hover_pl == Some(pid) {
                             this.hover_pl = None;
                         }
+                        cx.notify();
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_playlist(pid, cx);
@@ -2901,12 +3184,13 @@ impl AppView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .on_hover(cx.listener(move |this, hov: &bool, _, _| {
+                        .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
                             if *hov {
                                 this.hover_fav = Some(hover_path.clone());
                             } else if this.hover_fav.as_deref() == Some(hover_path.as_str()) {
                                 this.hover_fav = None;
                             }
+                            cx.notify();
                         }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !active {
@@ -4010,12 +4294,13 @@ impl AppView {
             .gap_4()
             .on_hover(cx.listener({
                 let idx = index;
-                move |this, hovered: &bool, _, _| {
+                move |this, hovered: &bool, _, cx| {
                     if *hovered {
                         this.hover_card = Some(idx);
                     } else if this.hover_card == Some(idx) {
                         this.hover_card = None;
                     }
+                    cx.notify();
                 }
             }))
             .on_mouse_down(
@@ -6857,113 +7142,162 @@ impl AppView {
                 .child("Playlist não encontrada.")
                 .into_any_element();
         };
-        let name = pl.name.clone();
-        let count = pl.items.len();
-        let mut rows = Vec::with_capacity(count);
+        let pl = pl.clone();
+        let chosen = self.playlist_chosen_entry(pid);
+        let cover_img: Option<Arc<RenderImage>> = match pl.cover.as_deref() {
+            Some(spec) => match spec.strip_prefix("file:") {
+                Some(name) => self
+                    .pl_custom
+                    .as_ref()
+                    .filter(|(k, _)| k == name)
+                    .and_then(|(_, t)| t.clone()),
+                None => chosen.as_ref().and_then(|e| self.covers.get(e.id).cloned()),
+            },
+            None => chosen.as_ref().and_then(|e| self.covers.get(e.id).cloned()),
+        };
+        let animes: std::collections::BTreeSet<String> = pl
+            .items
+            .iter()
+            .filter_map(|i| i.path.rsplit_once('/').map(|(d, _)| d.to_owned()))
+            .collect();
+        let bytes: i64 = pl.items.iter().map(|i| i.size).sum();
+        let meta = format!(
+            "{} episódios • {} animes • {}",
+            pl.items.len(),
+            animes.len(),
+            media::format_size(bytes)
+        );
+        let has_items = !pl.items.is_empty();
+        let editing = self.pl_rename == Some(pid);
+
+        let cover_picker: gpui_kit::AnyElement = if self.pl_cover_picker {
+            self.playlist_cover_picker_el(pid, &pl, cx)
+        } else {
+            div().into_any_element()
+        };
+
+        let mut rows: Vec<gpui_kit::AnyElement> = Vec::with_capacity(pl.items.len());
         for (i, item) in pl.items.iter().enumerate() {
-            let it_path = item.path.clone();
-            let it_name = item.name.clone();
-            let it_size = item.size;
+            let row_entry = self
+                .catalog
+                .iter()
+                .find(|e| item.path.starts_with(&e.folder()))
+                .cloned();
+            let series = row_entry
+                .as_ref()
+                .map(|e| e.title.clone())
+                .or_else(|| {
+                    item.path
+                        .rsplit_once('/')
+                        .and_then(|(d, _)| d.rsplit('/').next().map(|s| s.to_owned()))
+                })
+                .unwrap_or_default();
+            let thumb_img = row_entry.as_ref().and_then(|e| self.covers.get(e.id).cloned());
+            let hovered = self.hover_plrow == Some(i);
             rows.push(
                 div()
                     .id(("pl-row", i))
-                    .px_4()
-                    .py(px(10.0))
-                    .rounded_xl()
-                    .bg(p.bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .hover(|s| s.border_color(p.primary))
+                    .h(px(56.0))
+                    .px_2()
+                    .rounded_lg()
                     .cursor_pointer()
+                    .bg(if hovered {
+                        p.surface_hover
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
                     .flex()
                     .items_center()
-                    .justify_between()
                     .gap_3()
+                    .on_hover(cx.listener({
+                        let idx = i;
+                        move |this, hov: &bool, _, cx| {
+                            if *hov {
+                                this.hover_plrow = Some(idx);
+                            } else if this.hover_plrow == Some(idx) {
+                                this.hover_plrow = None;
+                            }
+                            cx.notify();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_playlist_item(pid, i, cx);
+                        this.play_playlist_items(pid, i, false, cx);
                     }))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .min_w_0()
-                            .flex_1()
-                            .child(icon(AniIcon::Play, 14.0, p.primary))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                            .text_color(p.fg_bright)
-                                            .truncate()
-                                            .child(it_name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.fg_muted)
-                                            .truncate()
-                                            .child(it_path.clone()),
-                                    ),
-                            ),
+                            .w(px(26.0))
+                            .flex_shrink_0()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(p.fg_muted)
+                            .child(format!("{}", i + 1)),
                     )
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id(("pl-dl", i))
-                                    .w(px(26.0))
-                                    .h(px(26.0))
-                                    .rounded_md()
-                                    .bg(p.surface_elevated)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        let dir = PathBuf::from(&this.settings.download_dir);
-                                        if let Ok(mut g) = this.jobs.lock() {
-                                            downloads::enqueue_download(
-                                                &mut g,
-                                                &dir,
-                                                it_path.clone(),
-                                                it_name.clone(),
-                                                it_size,
-                                            );
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child(icon(AniIcon::Download, 13.0, p.fg)),
-                            )
-                            .child(
-                                div()
-                                    .id(("pl-rm", i))
-                                    .w(px(26.0))
-                                    .h(px(26.0))
-                                    .rounded_md()
-                                    .bg(p.primary_soft)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.playlists.remove_item(pid, i);
-                                        let _ = playlist::save(&this.playlists);
-                                        cx.notify();
-                                    }))
-                                    .child(icon(AniIcon::X, 13.0, p.primary)),
-                            ),
+                            .w(px(64.0))
+                            .h(px(36.0))
+                            .flex_shrink_0()
+                            .rounded_sm()
+                            .overflow_hidden()
+                            .bg(p.surface)
+                            .when_some(thumb_img, |el, im| {
+                                el.child(
+                                    img(ImageSource::Render(im))
+                                        .size_full()
+                                        .object_fit(gpui_kit::ObjectFit::Cover),
+                                )
+                            }),
                     )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(p.fg)
+                            .truncate()
+                            .child(item.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(146.0))
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(p.fg_muted)
+                            .truncate()
+                            .child(series),
+                    )
+                    .child(
+                        div()
+                            .w(px(80.0))
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(p.fg_muted)
+                            .child(media::format_size(item.size)),
+                    )
+                    .when(hovered, |el| {
+                        el.child(
+                            div()
+                                .id(("pl-item-rm", i))
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .flex_shrink_0()
+                                .rounded_md()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(p.surface_elevated))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.playlists.remove_item(pid, i);
+                                    let _ = playlist::save(&this.playlists);
+                                    cx.notify();
+                                }))
+                                .child(icon(AniIcon::X, 12.0, p.fg_muted)),
+                        )
+                    })
+                    .child(div().w(px(28.0)).flex_shrink_0())
                     .into_any_element(),
             );
         }
@@ -6971,97 +7305,27 @@ impl AppView {
         div()
             .flex_1()
             .h_full()
-            .p_4()
             .flex()
             .flex_col()
-            .gap_3()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(gpui_kit::FontWeight::BOLD)
-                            .text_color(p.fg_bright)
-                            .child(format!("{name} ({count} itens)")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .when(count > 0, |el| {
-                                el.child(
-                                    div()
-                                        .id("pl-play-all")
-                                        .px_3()
-                                        .py(px(5.0))
-                                        .rounded_lg()
-                                        .bg(p.primary)
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .text_xs()
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(p.primary_fg)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_playlist_item(pid, 0, cx);
-                                        }))
-                                        .child(icon(AniIcon::Play, 12.0, p.primary_fg))
-                                        .child("Tocar tudo"),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .id("pl-delete")
-                                    .px_3()
-                                    .py(px(5.0))
-                                    .rounded_lg()
-                                    .bg(p.surface_elevated)
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .text_color(p.destructive)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.playlists.remove(pid);
-                                        let _ = playlist::save(&this.playlists);
-                                        this.nav = NavSection::Browse;
-                                        cx.notify();
-                                    }))
-                                    .child("Excluir playlist"),
-                            ),
-                    ),
-            )
-            .child(if rows.is_empty() {
-                div()
-                    .p_5()
-                    .rounded_xl()
-                    .bg(p.bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .text_xs()
-                    .text_color(p.fg_muted)
-                    .child("Playlist vazia. Clique com o botão direito em qualquer arquivo para adicionar.")
-                    .into_any_element()
-            } else {
                 div()
                     .id("playlist-scroll")
                     .flex_1()
+                    .min_h_0()
                     .track_scroll(&self.playlist_scroll)
                     .overflow_y_scroll()
-                    .on_mouse_down(MouseButton::Middle, cx.listener({
-                        let handle = self.playlist_scroll.clone();
-                        move |this, ev: &MouseDownEvent, _, cx| {
-                            if ev.button == MouseButton::Middle {
-                                this.scroll_drag = Some((handle.clone(), ev.position.y));
-                                cx.stop_propagation();
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener({
+                            let handle = self.playlist_scroll.clone();
+                            move |this, ev: &MouseDownEvent, _, cx| {
+                                if ev.button == MouseButton::Middle {
+                                    this.scroll_drag = Some((handle.clone(), ev.position.y));
+                                    cx.stop_propagation();
+                                }
                             }
-                        }
-                    }))
+                        }),
+                    )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, _| {
                         if ev.pressed_button != Some(MouseButton::Middle) {
                             return;
@@ -7074,20 +7338,507 @@ impl AppView {
                         handle.set_offset(Point::new(off.x, off.y + (y - last_y)));
                         this.scroll_drag = Some((handle, y));
                     }))
-                    .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, _, _| {
-                        if ev.button == MouseButton::Middle {
-                            this.scroll_drag = None;
-                        }
-                    }))
+                    .on_mouse_up(
+                        MouseButton::Middle,
+                        cx.listener(|this, ev: &MouseUpEvent, _, _| {
+                            if ev.button == MouseButton::Middle {
+                                this.scroll_drag = None;
+                            }
+                        }),
+                    )
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .children(rows)
-                    .into_any_element()
-            })
+                    .px_6()
+                    .pt_6()
+                    .pb_6()
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(22.0))
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(152.0))
+                                    .h(px(152.0))
+                                    .flex_shrink_0()
+                                    .child(
+                                        div()
+                                            .id("pl-cover")
+                                            .relative()
+                                            .w(px(152.0))
+                                            .h(px(152.0))
+                                            .rounded_xl()
+                                            .overflow_hidden()
+                                            .bg(p.surface_elevated)
+                                            .cursor_pointer()
+                                            .on_hover(cx.listener(|this, hov: &bool, _, cx| {
+                                                if this.hover_plcover != *hov {
+                                                    this.hover_plcover = *hov;
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                let mut picks: Vec<i64> = Vec::new();
+                                                if let Some(pl2) =
+                                                    this.playlists.get(pid).cloned()
+                                                {
+                                                    for item in &pl2.items {
+                                                        if let Some(e) = this
+                                                            .catalog
+                                                            .iter()
+                                                            .find(|e| {
+                                                                !e.image.is_empty()
+                                                                    && item.path.starts_with(&e.folder())
+                                                            })
+                                                        {
+                                                            if !picks.contains(&e.id) {
+                                                                picks.push(e.id);
+                                                            }
+                                                            if picks.len() == 4 {
+                                                                break;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                this.pl_cover_picks = picks;
+                                                let ids = this.pl_cover_picks.clone();
+                                                for cid in ids {
+                                                    if let Some(e) = this
+                                                        .catalog
+                                                        .iter()
+                                                        .find(|e| e.id == cid)
+                                                        .cloned()
+                                                    {
+                                                        this.request_cover(&e);
+                                                    }
+                                                }
+                                                this.pl_cover_error = None;
+                                                this.pl_cover_picker = true;
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .m(px(4.0))
+                                                    .rounded_lg()
+                                                    .overflow_hidden()
+                                                    .when_some(
+                                                        cover_img.clone(),
+                                                        |el, im| {
+                                                            el.child(
+                                                                img(ImageSource::Render(im))
+                                                                    .size_full()
+                                                                    .object_fit(
+                                                                        gpui_kit::ObjectFit::Cover,
+                                                                    ),
+                                                            )
+                                                        },
+                                                    )
+                                                    .when(cover_img.is_none(), |el| {
+                                                        el.child(
+                                                            div()
+                                                                .size_full()
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .child(icon(
+                                                                    AniIcon::List,
+                                                                    36.0,
+                                                                    p.fg_muted,
+                                                                )),
+                                                        )
+                                                    }),
+                                            )
+                                            .when(self.hover_plcover, |el| {
+                                                el.child(
+                                                    div()
+                                                        .absolute()
+                                                        .left(px(8.0))
+                                                        .right(px(8.0))
+                                                        .bottom(px(8.0))
+                                                        .h(px(26.0))
+                                                        .rounded_md()
+                                                        .bg(gpui_kit::rgba(0x000000b3))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .gap_1()
+                                                        .child(icon(
+                                                            AniIcon::Pencil,
+                                                            12.0,
+                                                            gpui_kit::rgb(0xffffff).into(),
+                                                        ))
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(
+                                                                    gpui_kit::FontWeight::SEMIBOLD,
+                                                                )
+                                                                .text_color(gpui_kit::rgb(0xffffff))
+                                                                .child("Trocar capa"),
+                                                        ),
+                                                )
+                                            }),
+                                    )
+                                    .when(self.pl_cover_picker, |el| el.child(cover_picker)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
+                                            .text_color(p.primary)
+                                            .child("PLAYLIST"),
+                                    )
+                                    .child(if editing {
+                                        div()
+                                            .mt_1()
+                                            .w(px(360.0))
+                                            .max_w_full()
+                                            .h(px(36.0))
+                                            .rounded_lg()
+                                            .bg(p.surface_elevated)
+                                            .border_1()
+                                            .border_color(p.primary)
+                                            .flex()
+                                            .items_center()
+                                            .px_2()
+                                            .on_key_down(
+                                                cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                                                    if ev.keystroke.key.as_str() == "escape" {
+                                                        this.pl_rename = None;
+                                                        cx.notify();
+                                                    }
+                                                }),
+                                            )
+                                            .child(Input::new(&self.pl_rename_input))
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .mt_1()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .text_2xl()
+                                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                                    .text_color(p.fg_bright)
+                                                    .truncate()
+                                                    .child(pl.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("pl-rename-btn")
+                                                    .w(px(22.0))
+                                                    .h(px(22.0))
+                                                    .flex_shrink_0()
+                                                    .rounded_md()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(p.surface_hover))
+                                                    .on_click(cx.listener({
+                                                        let name_now = pl.name.clone();
+                                                        move |this, _, window, cx| {
+                                                            this.pl_rename_input.update(
+                                                                cx,
+                                                                |s, cx| {
+                                                                    s.set_value(
+                                                                        name_now.clone(),
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                    s.focus(window, cx);
+                                                                },
+                                                            );
+                                                            this.pl_rename = Some(pid);
+                                                            cx.notify();
+                                                        }
+                                                    }))
+                                                    .child(icon(AniIcon::Pencil, 13.0, p.fg_muted)),
+                                            )
+                                            .into_any_element()
+                                    })
+                                    .child(
+                                        div()
+                                            .mt_2()
+                                            .text_sm()
+                                            .text_color(p.fg_muted)
+                                            .child(meta),
+                                    )
+                                    .child(div().flex_1())
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(footer_btn(
+                                                p,
+                                                "pl-play",
+                                                "Reproduzir",
+                                                148.0,
+                                                42.0,
+                                                has_items,
+                                                true,
+                                                cx,
+                                                move |this, cx| {
+                                                    this.play_playlist_items(pid, 0, false, cx);
+                                                },
+                                            ))
+                                            .child(
+                                                div()
+                                                    .id("pl-shuffle")
+                                                    .w(px(118.0))
+                                                    .h(px(42.0))
+                                                    .rounded_lg()
+                                                    .bg(p.surface_elevated)
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .gap_2()
+                                                    .cursor_pointer()
+                                                    .opacity(if has_items { 1.0 } else { 0.45 })
+                                                    .hover(|s| s.bg(p.surface_hover))
+                                                    .text_sm()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(p.fg)
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        if has_items {
+                                                            this.play_playlist_items(
+                                                                pid, 0, true, cx,
+                                                            );
+                                                        }
+                                                    }))
+                                                    .child(icon(AniIcon::Shuffle, 14.0, p.fg))
+                                                    .child("Aleatório"),
+                                            )
+                                            .child(footer_btn(
+                                                p,
+                                                "pl-add",
+                                                "Adicionar episódios",
+                                                188.0,
+                                                42.0,
+                                                true,
+                                                false,
+                                                cx,
+                                                move |this, cx| {
+                                                    this.pl_rename = None;
+                                                    this.navigate_to(String::new(), cx);
+                                                },
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt_5()
+                            .h(px(1.0))
+                            .w_full()
+                            .bg(gpui_kit::Hsla { a: 0.5, ..p.border }),
+                    )
+                    .child(
+                        div()
+                            .mt_2()
+                            .h(px(26.0))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .px_2()
+                            .child(div().w(px(26.0)).flex_shrink_0())
+                            .child(div().w(px(64.0)).flex_shrink_0())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(p.fg_muted)
+                                    .child("TÍTULO"),
+                            )
+                            .child(
+                                div()
+                                    .w(px(146.0))
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(p.fg_muted)
+                                    .child("ANIME"),
+                            )
+                            .child(
+                                div()
+                                    .w(px(80.0))
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(p.fg_muted)
+                                    .child("TAMANHO"),
+                            )
+                            .child(div().w(px(28.0)).flex_shrink_0()),
+                    )
+                    .child(if rows.is_empty() {
+                        div()
+                            .py(px(60.0))
+                            .flex()
+                            .justify_center()
+                            .text_base()
+                            .text_color(p.fg_muted)
+                            .child("Playlist vazia: adicione episódios pelo acervo")
+                            .into_any_element()
+                    } else {
+                        div().flex().flex_col().children(rows).into_any_element()
+                    }),
+            )
             .into_any_element()
     }
 
+    fn playlist_cover_picker_el(
+        &self,
+        pid: u64,
+        pl: &playlist::Playlist,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let p = self.palette;
+        let custom = pl.cover.is_some();
+        let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (i, cid) in self.pl_cover_picks.iter().enumerate() {
+            let Some(e) = self.catalog.iter().find(|e| e.id == *cid) else {
+                continue;
+            };
+            let spec = format!("anime:{cid}");
+            let selected = pl.cover.as_deref() == Some(spec.as_str());
+            let thumb = self.covers.get(*cid).cloned();
+            rows.push(
+                div()
+                    .id(("pl-cover-pick", i))
+                    .h(px(40.0))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .on_click(cx.listener({
+                        let spec2 = spec.clone();
+                        move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.set_cover(pid, Some(spec2.clone()));
+                            this.pl_cover_picker = false;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .w(px(28.0))
+                            .h(px(32.0))
+                            .flex_shrink_0()
+                            .rounded_sm()
+                            .overflow_hidden()
+                            .bg(p.surface_elevated)
+                            .when_some(thumb, |el, im| {
+                                el.child(
+                                    img(ImageSource::Render(im))
+                                        .size_full()
+                                        .object_fit(gpui_kit::ObjectFit::Cover),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(if selected { p.primary } else { p.fg })
+                            .truncate()
+                            .child(e.title.clone()),
+                    )
+                    .into_any_element(),
+            );
+        }
+        deferred(
+            div()
+                .absolute()
+                .left(px(164.0))
+                .top(px(0.0))
+                .w(px(300.0))
+                .p_2()
+                .rounded_lg()
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .px_2()
+                        .pt_1()
+                        .pb_1()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(p.fg_muted)
+                        .child("Capa da playlist"),
+                )
+                .children(rows)
+                .child(footer_btn(
+                    p,
+                    "pl-cover-file",
+                    "Escolher imagem…",
+                    284.0,
+                    32.0,
+                    true,
+                    false,
+                    cx,
+                    move |this, _cx| {
+                        this.pick_cover_file(pid);
+                    },
+                ))
+                .when(custom, |el| {
+                    el.child(footer_btn(
+                        p,
+                        "pl-cover-reset",
+                        "Voltar à capa do anime",
+                        284.0,
+                        32.0,
+                        true,
+                        false,
+                        cx,
+                        move |this, cx| {
+                            this.set_cover(pid, None);
+                            this.pl_cover_picker = false;
+                            cx.notify();
+                        },
+                    ))
+                })
+                .when_some(self.pl_cover_error.clone(), |el, err| {
+                    el.child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .text_xs()
+                            .text_color(p.destructive)
+                            .truncate()
+                            .child(err),
+                    )
+                }),
+        )
+        .into_any_element()
+    }
     fn render_confirm(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let (title, body, ok_label, folder) = if let Some((_, name)) = &self.folder_confirm {
@@ -7738,6 +8489,18 @@ impl Render for AppView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.pl_picker = false;
                             this.pl_pending.clear();
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(self.pl_cover_picker, |el| {
+                el.child(
+                    div()
+                        .id("pl-cover-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pl_cover_picker = false;
                             cx.notify();
                         })),
                 )

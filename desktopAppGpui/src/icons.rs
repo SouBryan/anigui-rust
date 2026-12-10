@@ -37,6 +37,8 @@ pub enum AniIcon {
     Maximize,
     Minimize,
     ChevronRight,
+    Pencil,
+    Shuffle,
 }
 
 impl AniIcon {
@@ -71,6 +73,8 @@ impl AniIcon {
             Self::Maximize => "anigui/maximize.svg",
             Self::Minimize => "anigui/minimize.svg",
             Self::ChevronRight => "anigui/chevron-right.svg",
+            Self::Pencil => "anigui/pencil.svg",
+            Self::Shuffle => "anigui/shuffle.svg",
         }
     }
 
@@ -105,6 +109,8 @@ impl AniIcon {
             Self::Maximize => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>"#,
             Self::Minimize => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>"#,
             Self::ChevronRight => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#,
+            Self::Pencil => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 1-.5.83l-1.321 4.352a.5.5 0 0 0 .709.709l4.352-1.321a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></svg>"#,
+            Self::Shuffle => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>"#,
         }
     }
 }
@@ -143,6 +149,8 @@ impl AssetSource for AniAssets {
             AniIcon::Maximize,
             AniIcon::Minimize,
             AniIcon::ChevronRight,
+            AniIcon::Pencil,
+            AniIcon::Shuffle,
         ];
         for ic in all {
             if path == ic.path() {
