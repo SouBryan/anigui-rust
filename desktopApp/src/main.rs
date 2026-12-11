@@ -215,6 +215,14 @@ struct App {
     login_note: Option<String>,
     /// URL de autorização em andamento, para copiar se o navegador não abrir.
     login_url: Option<String>,
+    /// Rascunho dos URLs do servidor (override manual); vazio = padrão embutido.
+    srv_domain: String,
+    srv_site: String,
+    srv_nuvem: String,
+    srv_supabase: String,
+    srv_error: Option<String>,
+    /// Seção "Servidor diferente?" aberta no gate de login.
+    srv_open: bool,
 }
 
 impl App {
@@ -328,7 +336,15 @@ impl App {
             player_proxy: None,
             login_note: None,
             login_url: None,
+            srv_domain: String::new(),
+            srv_site: String::new(),
+            srv_nuvem: String::new(),
+            srv_supabase: String::new(),
+            srv_error: None,
+            srv_open: false,
         };
+        config::set_overrides(&app.settings.site_url, &app.settings.nuvem_url, &app.settings.supabase_url);
+        app.sync_server_drafts();
         if demo {
             app.phase = Phase::Ready;
             app.listing = Some(demo_listing());
@@ -1214,6 +1230,7 @@ impl App {
     fn close_modal(&mut self) {
         if let Some(backup) = self.settings_backup.take() {
             self.settings = backup;
+            self.sync_server_drafts();
         }
         self.settings_error = None;
         self.modal = None;
@@ -5091,9 +5108,200 @@ impl App {
         }
     }
 
+    /// Rascunhos do servidor a partir do que está salvo/aplicado (abrir modal, cancelar, boot).
+    fn sync_server_drafts(&mut self) {
+        self.srv_site = self.settings.site_url.clone();
+        self.srv_nuvem = self.settings.nuvem_url.clone();
+        self.srv_supabase = self.settings.supabase_url.clone();
+        self.srv_domain = url::Url::parse(config::site_url())
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        self.srv_error = None;
+    }
+
+    /// Rascunhos limpos + validação. Campo vazio = padrão embutido (permitido).
+    fn server_drafts_clean(&self) -> Result<(String, String, String), String> {
+        let clean = |s: &str| s.trim().trim_end_matches('/').to_owned();
+        let triple = (clean(&self.srv_site), clean(&self.srv_nuvem), clean(&self.srv_supabase));
+        for (label, value) in [("Site", &triple.0), ("Nuvem", &triple.1), ("Supabase", &triple.2)] {
+            if !value.is_empty() && !config::valid_https_url(value) {
+                return Err(format!("URL de {label} inválida — use https://…"));
+            }
+        }
+        Ok(triple)
+    }
+
+    /// Domínio novo em vigor: aplica o override e limpa a sessão (o token salvo é do
+    /// servidor antigo; sem limpar, refresh falharia até o gate aparecer do mesmo jeito).
+    fn apply_server_change(&mut self) {
+        config::set_overrides(&self.settings.site_url, &self.settings.nuvem_url, &self.settings.supabase_url);
+        self.sync_server_drafts();
+        self.logout();
+    }
+
+    fn paste_server_json(&mut self) {
+        match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+            Ok(text) => match config::parse_server_json(&text) {
+                Some((site, nuvem, supabase)) => {
+                    self.srv_site = site;
+                    self.srv_nuvem = nuvem;
+                    self.srv_supabase = supabase;
+                    if let Ok(u) = url::Url::parse(&self.srv_site) {
+                        if let Some(host) = u.host_str() {
+                            self.srv_domain = host.to_owned();
+                        }
+                    }
+                    self.srv_error = None;
+                }
+                None => self.srv_error = Some("JSON do clipboard inválido (siteUrl/nuvemUrl/supabaseUrl)".into()),
+            },
+            Err(_) => self.srv_error = Some("Não consegui ler o clipboard".into()),
+        }
+    }
+
+    /// Salvar pelo gate de login: persiste o override, aplica na hora e limpa a sessão.
+    fn save_server_from_gate(&mut self) {
+        match self.server_drafts_clean() {
+            Ok((site, nuvem, supabase)) => {
+                let changed = (site.clone(), nuvem.clone(), supabase.clone())
+                    != (self.settings.site_url.clone(), self.settings.nuvem_url.clone(), self.settings.supabase_url.clone());
+                self.settings.site_url = site;
+                self.settings.nuvem_url = nuvem;
+                self.settings.supabase_url = supabase;
+                match settings::save(&self.settings) {
+                    Ok(()) => {
+                        self.srv_error = None;
+                        if changed {
+                            self.apply_server_change();
+                            self.login_note = Some("Domínio atualizado. Entre com Discord.".into());
+                        }
+                    }
+                    Err(e) => self.srv_error = Some(e),
+                }
+            }
+            Err(e) => self.srv_error = Some(e),
+        }
+    }
+
+    /// Campos do servidor (domínio que deriva os 3 URLs + colar JSON + redefinir).
+    /// Desenhado igual no gate de login e nas Configurações. Devolve a altura consumida.
+    fn server_fields(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, y: f32, width: f32, prefix: &str) -> f32 {
+        let mut yy = y;
+        text(p, pos2(x, yy), "Servidor", font(13.0, 500), FOREGROUND());
+        let reset = Rect::from_min_size(pos2(x + width - 104.0, yy - 4.0), vec2(104.0, 28.0));
+        if secondary_button(ui, p, reset, ui.scope_id().with((prefix, "srv-reset")), "Redefinir", true, "Voltar aos endereços embutidos").clicked() {
+            self.srv_domain.clear();
+            self.srv_site.clear();
+            self.srv_nuvem.clear();
+            self.srv_supabase.clear();
+            self.srv_error = None;
+        }
+        yy += 20.0;
+
+        text(p, pos2(x, yy), "Domínio principal (ex.: twicestans.moe)", font(11.0, 500), MUTED());
+        yy += 16.0;
+        let dom_box = Rect::from_min_size(pos2(x, yy), vec2(width, 34.0));
+        p.rect_filled(dom_box, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+        p.rect_stroke(dom_box, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+        let changed = ui
+            .put(
+                dom_box.shrink2(vec2(8.0, 6.0)),
+                egui::TextEdit::singleline(&mut self.srv_domain)
+                    .frame(egui::Frame::NONE)
+                    .font(font(12.0, 400))
+                    .text_color(FOREGROUND())
+                    .align(egui::Align2::LEFT_CENTER)
+                    .hint_text("twicestans.moe"),
+            )
+            .changed();
+        if changed {
+            if let Some((site, nuvem, supabase)) = config::derive_urls(&self.srv_domain) {
+                self.srv_site = site;
+                self.srv_nuvem = nuvem;
+                self.srv_supabase = supabase;
+                self.srv_error = None;
+            }
+        }
+        yy += 44.0;
+
+        let col_w = (width - 12.0) / 2.0;
+        for (i, (label, value, hint)) in [
+            ("Site", &mut self.srv_site, config::site_url()),
+            ("Nuvem", &mut self.srv_nuvem, config::nuvem_url()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let cx = x + i as f32 * (col_w + 12.0);
+            text(p, pos2(cx, yy), label, font(11.0, 500), MUTED());
+            let r = Rect::from_min_size(pos2(cx, yy + 16.0), vec2(col_w, 34.0));
+            p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+            p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+            ui.put(
+                r.shrink2(vec2(8.0, 6.0)),
+                egui::TextEdit::singleline(value)
+                    .frame(egui::Frame::NONE)
+                    .font(font(12.0, 400))
+                    .text_color(FOREGROUND())
+                    .align(egui::Align2::LEFT_CENTER)
+                    .hint_text(hint),
+            );
+        }
+        yy += 58.0;
+
+        text(p, pos2(x, yy), "Supabase", font(11.0, 500), MUTED());
+        yy += 16.0;
+        let sup_box = Rect::from_min_size(pos2(x, yy), vec2(col_w, 34.0));
+        p.rect_filled(sup_box, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+        p.rect_stroke(sup_box, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+        ui.put(
+            sup_box.shrink2(vec2(8.0, 6.0)),
+            egui::TextEdit::singleline(&mut self.srv_supabase)
+                .frame(egui::Frame::NONE)
+                .font(font(12.0, 400))
+                .text_color(FOREGROUND())
+                .align(egui::Align2::LEFT_CENTER)
+                .hint_text(config::supabase_url()),
+        );
+        let paste_btn = Rect::from_min_size(pos2(x + col_w + 12.0, yy), vec2(col_w, 34.0));
+        if secondary_button(ui, p, paste_btn, ui.scope_id().with((prefix, "srv-paste")), "Colar JSON", true, "Ler siteUrl/nuvemUrl/supabaseUrl do clipboard").clicked() {
+            self.paste_server_json();
+        }
+        yy += 44.0;
+
+        if let Some(err) = &self.srv_error {
+            text(p, pos2(x, yy), &truncate(err, 62), font(12.0, 400), DESTRUCTIVE());
+            yy += 18.0;
+        }
+        yy - y
+    }
+
+    /// Seção "Servidor diferente?" do gate: alternar, campos e salvar. Devolve a altura.
+    fn gate_server_section(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, top: f32) -> f32 {
+        let mut yy = top;
+        let toggle = Rect::from_min_size(pos2(card.left() + 28.0, yy), vec2(196.0, 30.0));
+        let label = if self.srv_open { "Ocultar servidor" } else { "Servidor diferente?" };
+        if secondary_button(ui, p, toggle, ui.scope_id().with("gate-srv-toggle"), label, true, "Trocar o domínio do servidor").clicked() {
+            self.srv_open = !self.srv_open;
+        }
+        yy += 40.0;
+        if self.srv_open {
+            yy += self.server_fields(ui, p, card.left() + 28.0, yy, card.width() - 56.0, "gate");
+            let save_btn = Rect::from_min_size(pos2(card.left() + 28.0, yy + 4.0), vec2(170.0, 34.0));
+            if primary_button(ui, p, save_btn, ui.scope_id().with("gate-srv-save"), "Salvar domínio", true, "Salvar e limpar a sessão").clicked() {
+                self.save_server_from_gate();
+            }
+            yy += 46.0;
+        }
+        yy - top
+    }
+
     fn connect_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
         p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
-        let card = Rect::from_center_size(full.center(), vec2(440.0_f32.min(full.width() - 32.0), 240.0));
+        let expanded = self.srv_open && matches!(&self.phase, Phase::LoggedOut | Phase::Error(_));
+        let card_h = if expanded { 510.0 } else { 240.0 };
+        let card = Rect::from_center_size(full.center(), vec2(440.0_f32.min(full.width() - 32.0), card_h));
         draw_panel(p, card, RADIUS_CARD);
 
         let tile = Rect::from_min_size(card.min + vec2(28.0, 28.0), vec2(44.0, 44.0));
@@ -5131,6 +5339,7 @@ impl App {
                         text(p, pos2(card.left() + 28.0, card.top() + 126.0), "O login abre no navegador do sistema via Discord.", font(14.0, 400), MUTED());
                     }
                 }
+                self.gate_server_section(ui, p, card, card.top() + 150.0);
                 let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(200.0, 36.0));
                 if primary_button(ui, p, btn, ui.scope_id().with("login"), "Entrar com Discord", true, "Abrir login no navegador").clicked() {
                     self.login_start(ui.ctx());
@@ -5140,6 +5349,7 @@ impl App {
                 let err = e.clone();
                 text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Falha na conexão", font(20.0, 600), FOREGROUND());
                 text(p, pos2(card.left() + 28.0, card.top() + 126.0), &truncate(&err, 48), font(14.0, 400), DESTRUCTIVE());
+                self.gate_server_section(ui, p, card, card.top() + 150.0);
                 let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(160.0, 36.0));
                 if primary_button(ui, p, btn, ui.scope_id().with("retry"), "Tentar de novo", true, "Reconectar").clicked() {
                     self.load_start(ui.ctx());
@@ -5153,7 +5363,7 @@ impl App {
         p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
         let w = 520.0_f32.min(full.width() - 32.0);
         let h = match modal {
-            Modal::Settings => 626.0_f32.min(full.height() - 40.0),
+            Modal::Settings => 790.0_f32.min(full.height() - 40.0),
             Modal::About => 470.0_f32.min(full.height() - 40.0),
         };
         let card = Rect::from_center_size(full.center(), vec2(w, h));
@@ -5306,6 +5516,11 @@ impl App {
                 }
                 y += 62.0;
 
+                // Servidor: override manual dos URLs (vazio = padrão embutido).
+                y += 6.0;
+                y += self.server_fields(ui, p, card.left() + 24.0, y, card.width() - 48.0, "set");
+                y += 10.0;
+
                 if let Some(err) = &self.settings_error {
                     text(p, pos2(card.left() + 24.0, y), &truncate(err, 60), font(12.0, 400), DESTRUCTIVE());
                 }
@@ -5316,7 +5531,24 @@ impl App {
                 }
                 let save_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
                 if primary_button(ui, p, save_btn, ui.scope_id().with("settings-save"), "Salvar", true, "Salvar preferências").clicked() {
-                    self.save_settings(ui.ctx());
+                    match self.server_drafts_clean() {
+                        Ok((site, nuvem, supabase)) => {
+                            let changed = (site.clone(), nuvem.clone(), supabase.clone())
+                                != (
+                                    self.settings.site_url.clone(),
+                                    self.settings.nuvem_url.clone(),
+                                    self.settings.supabase_url.clone(),
+                                );
+                            self.settings.site_url = site;
+                            self.settings.nuvem_url = nuvem;
+                            self.settings.supabase_url = supabase;
+                            self.save_settings(ui.ctx());
+                            if changed && self.modal.is_none() {
+                                self.apply_server_change();
+                            }
+                        }
+                        Err(e) => self.settings_error = Some(e),
+                    }
                 }
             }
             Modal::About => {
