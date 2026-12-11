@@ -126,6 +126,8 @@ struct App {
     cover_rx: Receiver<(i64, Option<Vec<u8>>)>,
     scroll: f32,
     content_h: f32,
+    /// Larguras [nome, tamanho, modificado] arrastadas no cabeçalho da lista; `None` = padrão proporcional.
+    table_cols: Option<[f32; 3]>,
     sidebar_scroll: f32,
     transfer_scroll: f32,
     selected: BTreeSet<String>,
@@ -252,6 +254,7 @@ impl App {
             cover_rx,
             scroll: 0.0,
             content_h: 0.0,
+            table_cols: None,
             sidebar_scroll: 0.0,
             transfer_scroll: 0.0,
             selected: BTreeSet::new(),
@@ -3755,9 +3758,7 @@ impl App {
         let inner_w = inner_right - inner_left;
         let check_w = 48.0;
         let action_w = 72.0;
-        let size_w = (inner_w * 0.18).clamp(90.0, 187.0);
-        let date_w = (inner_w * 0.22).clamp(110.0, 237.0);
-        let name_w = (inner_w - check_w - action_w - size_w - date_w).max(120.0);
+        let [name_w, size_w, date_w] = fit_table_cols(self.table_cols, inner_w, check_w, action_w);
 
         let head = Rect::from_min_size(pos2(inner_left, outer.top()), vec2(inner_w, 44.5));
         let all_selected = !files.is_empty() && files.iter().all(|f| self.selected.contains(&f.name));
@@ -3781,6 +3782,23 @@ impl App {
             hx += cw;
         }
         p.hline(inner_left..=inner_right, head.bottom(), Stroke::new(1.0, BORDER_THIRD()));
+
+        // Divisórias arrastáveis (estilo Explorer): 8 px sobre a borda, cursor de resize.
+        // A última (Modificado|Ações) fica fixa: a largura de Ações vem da direita.
+        let cols = [name_w, size_w, date_w];
+        let mut bx = inner_left + check_w;
+        for i in 0..2 {
+            bx += cols[i];
+            let hit = Rect::from_min_size(pos2(bx - 4.0, head.top()), vec2(8.0, head.height())).intersect(clip);
+            let resp = ui.interact(hit, ui.scope_id().with(("col-resize", i)), Sense::drag());
+            if resp.hovered() || resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            let dx = resp.drag_delta().x;
+            if resp.dragged() && dx != 0.0 {
+                self.table_cols = Some(drag_col(cols, i, dx));
+            }
+        }
 
         let mut navigate = None;
         let mut download = None;
@@ -4046,6 +4064,19 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
     }
 
+    /// Fecha o player: sai do fullscreen e para o mpv (`stop` descarrega o arquivo, então o
+    /// vídeo não continua carregando em fundo com o card escondido).
+    fn close_player(&mut self, ctx: &egui::Context, player: &player::SharedPlayer) {
+        if self.player_fullscreen {
+            self.set_player_fullscreen(ctx, false);
+        }
+        if let Ok(pl) = player.lock() {
+            pl.stop();
+        }
+        self.player_hidden = true;
+        self.track_menu = None;
+    }
+
     /// Player embutido no desenho do player da Crunchyroll: o vídeo ocupa o card e a barra de
     /// controles fica **por cima** dele, com gradiente preto embaixo, transporte em ícones e a
     /// linha do tempo na cor do app (medidas tiradas do player de referência a 1889x816).
@@ -4143,13 +4174,26 @@ impl App {
         let video = Rect::from_center_size(card.center(), vec2(vw.max(1.0), vh.max(1.0)));
         let bars = player_bar_geom(video);
 
-        let video_resp = ui.interact(video, ui.scope_id().with("player-video"), Sense::click());
-        if video_resp.clicked()
-            && fullscreen
-            && ui
+        // Clique fora do card (fora do fullscreen) fecha o player. O fundo entra antes do vídeo
+        // e dos botões, então clique neles não conta como clique no fundo.
+        if !fullscreen {
+            let backdrop = ui.interact(full, ui.scope_id().with("player-backdrop"), Sense::click());
+            let outside = ui
                 .input(|i| i.pointer.interact_pos())
-                .is_none_or(|pos| !bars.bar.contains(pos))
-        {
+                .is_some_and(|pos| !card.contains(pos));
+            if backdrop.clicked() && outside {
+                self.close_player(ui.ctx(), &player);
+                return;
+            }
+        }
+
+        let video_resp = ui.interact(video, ui.scope_id().with("player-video"), Sense::click());
+        let on_bar = ui
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|pos| bars.bar.contains(pos));
+        if !on_bar && video_resp.double_clicked() {
+            self.set_player_fullscreen(ui.ctx(), !fullscreen);
+        } else if !on_bar && video_resp.clicked() {
             if let Ok(pl) = player.lock() {
                 pl.toggle_pause();
             }
@@ -4361,14 +4405,7 @@ impl App {
             )
             .clicked()
             {
-                if fullscreen {
-                    self.set_player_fullscreen(ui.ctx(), false);
-                }
-                if let Ok(pl) = player.lock() {
-                    pl.stop();
-                }
-                self.player_hidden = true;
-                self.track_menu = None;
+                self.close_player(ui.ctx(), &player);
                 return;
             }
 
@@ -6146,6 +6183,32 @@ fn columns_for_width(width: f32) -> usize {
     }
 }
 
+/// Larguras mínimas de [nome, tamanho, modificado] ao arrastar a divisória.
+const COL_MIN: [f32; 3] = [100.0, 64.0, 90.0];
+
+/// Larguras efetivas da lista: o padrão proporcional de sempre, ou as arrastadas — nestas o
+/// nome absorve o resize da janela para tamanho/modificado ficarem onde o usuário deixou.
+/// shortcut: janela menor que a soma dos mínimos deixa estourar (o recorte corta, como hoje).
+fn fit_table_cols(stored: Option<[f32; 3]>, inner_w: f32, check_w: f32, action_w: f32) -> [f32; 3] {
+    let avail = (inner_w - check_w - action_w).max(0.0);
+    let mut cols = stored.unwrap_or_else(|| {
+        let size_w = (inner_w * 0.18).clamp(90.0, 187.0);
+        let date_w = (inner_w * 0.22).clamp(110.0, 237.0);
+        [(avail - size_w - date_w).max(120.0), size_w, date_w]
+    });
+    cols[0] = (avail - cols[1] - cols[2]).max(COL_MIN[0]);
+    cols
+}
+
+/// Arrasta a divisória entre a coluna `idx` e a próxima, sem deixar nenhuma abaixo do mínimo.
+fn drag_col(cols: [f32; 3], idx: usize, dx: f32) -> [f32; 3] {
+    let applied = dx.clamp(-(cols[idx] - COL_MIN[idx]), cols[idx + 1] - COL_MIN[idx + 1]);
+    let mut out = cols;
+    out[idx] += applied;
+    out[idx + 1] -= applied;
+    out
+}
+
 fn arg_value(args: &[String], key: &str) -> Option<String> {
     args.iter().position(|a| a == key).and_then(|i| args.get(i + 1)).cloned()
 }
@@ -6794,6 +6857,18 @@ mod tests {
         assert!((93.0..=94.5).contains(&sub_pos_for(1080.0)));
         // Vídeo muito baixo não empurra a legenda para fora do topo.
         assert_eq!(sub_pos_for(100.0), 50.0);
+    }
+
+    #[test]
+    fn table_cols_drag_respects_minimums_and_keeps_total() {
+        let cols = [300.0, 150.0, 180.0];
+        assert_eq!(drag_col(cols, 0, 50.0), [350.0, 100.0, 180.0]);
+        assert_eq!(drag_col(cols, 0, -1000.0), [COL_MIN[0], 150.0 + 300.0 - COL_MIN[0], 180.0]);
+        assert_eq!(drag_col(cols, 1, 1000.0), [300.0, 150.0 + 180.0 - COL_MIN[2], COL_MIN[2]]);
+        // Sem arrastar vale o proporcional de antes; arrastando, o nome absorve o resize.
+        let fit = fit_table_cols(None, 1000.0, 48.0, 72.0);
+        assert_eq!(fit.iter().sum::<f32>(), 880.0);
+        assert_eq!(fit_table_cols(Some(cols), 900.0, 48.0, 72.0), [450.0, 150.0, 180.0]);
     }
 
     #[test]
