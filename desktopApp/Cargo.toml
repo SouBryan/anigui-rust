@@ -30,6 +30,8 @@ url = "2.5.9"
 webbrowser = { version = "1.2.2", features = ["hardened"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 discordipc = "0.1.2"
+# Já vinha na árvore via egui-winit (feature clipboard); direta só para ler o clipboard.
+arboard = "3"
 
 [build-dependencies]
 winresource = "0.1"

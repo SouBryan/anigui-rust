@@ -223,6 +223,7 @@ name = "anigui-desktop"
 version = "0.6.12"
 dependencies = [
  "aes-gcm",
+ "arboard",
  "base64 0.22.1",
  "discordipc",
  "eframe",
