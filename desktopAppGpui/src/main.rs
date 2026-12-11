@@ -85,6 +85,9 @@ fn sync_kit_theme(mode: ThemeMode, p: Palette, window: Option<&mut Window>, cx: 
     };
     th.muted_foreground = p.fg_muted;
     th.ring = p.primary;
+    if mode == ThemeMode::Twice {
+        th.border = gpui_kit::transparent_black();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -9861,8 +9864,12 @@ fn main() {
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Inter-500.ttf") as &[u8]),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Inter-600.ttf") as &[u8]),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Inter-700.ttf") as &[u8]),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque.ttf") as &[u8]),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Karla.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-400.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-700.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-800.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Karla-400.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Karla-600.ttf") as &[u8]),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Karla-700.ttf") as &[u8]),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Kalam-Regular.ttf") as &[u8]),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Kalam-Bold.ttf") as &[u8]),
             ]);
