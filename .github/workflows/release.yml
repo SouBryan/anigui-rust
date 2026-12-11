@@ -293,9 +293,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades na 0.6.11**
+          **Novidades na 0.6.12**
 
-          - **Novo tema `TWICE` (Twice Stans Galeria)**: terceira opção em **Configurações > Tema** (à direita de **Claro**), trazendo o visual claro neo-brutalista da Galeria (`#fff4ec` com papel pontilhado, `#ff5fa2`, `#fcc89b`, `#2a0f22`, cards de pasta com aba superior, contornos e sombras rígidas e logo `anigui galeria`).
+          - **Lista do acervo com colunas redimensionáveis**: arraste as divisórias Nome|Tamanho e Tamanho|Modificado no cabeçalho (cursor de resize, estilo Explorer) pra ver o nome inteiro; o Nome absorve o resize da janela.
+          - **Player mais direto**: clique no vídeo pausa/continua (também fora da tela cheia), duplo clique entra/sai da tela cheia e clicar fora do card fecha o player parando o carregamento em fundo.
+          - **Rich Presence com ícone AniGUI**: a imagem grande do perfil passa a usar a arte `anigui_512x512` do aplicativo no Discord (App ID `1579320733988036778`).
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 

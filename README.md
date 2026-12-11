@@ -8,12 +8,12 @@ Projeto independente, reconhecido oficialmente pelo Anitsu e mantido em colabora
 
 ## O que tem
 
-- **Acervo**: navegação por pastas, grade ou lista, favoritos persistentes e contador de pastas/arquivos, além de botão **Streamar pasta** para tocar todos os episódios em sequência.
+- **Acervo**: navegação por pastas, grade ou lista, favoritos persistentes e contador de pastas/arquivos, além de botão **Streamar pasta** para tocar todos os episódios em sequência. Na lista, as divisórias do cabeçalho são arrastáveis para redimensionar Nome, Tamanho e Modificado.
 - **Playlists**: junte episódios de animes diferentes numa mesma fila e assista intercalado, sem cansar de uma série só. Na tela de pastas, "Adicionar pasta" manda todos os vídeos da pasta atual; com arquivos selecionados, "Adicionar à playlist" manda só eles; a playlist toca em ordem ou aleatória, com botão de anterior/próximo no player. Dá para renomear pelo lápis e trocar a capa: um anime da própria playlist (capa do catálogo) ou um PNG/JPG do computador, copiado para `%LOCALAPPDATA%\AniGUI\covers`. O **X** que aparece na playlist ao passar o mouse exclui a lista (nada baixado é apagado).
 - **Catálogo**: capas, ano, episódios e nota, com filtro A–Z e cards que abrem direto a pasta certa.
 - **Busca local**: tolera acento e pontuação, então `re:zero` acha `Re-Zero kara Hajimeru Isekai Seikatsu`.
 - **Downloads**: clique simples no episódio toca no player; **duplo clique** baixa o episódio. Duplo clique numa pasta baixa a pasta inteira (subpastas preservadas, pede confirmação), e o botão direito tem "Baixar a pasta", "Baixar somente pastas", "Abrir pasta" e, no episódio, "Baixar episódio" e "Reproduzir no player". A fila roda de cima para baixo, com pausa e retomada por arquivo, downloads simultâneos, medição real de velocidade (`MB/s` e `Mbps`) e continuação depois de fechar o app; o ✓ no cabeçalho limpa os concluídos.
-- **Player**: embutido (libmpv) com áudio, legendas, velocidade e tela cheia; ou MPV/VLC externos (com fila completa de episódios para pastas e playlists). Ao terminar no player embutido, passa sozinho para o próximo episódio da pasta ou da playlist.
+- **Player**: embutido (libmpv) com áudio, legendas, velocidade e tela cheia; ou MPV/VLC externos (com fila completa de episódios para pastas e playlists). Clique no vídeo pausa/continua, duplo clique alterna a tela cheia e clicar fora do player fecha. Ao terminar no player embutido, passa sozinho para o próximo episódio da pasta ou da playlist.
 - **Discord Rich Presence**: exibe no perfil do Discord o anime, temporada/subpasta, episódio, capa do catálogo, barra de progresso (no player embutido), status de leitura/player externo e área de navegação (acervo, catálogo, busca ou playlists).
 - **Configurações**: pasta de destino, threads por arquivo, downloads simultâneos, tema escuro/claro/TWICE, Discord Rich Presence (ligado/desligado), player e caminhos.
 

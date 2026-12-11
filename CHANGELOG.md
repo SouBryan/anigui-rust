@@ -4,6 +4,16 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 versionamento semântico a partir da 0.3.0. O texto publicado de cada release fica em
 [Releases](https://github.com/SouBryan/anigui-rust/releases).
 
+## [0.6.12] — 2026-12-10
+
+### Adicionado
+
+- **Colunas da lista redimensionáveis (acervo)**: arrastar a divisória entre Nome/Tamanho e
+  Tamanho/Modificado no cabeçalho muda a largura de cada coluna (cursor de resize, estilo
+  Explorer); o Nome absorve o resize da janela. Vale só na sessão atual.
+- **Player: clique no vídeo pausa/continua também fora da tela cheia**, **duplo clique entra/sai
+  da tela cheia** e **clicar fora do card fecha o player** (para o carregamento em fundo).
+
 ## [0.6.11] — 2026-12-07
 
 ### Adicionado
