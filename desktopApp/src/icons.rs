@@ -243,6 +243,15 @@ fn stroke_path(p: &Painter, d: &str, scale: f32, rect: Rect, st: Stroke) {
             eprintln!("icon path com NaN: {d}");
             continue;
         }
+        // Em ícones pequenos, amostras próximas de uma curva não são pontos isolados.
+        if crate::theme::is_twice_dark() && pts.len() > 2 {
+            let mut curve = pts;
+            curve.dedup_by(|a, b| a.distance(*b) < 0.35);
+            if curve.len() >= 2 {
+                p.add(eframe::egui::Shape::line(curve, st));
+            }
+            continue;
+        }
         let mut start = 0;
         for i in 1..pts.len() {
             // Segmento quase nulo e o "ponto" do path (ex.: h.01), nao uma curva.
