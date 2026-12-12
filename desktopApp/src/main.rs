@@ -12,6 +12,7 @@ mod chapter;
 mod config;
 mod downloads;
 mod external;
+mod gallery;
 mod history;
 mod icons;
 mod manga;
@@ -22,6 +23,7 @@ mod playlist;
 mod progress;
 mod settings;
 mod theme;
+mod theme_transition;
 mod vault;
 
 use std::collections::{BTreeSet, HashSet};
@@ -198,6 +200,7 @@ struct App {
     avatar: Option<egui::TextureHandle>,
     settings: settings::Settings,
     settings_backup: Option<settings::Settings>,
+    theme_transition: theme_transition::Transition,
     settings_error: Option<String>,
     player: Option<player::SharedPlayer>,
     player_title: String,
@@ -333,6 +336,7 @@ impl App {
             avatar: None,
             settings,
             settings_backup: None,
+            theme_transition: Default::default(),
             settings_error: None,
             player: None,
             player_title: String::new(),
@@ -1344,6 +1348,22 @@ impl App {
         }
     }
 
+    fn select_theme(&mut self, ctx: &egui::Context, value: &str, origin: Pos2) {
+        if self.settings.theme == value {
+            return;
+        }
+        // O tema é imediato. Os demais campos do formulário ainda são rascunhos.
+        let mut saved = self.settings_backup.as_ref().unwrap_or(&self.settings).clone();
+        saved.theme = value.to_owned();
+        if let Err(error) = settings::save(&saved) {
+            self.settings_error = Some(error);
+            return;
+        }
+        self.settings_backup = Some(saved);
+        self.settings.theme = value.to_owned();
+        self.theme_transition.start(ctx, origin, theme::Mode::parse(value));
+    }
+
     fn close_modal(&mut self) {
         if let Some(backup) = self.settings_backup.take() {
             self.settings = backup;
@@ -1362,14 +1382,10 @@ impl App {
             Ok(()) => {
                 theme::set_mode(theme::Mode::parse(&clamped.theme));
                 ctx.set_visuals(theme::visuals());
-                self.catalog_mode = clamped.catalog;
                 self.settings = clamped;
                 self.settings_backup = None;
                 self.settings_error = None;
                 self.modal = None;
-                if self.catalog_mode {
-                    self.load_catalog(ctx);
-                }
             }
             Err(e) => self.settings_error = Some(e),
         }
@@ -1759,19 +1775,10 @@ impl App {
     fn canvas(&mut self, ui: &mut egui::Ui) {
         let painter = ui.painter().clone();
         let full = ui.max_rect();
-        painter.rect_filled(full, CornerRadius::ZERO, BACKGROUND());
         if theme::is_twice() {
-            let dot = Color32::from_rgba_unmultiplied(0xff, 0x5f, 0xa2, 56);
-            let step = 22.0;
-            let mut y = full.top() + 11.0;
-            while y < full.bottom() {
-                let mut x = full.left() + 11.0;
-                while x < full.right() {
-                    painter.circle_filled(pos2(x, y), 1.2, dot);
-                    x += step;
-                }
-                y += step;
-            }
+            paint_twice_background(&painter, full);
+        } else {
+            painter.rect_filled(full, CornerRadius::ZERO, BACKGROUND());
         }
 
         // Leitor de mangá: teclado. Setas/PageUp/PageDown respeitam o modo de leitura; espaço
@@ -1902,8 +1909,12 @@ impl App {
     fn browser_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         draw_panel(p, rect, RADIUS_CARD);
 
-        let header_h = 60.0;
-        let footer_h = 44.0;
+        // Reserve a borda antes de pintar os fundos e registrar os cliques dos filhos.
+        let rect = rect.shrink(if theme::is_twice() { 2.0 } else { 1.0 });
+        let header_h = if rect.width() < 910.0 { 100.0 } else { 60.0 };
+        let stacked = self.active_playlist.is_none()
+            && rect.width() < if self.selected.is_empty() { 820.0 } else { 1080.0 };
+        let footer_h = if stacked { 84.0 } else { 44.0 };
         let header_rect = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
         let footer_rect = Rect::from_min_size(pos2(rect.left(), rect.bottom() - footer_h), vec2(rect.width(), footer_h));
         let body_rect = Rect::from_min_max(
@@ -1928,7 +1939,7 @@ impl App {
         };
 
         if theme::is_twice() {
-            paint_twice_dots(p, explorer_rect);
+            paint_twice_background(p, explorer_rect);
         }
         self.explorer_content(ui, p, explorer_rect);
         self.explorer_footer(ui, p, footer_rect);
@@ -2032,7 +2043,9 @@ impl App {
     fn browser_header(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> Option<Rect> {
         p.hline(rect.left()..=rect.right(), rect.bottom(), Stroke::new(1.0, BORDER_HALF()));
 
-        let cy = rect.center().y;
+        let neon = is_twice_dark();
+        let stacked = rect.height() > 60.0;
+        let cy = rect.top() + 30.0;
         let mut x = rect.left() + 16.0;
 
         // Marca AniGUI (ou twice stans + tag galeria no tema TWICE).
@@ -2050,13 +2063,16 @@ impl App {
                 p.image(tex.id(), logo_r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), WHITE());
                 x += 34.0 + 8.0;
             }
-            x += text(p, pos2(x, cy - 11.0), "anigui", font(20.0, 700), FOREGROUND());
+            x += text(p, pos2(x, cy - 11.0), "anigui", font(20.0, if neon { 800 } else { 700 }), FOREGROUND());
             x += 8.0;
             let tag_w = text_width_p(p, "galeria", font(11.0, 700)) + 16.0;
             let tag_r = Rect::from_min_size(pos2(x, cy - 10.0), vec2(tag_w, 20.0));
+            if neon {
+                twice_glow(p, tag_r.shrink(1.0), CornerRadius::same(10), APRICOT, 16);
+            }
             p.rect_filled(tag_r, CornerRadius::same(10), Color32::from_rgb(0xfc, 0xc8, 0x9b));
             p.rect_stroke(tag_r, CornerRadius::same(10), Stroke::new(1.5, BORDER()), StrokeKind::Inside);
-            text(p, pos2(tag_r.left() + 8.0, tag_r.center().y - 6.5), "galeria", font(11.0, 700), FOREGROUND());
+            text(p, pos2(tag_r.left() + 8.0, tag_r.center().y - 6.5), "galeria", font(11.0, 700), INK);
             x += tag_w + 12.0;
         } else {
             let logo = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
@@ -2068,8 +2084,15 @@ impl App {
             x += 14.0;
         }
 
-        p.vline(x, (cy - 12.0)..=(cy + 12.0), Stroke::new(1.0, BORDER_HALF()));
-        x += 12.0;
+        let header_y = cy;
+        let cy = if stacked {
+            x = rect.left() + 12.0;
+            rect.bottom() - 24.0
+        } else {
+            p.vline(x, (cy - 12.0)..=(cy + 12.0), Stroke::new(1.0, BORDER_HALF()));
+            x += 12.0;
+            cy
+        };
 
         // Controles de navegação (Voltar, Avançar, Subir, Atualizar).
         // O histórico guarda a tela inteira (pasta, playlist, catálogo, busca).
@@ -2101,6 +2124,8 @@ impl App {
         }
         x += 44.0;
 
+        let nav_y = cy;
+        let cy = header_y;
         // Controles da direita: utilitários, view toggle e busca compacta.
         let mut rx = rect.right() - 16.0;
 
@@ -2110,7 +2135,7 @@ impl App {
             .or_else(|| self.session.as_ref().map(display_name));
         let avatar_tex = self.avatar.as_ref().map(|t| t.id());
         if let Some(name) = profile_name {
-            let short = truncate(&name, 14);
+            let short = truncate_w(p, &name, font(12.0, 500), 110.0);
             let nw = text_width_p(p, &short, font(12.0, 500)).min(110.0);
             let pill_w = 44.0 + nw;
             rx -= pill_w;
@@ -2232,6 +2257,9 @@ impl App {
                 (list_btn, shown_view == View::List, Icon::List, &list_resp),
             ] {
                 if active {
+                    if neon {
+                        twice_glow(p, btn_rect.shrink(1.0), CornerRadius::same(btn_rad), PRIMARY(), 18);
+                    }
                     p.rect_filled(btn_rect, CornerRadius::same(btn_rad), PRIMARY());
                 } else if resp.hovered() {
                     p.rect_filled(btn_rect, CornerRadius::same(btn_rad), SECONDARY_HALF());
@@ -2248,12 +2276,19 @@ impl App {
             rx -= 12.0;
         }
 
+        let cy = nav_y;
+        if stacked {
+            rx = rect.right() - 16.0;
+        }
         // Busca compacta.
         let search_w = (rx - x - 140.0).clamp(150.0, 250.0);
         rx -= search_w;
         let search_rect = Rect::from_min_size(pos2(rx, cy - 18.0), vec2(search_w, 36.0));
         let twice_s = theme::is_twice();
         let s_rad = if twice_s { 18 } else { RADIUS_CONTROL };
+        if neon {
+            twice_glow(p, search_rect.shrink(4.0), CornerRadius::same(s_rad), PRIMARY(), 32);
+        }
         if twice_s {
             p.rect_filled(search_rect.translate(vec2(3.0, 3.0)), CornerRadius::same(s_rad), SHADOW());
         }
@@ -2325,7 +2360,7 @@ impl App {
             let root_label = if in_playlist { "Playlists" } else { "Acervo" };
             let root_w = text_width_p(cp, root_label, font(14.0, 500));
             let root_hit = Rect::from_min_size(pos2(x, cy - 16.0), vec2(root_w + 12.0, 32.0));
-            let root_resp = ui.interact(root_hit, ui.scope_id().with("crumb-root"), Sense::click());
+            let root_resp = ui.interact(root_hit.intersect(cp.clip_rect()), ui.scope_id().with("crumb-root"), Sense::click());
             let root_color = if !in_playlist && self.path.is_empty() {
                 FOREGROUND()
             } else if root_resp.hovered() {
@@ -2468,7 +2503,7 @@ impl App {
             if self.favorites.is_empty() {
                 40.0
             } else {
-                (self.favorites.len().min(5) as f32) * 34.0 + 8.0
+                (self.favorites.len() as f32) * 34.0 + 8.0
             }
         } else {
             0.0
@@ -2478,13 +2513,9 @@ impl App {
         let pl_list_h = if self.playlists.playlists.is_empty() {
             40.0
         } else {
-            (self.playlists.playlists.len().min(5) as f32) * 34.0 + 8.0
+            (self.playlists.playlists.len() as f32) * 34.0 + 8.0
         };
         let pl_total_h = pl_header_h + pl_list_h;
-        let fav_rect = Rect::from_min_size(pos2(rect.left(), rect.bottom() - fav_total_h), vec2(rect.width(), fav_total_h));
-        let pl_rect = Rect::from_min_size(pos2(rect.left(), fav_rect.top() - pl_total_h), vec2(rect.width(), pl_total_h));
-        let tree_rect = Rect::from_min_max(rect.min, pos2(rect.right(), pl_rect.top()));
-
         // Árvore provisória: o núcleo ainda não mantém árvore recursiva em cache,
         // então montamos os nós com os segmentos do caminho atual + pastas da listagem corrente.
         let mut nodes: Vec<(usize, String, String, bool)> = Vec::new();
@@ -2508,37 +2539,64 @@ impl App {
             }
         }
 
-        if ui.rect_contains_pointer(tree_rect) {
-            let dy = ui.input(|i| i.smooth_scroll_delta.y);
-            let max_scroll = ((nodes.len() as f32 * 34.0 + 44.0) - tree_rect.height()).max(0.0);
-            self.sidebar_scroll = (self.sidebar_scroll - dy).clamp(0.0, max_scroll);
+        // Se as seções fixas deixarem pouco espaço, role toda a barra lateral.
+        let visible = rect;
+        let tree_h = nodes.len() as f32 * 34.0 + 44.0;
+        let sections_h = pl_total_h + fav_total_h;
+        let scroll_all = rect.height() - sections_h < 110.0
+            || self.playlists.playlists.len() > 5
+            || (self.favorites_open && self.favorites.len() > 5);
+        let scroll_area = if scroll_all {
+            rect
+        } else {
+            Rect::from_min_max(rect.min, rect.max - vec2(0.0, sections_h))
+        };
+        if ui.rect_contains_pointer(scroll_area) {
+            self.sidebar_scroll -= ui.input(|i| i.smooth_scroll_delta.y);
         }
-
+        let max_scroll = (tree_h + sections_h - visible.height()).max(0.0);
+        self.sidebar_scroll = self.sidebar_scroll.clamp(0.0, max_scroll);
+        let mut rect = visible;
+        let tree_offset = if scroll_all {
+            rect.max.y += max_scroll;
+            rect = rect.translate(vec2(0.0, -self.sidebar_scroll));
+            0.0
+        } else {
+            self.sidebar_scroll
+        };
+        let clipped = p.with_clip_rect(p.clip_rect().intersect(visible));
+        let p = &clipped;
+        let fav_rect = Rect::from_min_max(pos2(rect.left(), rect.bottom() - fav_total_h), rect.max);
+        let pl_rect = Rect::from_min_max(
+            pos2(rect.left(), fav_rect.top() - pl_total_h),
+            pos2(rect.right(), fav_rect.top()),
+        );
+        let tree_rect = Rect::from_min_max(rect.min, pos2(rect.right(), pl_rect.top()));
         let tree_clip = p.with_clip_rect(p.clip_rect().intersect(tree_rect));
         let tp = &tree_clip;
-        text(tp, pos2(tree_rect.left() + 14.0, tree_rect.top() + 12.0 - self.sidebar_scroll), "DIRETÓRIOS", font(11.0, 600), MUTED());
+        text(tp, pos2(tree_rect.left() + 14.0, tree_rect.top() + 12.0 - tree_offset), "DIRETÓRIOS", font(11.0, 600), MUTED());
 
         let mut nav_target = None;
         let mut fav_toggle = None;
 
         for (i, (level, label, node_path, active)) in nodes.iter().enumerate() {
-            let y = tree_rect.top() + 34.0 + i as f32 * 34.0 - self.sidebar_scroll;
+            let y = tree_rect.top() + 34.0 + i as f32 * 34.0 - tree_offset;
             let row = Rect::from_min_size(pos2(tree_rect.left() + 8.0, y), vec2(tree_rect.width() - 16.0, 32.0));
-            if !tree_rect.intersects(row) {
+            if !tp.clip_rect().intersects(row) {
                 continue;
             }
             let indent = (*level as f32 * 14.0).min(70.0);
             let star_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
             let item_hit = Rect::from_min_max(row.min, pos2(star_rect.left() - 2.0, row.bottom()));
 
-            let resp = ui.interact(item_hit, ui.scope_id().with(("tree", i)), Sense::click());
+            let resp = ui.interact(item_hit.intersect(tree_clip.clip_rect()), ui.scope_id().with(("tree", i)), Sense::click());
             let hovered = resp.hovered();
 
             if *active {
-                p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-                p.rect_stroke(row, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
+                tp.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
+                tp.rect_stroke(row, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
             } else if hovered {
-                p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+                tp.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
             }
             draw_focus_ring(tp, row, RADIUS_CONTROL, resp.has_focus());
 
@@ -2565,7 +2623,7 @@ impl App {
             if !node_path.is_empty() {
                 let is_fav = self.is_favorite(node_path);
                 let star_resp = ui
-                    .interact(star_rect, ui.scope_id().with(("tree-fav", i)), Sense::click())
+                    .interact(star_rect.intersect(tree_clip.clip_rect()), ui.scope_id().with(("tree-fav", i)), Sense::click())
                     .on_hover_text(if is_fav { "Remover dos favoritos" } else { "Adicionar aos favoritos" });
                 if is_fav || hovered || star_resp.hovered() {
                     icons::draw(
@@ -2590,7 +2648,7 @@ impl App {
         p.hline(pl_rect.left()..=pl_rect.right(), pl_rect.top(), Stroke::new(1.0, BORDER_HALF()));
         text(p, pos2(pl_rect.left() + 14.0, pl_rect.top() + 12.0), "PLAYLISTS", font(11.0, 600), MUTED());
         let plus = Rect::from_min_size(pos2(pl_rect.right() - 36.0, pl_rect.top() + 5.0), vec2(28.0, 28.0));
-        let plus_resp = ui.interact(plus, ui.scope_id().with("pl-new"), Sense::click()).on_hover_text("Nova playlist");
+        let plus_resp = ui.interact(plus.intersect(visible), ui.scope_id().with("pl-new"), Sense::click()).on_hover_text("Nova playlist");
         icons::draw(
             p,
             Rect::from_center_size(plus.center(), vec2(14.0, 14.0)),
@@ -2615,14 +2673,17 @@ impl App {
         } else {
             let mut open = None;
             let mut remove = None;
-            for (i, pl) in self.playlists.playlists.iter().take(5).enumerate() {
+            for (i, pl) in self.playlists.playlists.iter().enumerate() {
                 let row = Rect::from_min_size(
                     pos2(pl_rect.left() + 8.0, pl_rect.top() + 38.0 + i as f32 * 34.0),
                     vec2(pl_rect.width() - 16.0, 32.0),
                 );
+                if !visible.intersects(row) {
+                    continue;
+                }
                 let del_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
                 let hit = Rect::from_min_max(row.min, pos2(del_rect.left() - 2.0, row.bottom()));
-                let resp = ui.interact(hit, ui.scope_id().with(("pl-item", i)), Sense::click());
+                let resp = ui.interact(hit.intersect(visible), ui.scope_id().with(("pl-item", i)), Sense::click());
                 let active = self.active_playlist == Some(pl.id);
                 if active {
                     p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
@@ -2651,7 +2712,7 @@ impl App {
                 );
                 // Lixeira no hover da linha: excluir playlist (pede confirmação).
                 let del_resp = ui
-                    .interact(del_rect, ui.scope_id().with(("pl-rm", i)), Sense::click())
+                    .interact(del_rect.intersect(visible), ui.scope_id().with(("pl-rm", i)), Sense::click())
                     .on_hover_text("Excluir playlist");
                 if resp.hovered() || del_resp.hovered() {
                     icons::draw(
@@ -2679,7 +2740,7 @@ impl App {
         // Seção colapsável de Favoritos.
         p.hline(fav_rect.left()..=fav_rect.right(), fav_rect.top(), Stroke::new(1.0, BORDER_HALF()));
         let fav_hdr = Rect::from_min_size(fav_rect.min, vec2(fav_rect.width(), fav_header_h));
-        let hdr_resp = ui.interact(fav_hdr, ui.scope_id().with("fav-toggle"), Sense::click());
+        let hdr_resp = ui.interact(fav_hdr.intersect(visible), ui.scope_id().with("fav-toggle"), Sense::click());
         if hdr_resp.hovered() {
             p.rect_filled(fav_hdr, CornerRadius::ZERO, SECONDARY_HALF());
         }
@@ -2712,14 +2773,17 @@ impl App {
                     MUTED(),
                 );
             } else {
-                for (i, fav) in self.favorites.iter().take(5).enumerate() {
+                for (i, fav) in self.favorites.iter().enumerate() {
                     let row = Rect::from_min_size(
                         pos2(fav_rect.left() + 8.0, fav_hdr.bottom() + 4.0 + i as f32 * 34.0),
                         vec2(fav_rect.width() - 16.0, 32.0),
                     );
+                    if !visible.intersects(row) {
+                        continue;
+                    }
                     let rm_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
                     let hit = Rect::from_min_max(row.min, pos2(rm_rect.left() - 2.0, row.bottom()));
-                    let resp = ui.interact(hit, ui.scope_id().with(("fav-item", i)), Sense::click());
+                    let resp = ui.interact(hit.intersect(visible), ui.scope_id().with(("fav-item", i)), Sense::click());
                     let active = fav == &self.path;
                     if active {
                         p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
@@ -2742,7 +2806,7 @@ impl App {
                         if active { FOREGROUND() } else { FOREGROUND() },
                     );
                     let rm_resp = ui
-                        .interact(rm_rect, ui.scope_id().with(("fav-rm", i)), Sense::click())
+                        .interact(rm_rect.intersect(visible), ui.scope_id().with(("fav-rm", i)), Sense::click())
                         .on_hover_text("Remover favorito");
                     if resp.hovered() || rm_resp.hovered() {
                         icons::draw(
@@ -2772,6 +2836,7 @@ impl App {
 
     /// Roda do mouse e arrasto com o botão do meio (como no navegador).
     fn handle_scroll(&mut self, ui: &egui::Ui, rect: Rect, max_scroll: f32) {
+        self.scroll = self.scroll.clamp(0.0, max_scroll);
         if !ui.rect_contains_pointer(rect) {
             return;
         }
@@ -2792,15 +2857,17 @@ impl App {
 
     fn explorer_scrollbar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let view = rect.height();
-        if self.content_h <= view + 1.0 || view <= 1.0 {
+        if self.content_h <= view + 1.0 || view <= 4.0 {
             return;
         }
         let max_scroll = self.content_h - view;
+        // A faixa de arraste cabe na margem de 16 px do explorador.
+        let rect = rect.translate(vec2(14.0, 0.0));
         let track = Rect::from_min_max(
             pos2(rect.right() - 8.0, rect.top() + 2.0),
             pos2(rect.right() - 2.0, rect.bottom() - 2.0),
         );
-        let thumb_h = (view / self.content_h * view).clamp(30.0, view);
+        let thumb_h = (view / self.content_h * track.height()).clamp(30.0_f32.min(track.height()), track.height());
         let ratio = (self.scroll / max_scroll).clamp(0.0, 1.0);
         let thumb = Rect::from_min_size(
             pos2(track.left(), track.top() + ratio * (track.height() - thumb_h)),
@@ -4297,7 +4364,7 @@ impl App {
         let total_h = rows as f32 * (card_h + gap);
 
         self.content_h = total_h;
-        self.handle_scroll(ui, clip, (total_h - clip.height()).max(0.0));
+        self.handle_scroll(ui, clip, (self.content_h - clip.height()).max(0.0));
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
         let cp = &clipped;
@@ -4386,7 +4453,7 @@ impl App {
         let total_rows = (files.len() + cols - 1) / cols;
         let total_h = top_pad + total_rows as f32 * (82.0 + row_gap);
         self.content_h = total_h + 8.0;
-        self.handle_scroll(ui, clip, (total_h - clip.height()).max(0.0));
+        self.handle_scroll(ui, clip, (self.content_h - clip.height()).max(0.0));
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
         let p = &clipped;
@@ -4410,7 +4477,7 @@ impl App {
             let check_hit = Rect::from_min_size(pos2(card.right() - 36.0, card.top() + 10.0), vec2(32.0, 32.0));
             let check_visual = Rect::from_center_size(check_hit.center(), vec2(20.0, 20.0));
 
-            let hovered = ui.rect_contains_pointer(card);
+            let hovered = ui.rect_contains_pointer(card.intersect(clip));
             if hovered {
                 card = card.translate(vec2(0.0, -4.0));
             }
@@ -4479,19 +4546,33 @@ impl App {
                 } else {
                     CornerRadius::same(18)
                 };
-                p.rect_filled(card.translate(off), card_rad, SHADOW());
+                let neon = theme::is_twice_dark();
+                let outline = if is_selected {
+                    PRIMARY_THIRTY()
+                } else if neon && hovered {
+                    theme::NEON_HOVER
+                } else if neon && entry.is_directory && i % 3 != 1 {
+                    theme::APRICOT
+                } else {
+                    BORDER()
+                };
+                if neon && (hovered || is_selected || card_bg == theme::APRICOT) {
+                    twice_glow(p, card, card_rad, if hovered { PRIMARY() } else { outline }, 34);
+                } else {
+                    p.rect_filled(card.translate(off), card_rad, SHADOW());
+                }
                 if entry.is_directory {
                     let tab = Rect::from_min_size(pos2(card.left(), card.top() - 10.0), vec2(card.width() * 0.42, 12.0));
                     let tab_rad = CornerRadius { nw: 8, ne: 12, sw: 0, se: 0 };
                     p.rect_filled(tab, tab_rad, card_bg);
                     // Contorno apenas em volta da aba (esquerda, topo, direita) para unir com o corpo da pasta.
-                    p.rect_stroke(tab, tab_rad, Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+                    p.rect_stroke(tab, tab_rad, Stroke::new(2.0, outline), StrokeKind::Inside);
                 }
                 p.rect_filled(card, card_rad, card_bg);
                 p.rect_stroke(
                     card,
                     card_rad,
-                    Stroke::new(if is_selected { 3.0 } else { 2.0 }, if is_selected { PRIMARY_THIRTY() } else { BORDER() }),
+                    Stroke::new(if is_selected { 3.0 } else { 2.0 }, outline),
                     StrokeKind::Inside,
                 );
                 if entry.is_directory {
@@ -4506,7 +4587,9 @@ impl App {
                 let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
                 p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), tile_bg);
                 p.rect_stroke(tile, CornerRadius::same(RADIUS_TILE), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
-                let icon_color = if entry.is_directory && i % 3 == 2 {
+                let icon_color = if neon && !entry.is_directory {
+                    FOREGROUND()
+                } else if entry.is_directory && i % 3 == 2 {
                     WHITE()
                 } else {
                     Color32::from_rgb(0x2a, 0x0f, 0x22)
@@ -4521,11 +4604,11 @@ impl App {
                 if hovered || is_selected {
                     paint_checkbox(p, check_visual, is_selected);
                 }
-                let max_title_chars = ((card.width() - 115.0) / 8.5).max(10.0) as usize;
-                text(
+                explorer_entry_name(
                     p,
                     pos2(card.left() + 81.0, card.top() + 19.0),
-                    &truncate(&entry.name, max_title_chars),
+                    card.width() - 115.0,
+                    entry,
                     font(16.0, 700),
                     title_fg,
                 );
@@ -4578,11 +4661,11 @@ impl App {
                     paint_checkbox(p, check_visual, is_selected);
                 }
 
-                let max_title_chars = ((card.width() - 115.0) / 8.5).max(10.0) as usize;
-                text(
+                explorer_entry_name(
                     p,
                     pos2(card.left() + 81.0, card.top() + 19.0),
-                    &truncate(&entry.name, max_title_chars),
+                    card.width() - 115.0,
+                    entry,
                     font(16.0, 600),
                     if hovered { PRIMARY() } else { FOREGROUND() },
                 );
@@ -4614,7 +4697,14 @@ impl App {
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
         let p = &clipped;
 
-        p.rect_stroke(outer, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+        let radius = CornerRadius::same(RADIUS_TABLE);
+        let outline = if is_twice_dark() {
+            p.rect_filled(outer, radius, SURFACE());
+            BORDER()
+        } else {
+            BORDER_HALF()
+        };
+        p.rect_stroke(outer, radius, Stroke::new(1.0, outline), StrokeKind::Inside);
 
         let inner_left = outer.left() + 1.0;
         let inner_right = outer.right() - 1.0;
@@ -4682,7 +4772,7 @@ impl App {
 
             // Recorte no `clip`: linha fora da área visível não pode roubar o clique do cabeçalho.
             let resp = ui.interact(row_hit.intersect(clip), ui.scope_id().with(("row", i)), Sense::click());
-            let hovered = ui.rect_contains_pointer(row);
+            let hovered = ui.rect_contains_pointer(row.intersect(clip));
             if hovered || is_selected {
                 p.rect_filled(row, CornerRadius::same(0), SECONDARY_HALF());
             }
@@ -4707,11 +4797,11 @@ impl App {
                 if entry.is_directory { PRIMARY() } else { MUTED() },
                 2.0,
             );
-            let max_name_chars = ((name_w - 44.0) / 8.5).max(10.0) as usize;
-            text(
+            explorer_entry_name(
                 p,
                 pos2(row.left() + check_w + 38.0, row.center().y - 11.0),
-                &truncate(&entry.name, max_name_chars),
+                name_w - 44.0,
+                entry,
                 font(16.0, 500),
                 FOREGROUND(),
             );
@@ -4801,7 +4891,8 @@ impl App {
         }
 
         let (folders, files, bytes) = self.counts();
-        let cy = rect.center().y;
+        let stacked = rect.height() > 44.0;
+        let cy = rect.top() + 22.0;
         let mut x = rect.left() + 14.0;
 
         x += draw_badge(p, pos2(x, cy - 15.0), &folders.to_string(), "pastas", Icon::Folder) + 8.0;
@@ -4811,6 +4902,11 @@ impl App {
             text(p, pos2(x, cy - 8.0), &format_size(bytes), font(12.0, 500), MUTED());
             x += bw + 12.0;
         }
+
+        if stacked {
+            x = rect.left() + 14.0;
+        }
+        let cy = rect.bottom() - 22.0;
 
         // Selo de incompleto: o catálogo de mangá diz quantos volumes a série tem; a pasta aberta mostra
         // menos capítulos que isso.
@@ -4903,9 +4999,10 @@ impl App {
             if secondary_button(ui, p, clr_rect, ui.scope_id().with("bulk-clear"), "Limpar", true, "Limpar seleção").clicked() {
                 self.selected.clear();
             }
-            let sel_label = format!("{sel_count} selecionado(s)");
+            let sel_label = if sel_count == 1 { "1 selecionado".to_owned() } else { format!("{sel_count} selecionados") };
             let sw = text_width_p(p, &sel_label, font(12.0, 500));
-            text(p, pos2(rx - sw - 12.0, cy - 8.0), &sel_label, font(12.0, 500), FOREGROUND());
+            let label_right = if stacked { rect.right() - 14.0 } else { rx - 12.0 };
+            text(p, pos2(label_right - sw, rect.top() + 14.0), &sel_label, font(12.0, 500), FOREGROUND());
         }
     }
 
@@ -5736,7 +5833,8 @@ impl App {
             PRIMARY(),
             2.0,
         );
-        text(p, pos2(header.left() + 42.0, cy - 10.0), "Transferências", font(18.0, 600), FOREGROUND());
+        let title_size = if header.width() < 300.0 { 16.0 } else { 18.0 };
+        text(p, pos2(header.left() + 42.0, cy - 10.0), "Transferências", font(title_size, 600), FOREGROUND());
 
         // Fila: pausar/retomar todos os ativos e cancelar todos.
         let jobs_now = self.jobs.lock().map(|j| j.clone()).unwrap_or_default();
@@ -5826,21 +5924,25 @@ impl App {
                     "Mapeando «{name}»… {} itens",
                     self.plan_seen.load(std::sync::atomic::Ordering::Relaxed)
                 ),
-                None => "Clique em um episódio para tocar, duplo clique para baixar".to_owned(),
+                None => "Um clique para reproduzir. Dois para baixar.".to_owned(),
             };
-            let hw = text_width_p(p, &hint, font(12.0, 400));
-            text(p, pos2(list_rect.center().x - hw / 2.0, list_rect.center().y + 28.0), &hint, font(12.0, 400), MUTED());
+            let mut job = egui::text::LayoutJob::simple(hint, font(12.0, 400), MUTED(), list_rect.width());
+            job.halign = egui::Align::Center;
+            job.wrap.max_rows = 2;
+            let hint = p.layout_job(job);
+            let y = (list_rect.center().y + 28.0).min(list_rect.bottom() - hint.size().y);
+            p.galley(pos2(list_rect.center().x, y), hint, MUTED());
+            self.transfer_scroll = 0.0;
             return;
         }
 
         let card_h = 68.0;
         let gap = 10.0;
-        let total_h = jobs.len() as f32 * (card_h + gap);
+        let total_h = jobs.len() as f32 * (card_h + gap) - gap;
         if ui.rect_contains_pointer(list_rect) {
-            let dy = ui.input(|i| i.smooth_scroll_delta.y);
-            let max_scroll = (total_h - list_rect.height()).max(0.0);
-            self.transfer_scroll = (self.transfer_scroll - dy).clamp(0.0, max_scroll);
+            self.transfer_scroll -= ui.input(|i| i.smooth_scroll_delta.y);
         }
+        self.transfer_scroll = self.transfer_scroll.clamp(0.0, (total_h - list_rect.height()).max(0.0));
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(list_rect));
         let tp = &clipped;
@@ -5852,8 +5954,8 @@ impl App {
             if !list_rect.intersects(card) {
                 continue;
             }
-            p.rect_filled(card, CornerRadius::same(RADIUS_TABLE), SECONDARY_HALF());
-            p.rect_stroke(card, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+            tp.rect_filled(card, CornerRadius::same(RADIUS_TABLE), SECONDARY_HALF());
+            tp.rect_stroke(card, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
 
             let pct = if job.total > 0 {
                 (job.done.min(job.total) as f32 / job.total as f32 * 100.0).round() as u32
@@ -5875,6 +5977,7 @@ impl App {
                 (format!("{pct}%"), MUTED(), PRIMARY())
             };
 
+            let status_label = truncate_w(tp, &status_label, font(12.0, 500), card.width() - 154.0);
             let sw = text_width_p(tp, &status_label, font(12.0, 500));
             text(tp, pos2(card.right() - 84.0 - sw, card.top() + 11.0), &status_label, font(12.0, 500), status_color);
 
@@ -6100,11 +6203,17 @@ impl App {
                 }
                 y += 70.0;
 
-                // Tema: escuro, claro ou TWICE (Twice Stans Galeria).
+                // Temas padrão e variantes da Galeria TWICE.
                 text(p, pos2(card.left() + 24.0, y), "Tema", font(13.0, 500), FOREGROUND());
                 let theme_w = (card.width() - 60.0) / 2.0;
-                let pw = (card.width() - 68.0) / 3.0;
-                for (i, (label, value)) in [("Escuro", "dark"), ("Claro", "light"), ("TWICE", "twice")].into_iter().enumerate() {
+                let themes = [
+                    ("Escuro", "dark"),
+                    ("Claro", "light"),
+                    ("TWICE", "twice"),
+                    ("TWICE escuro", "twice-dark"),
+                ];
+                let pw = (card.width() - 48.0 + 10.0) / themes.len() as f32 - 10.0;
+                for (i, (label, value)) in themes.into_iter().enumerate() {
                     let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (pw + 10.0), y + 22.0), vec2(pw, 34.0));
                     let active = self.settings.theme == value;
                     let resp = ui.interact(r, ui.scope_id().with(("theme", value)), Sense::click());
@@ -6121,7 +6230,7 @@ impl App {
                     let tw = text_width_p(p, label, font(13.0, 500));
                     text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
                     if resp.clicked() {
-                        self.settings.theme = value.to_owned();
+                        self.select_theme(ui.ctx(), value, resp.interact_pointer_pos().unwrap_or(r.center()));
                     }
                 }
                 y += 66.0;
@@ -6492,9 +6601,38 @@ fn player_num(p: &egui::Painter, rect: Rect, label: &str) {
     text(p, pos2(rect.center().x - tw / 2.0, rect.center().y - 4.5), label, font(7.0, 700), WHITE());
 }
 
-fn paint_twice_dots(p: &egui::Painter, rect: Rect) {
+fn twice_glow(p: &egui::Painter, rect: Rect, radius: CornerRadius, color: Color32, blur: u8) {
+    let shadow = egui::epaint::Shadow {
+        blur,
+        color: color.gamma_multiply(0.6),
+        ..Default::default()
+    };
+    p.add(shadow.as_shape(rect, radius));
+}
+
+fn paint_twice_background(p: &egui::Painter, rect: Rect) {
     let clipped = p.with_clip_rect(p.clip_rect().intersect(rect));
     clipped.rect_filled(rect, CornerRadius::ZERO, BACKGROUND());
+    if theme::is_twice_dark() {
+        // Os dois gradientes radiais da galeria, com transparência a 70% do raio.
+        for (x, y, w, h, color, alpha) in [
+            (0.5, -0.06, 0.70, 0.45, PRIMARY(), 0x33),
+            (1.0, 0.40, 0.50, 0.35, theme::APRICOT, 0x0f),
+        ] {
+            let mut mesh = egui::Mesh::default();
+            let center = rect.min + vec2(x * rect.width(), y * rect.height());
+            mesh.colored_vertex(center, color.gamma_multiply(alpha as f32 / 255.0));
+            for i in 0..64 {
+                let angle = std::f32::consts::TAU * i as f32 / 64.0;
+                let radius = vec2(w * rect.width() * angle.cos(), h * rect.height() * angle.sin());
+                mesh.colored_vertex(center + radius * 0.7, Color32::TRANSPARENT);
+                mesh.add_triangle(0, i + 1, (i + 1) % 64 + 1);
+            }
+            clipped.add(mesh);
+        }
+        gallery::lights(&clipped, rect);
+        return;
+    }
     let dot = Color32::from_rgba_unmultiplied(0xff, 0x5f, 0xa2, 56);
     let step = 22.0;
     let mut y = rect.top() + 11.0;
@@ -6538,7 +6676,7 @@ fn icon_button(
     tooltip: &str,
 ) -> egui::Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
+    let resp = ui.interact(rect.intersect(p.clip_rect()), id, sense).on_hover_text(tooltip);
     if enabled && resp.hovered() {
         p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), SURFACE_ELEVATED());
     }
@@ -6590,7 +6728,9 @@ fn primary_button(
     } else {
         fg
     };
-    if twice && enabled {
+    if theme::is_twice_dark() && enabled {
+        twice_glow(p, draw_rect, CornerRadius::same(rad), PRIMARY(), if resp.hovered() { 32 } else { 18 });
+    } else if twice && enabled {
         let off = if resp.hovered() { vec2(5.0, 5.0) } else { vec2(3.0, 3.0) };
         p.rect_filled(draw_rect.translate(off), CornerRadius::same(rad), SHADOW());
     }
@@ -6624,7 +6764,9 @@ fn secondary_button(
     } else {
         SECONDARY_HALF()
     };
-    if twice && enabled {
+    if theme::is_twice_dark() && enabled {
+        twice_glow(p, rect, CornerRadius::same(rad), PRIMARY(), if resp.hovered() { 32 } else { 18 });
+    } else if twice && enabled {
         p.rect_filled(rect.translate(vec2(3.0, 3.0)), CornerRadius::same(rad), SHADOW());
     }
     p.rect_filled(rect, CornerRadius::same(rad), bg);
@@ -6666,7 +6808,7 @@ fn draw_checkbox(
     id: egui::Id,
     checked: bool,
 ) -> bool {
-    let resp = ui.interact(hit, id, Sense::click());
+    let resp = ui.interact(hit.intersect(p.clip_rect()), id, Sense::click());
     draw_focus_ring(p, visual, RADIUS_CHECKBOX, resp.has_focus());
     let _ = checked;
     resp.clicked()
@@ -7558,6 +7700,32 @@ fn text(p: &egui::Painter, pos: Pos2, s: &str, f: FontId, color: Color32) -> f32
     w
 }
 
+fn explorer_entry_name(
+    p: &egui::Painter,
+    pos: Pos2,
+    width: f32,
+    entry: &FileInfo,
+    file_font: FontId,
+    color: Color32,
+) {
+    if entry.is_directory {
+        const SIZE: f32 = 17.0;
+        let format = egui::TextFormat {
+            font_id: FontId::new(SIZE, egui::FontFamily::Name("bricolage-800".into())),
+            color,
+            extra_letter_spacing: -0.02 * SIZE,
+            line_height: Some(1.2 * SIZE),
+            ..Default::default()
+        };
+        let mut job = egui::text::LayoutJob::simple_format(entry.name.clone(), format);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+        p.galley(pos, p.layout_job(job), color);
+    } else {
+        let max_chars = (width / 8.5).max(10.0) as usize;
+        text(p, pos, &truncate(&entry.name, max_chars), file_font, color);
+    }
+}
+
 fn text_width_p(p: &egui::Painter, s: &str, f: FontId) -> f32 {
     p.layout_no_wrap(s.to_owned(), f, Color32::WHITE).size().x
 }
@@ -7612,7 +7780,13 @@ impl eframe::App for App {
             self.run_search(ui.ctx());
         }
 
+        self.theme_transition.update(ui.ctx(), now);
         self.canvas(ui);
+        if matches!(self.modal, Some(Modal::Settings)) {
+            self.theme_transition.paint(ui, now);
+        } else {
+            self.theme_transition.finish(ui.ctx());
+        }
 
         if let Some(left) = self.frames_left.as_mut() {
             let shot_at = std::env::var("ANIGUI_SHOT_AT")

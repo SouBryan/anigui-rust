@@ -46,6 +46,12 @@ compilados com `minos 15.0`. No macOS 11–14 o app abre normalmente, mas use MP
 Fonte Inter, pesos 400/500/600/700, sob SIL Open Font License 1.1. Licença em
 `desktopApp/assets/fonts/OFL.txt`.
 
+## Fontes da Galeria TWICE
+
+Bricolage Grotesque 800 e Karla 400, 500 e 700 são instâncias estáticas das fontes variáveis
+do Google Fonts. As duas famílias usam a SIL Open Font License 1.1. Os avisos estão em
+`desktopApp/assets/fonts/bricolagegrotesque-OFL.txt` e `desktopApp/assets/fonts/karla-OFL.txt`.
+
 ## Lucide
 
 Ícones Lucide (ISC). Os paths usados estão em `desktopApp/src/icons.rs`.
