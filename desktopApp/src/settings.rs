@@ -73,7 +73,7 @@ impl Settings {
         if !matches!(self.player.as_str(), "embedded" | "mpv" | "vlc") {
             self.player = default_player();
         }
-        if !matches!(self.theme.as_str(), "dark" | "light" | "twice") {
+        if !matches!(self.theme.as_str(), "dark" | "light" | "twice" | "twice-dark") {
             self.theme = default_theme();
         }
         self.mpv_path = self.mpv_path.trim().to_owned();

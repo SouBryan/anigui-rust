@@ -46,6 +46,17 @@ compilados com `minos 15.0`. No macOS 11–14 o app abre normalmente, mas use MP
 Fonte Inter, pesos 400/500/600/700, sob SIL Open Font License 1.1. Licença em
 `desktopApp/assets/fonts/OFL.txt`.
 
+## Bricolage Grotesque
+
+Fonte Bricolage Grotesque, peso 800, sob SIL Open Font License 1.1. Licença nos metadados de
+`desktopApp/assets/fonts/BricolageGrotesque-800.ttf`.
+
+## Karla
+
+Fonte Karla, pesos 400/500/700, sob SIL Open Font License 1.1. Licença nos metadados de
+`desktopApp/assets/fonts/Karla-400.ttf`, `desktopApp/assets/fonts/Karla-500.ttf` e
+`desktopApp/assets/fonts/Karla-700.ttf`.
+
 ## Lucide
 
 Ícones Lucide (ISC). Os paths usados estão em `desktopApp/src/icons.rs`.
