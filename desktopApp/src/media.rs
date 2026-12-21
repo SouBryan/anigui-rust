@@ -1,4 +1,4 @@
-//! Utilitários puros de mídia, ordenação natural, capítulos OP/ED, nomes seguros e leitor `.cbz`.
+//! Utilitários puros de mídia, ordenação natural, capítulos OP/ED e nomes seguros.
 
 use crate::{player, vault};
 
@@ -54,7 +54,7 @@ pub fn join_path(base: &str, name: &str) -> String {
     }
 }
 
-/// Cache dos cbz abertos no leitor (não é a pasta de downloads do usuário).
+/// Cache dos capítulos abertos no leitor (não é a pasta de downloads do usuário).
 pub fn reader_cache_dir() -> std::path::PathBuf {
     vault::data_dir().join("leitor")
 }
@@ -85,38 +85,6 @@ pub fn reader_cache_file(remote: &str, title: &str) -> std::path::PathBuf {
     reader_cache_dir().join(format!("{prefix}-{suffix}"))
 }
 
-/// Nomes das páginas de imagem dentro do cbz, em ordem natural (1, 2, 10).
-pub fn cbz_pages(path: &std::path::Path) -> Result<Vec<String>, String> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("cbz inválido: {e}"))?;
-    let mut names = Vec::new();
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.name().map_err(|e| e.to_string())?.into_owned();
-        if matches!(ext_of(&name).as_str(), "jpg" | "jpeg" | "png" | "webp")
-            && !name.starts_with("__MACOSX")
-        {
-            names.push(name);
-        }
-    }
-    names.sort_by(|a, b| natural_cmp(a, b));
-    if names.is_empty() {
-        return Err("cbz sem imagens dentro".to_owned());
-    }
-    Ok(names)
-}
-
-pub fn cbz_page(path: &std::path::Path, name: &str) -> Result<image::RgbaImage, String> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("cbz inválido: {e}"))?;
-    let mut entry = zip.by_name(name).map_err(|e| format!("página {name}: {e}"))?;
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut entry, &mut bytes).map_err(|e| e.to_string())?;
-    Ok(image::load_from_memory(&bytes)
-        .map_err(|e| format!("página {name}: {e}"))?
-        .to_rgba8())
-}
-
 /// Extensão em minúsculas, sem o ponto (`Ep 01.MKV` -> `mkv`).
 pub fn ext_of(name: &str) -> String {
     name.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
@@ -135,9 +103,22 @@ pub fn is_media(name: &str) -> bool {
     is_video(name) || is_audio(name)
 }
 
-/// O que "Baixar a pasta" leva junto: mídia e mangá (cbz). Legendas ficam de fora.
+/// O que "Baixar a pasta" leva junto: mídia e capítulo de mangá (`cbz`/`zip`/`cbr`/`rar`).
+/// Legendas e imagens soltas ficam de fora.
 pub fn is_downloadable(name: &str) -> bool {
-    is_media(name) || ext_of(name) == "cbz"
+    is_media(name) || matches!(ext_of(name).as_str(), "cbz" | "zip" | "cbr" | "rar")
+}
+
+/// Por que um arquivo do acervo ainda não abre: só os formatos que aparecem no mangá ganham
+/// mensagem própria, para o erro não ser sempre "não abre".
+pub fn chapter_note(name: &str) -> Option<&'static str> {
+    match ext_of(name).as_str() {
+        "pdf" => Some("PDF ainda não abre no leitor"),
+        "mobi" | "azw3" => Some("MOBI/AZW3 não é suportado (não é arquivo de imagens)"),
+        "7z" | "cb7" => Some("7z ainda não abre no leitor"),
+        "epub" => Some("EPUB ainda não abre no leitor"),
+        _ => None,
+    }
 }
 
 /// Ordem humana: `E2` antes de `E10`, e maiúsculas/minúsculas empatam.

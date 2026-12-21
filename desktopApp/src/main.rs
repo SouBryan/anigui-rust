@@ -7,6 +7,7 @@
 mod anitsu;
 mod auth;
 mod catalog;
+mod chapter;
 mod config;
 mod downloads;
 mod external;
@@ -825,12 +826,16 @@ impl App {
     /// Abre um episódio sem mexer na fila: usado pela própria fila.
     fn open_remote(&mut self, ctx: &egui::Context, remote: String, title: String) {
         // Mangá abre no leitor próprio; o resto do não-mídia não tem como abrir.
-        if ext_of(&title) == "cbz" {
+        if chapter::is_chapter(&title) {
             self.open_reader(ctx, remote, title);
             return;
         }
         if !is_media(&title) {
-            self.player_error = Some("não abre: só vídeo, áudio e mangá .cbz".to_owned());
+            self.player_error = Some(
+                chapter_note(&title)
+                    .unwrap_or("não abre: só vídeo, áudio e mangá .cbz/.cbr/.rar")
+                    .to_owned(),
+            );
             return;
         }
         self.player_remote = Some(remote.clone());
@@ -1581,22 +1586,62 @@ impl App {
             }
         }
 
-        // Leitor de mangá: teclado (Esc fecha, setas viram página).
+        // Leitor de mangá: teclado. Setas/PageUp/PageDown respeitam o modo de leitura; espaço
+        // avança, Home/End vão às pontas, F alterna o encaixe, +/- o zoom e 0 volta a 100%.
         if self.reader.is_some() {
-            let (esc, prev, next) = ui.input(|i| {
+            let mode = ReaderMode::of(&self.settings);
+            let (esc, zoom_in, zoom_out, reset, fit, nav) = ui.input(|i| {
+                let nav = [
+                    egui::Key::ArrowLeft,
+                    egui::Key::ArrowRight,
+                    egui::Key::ArrowUp,
+                    egui::Key::ArrowDown,
+                    egui::Key::PageUp,
+                    egui::Key::PageDown,
+                    egui::Key::Space,
+                    egui::Key::Home,
+                    egui::Key::End,
+                ]
+                .into_iter()
+                .find(|key| i.key_pressed(*key))
+                .and_then(|key| reader_nav_for_key(mode, key));
                 (
                     i.key_pressed(egui::Key::Escape),
-                    i.key_pressed(egui::Key::ArrowLeft),
-                    i.key_pressed(egui::Key::ArrowRight),
+                    i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
+                    i.key_pressed(egui::Key::Minus),
+                    i.key_pressed(egui::Key::Num0),
+                    i.key_pressed(egui::Key::F),
+                    nav,
                 )
             });
-            let index = self.reader.as_ref().map(|r| r.index).unwrap_or(0);
+            let (index, last) = self
+                .reader
+                .as_ref()
+                .map(|r| (r.index, r.pages.len().saturating_sub(1)))
+                .unwrap_or((0, 0));
             if esc {
                 self.close_reader();
-            } else if prev {
-                self.reader_goto(ui.ctx(), index.saturating_sub(1));
-            } else if next {
-                self.reader_goto(ui.ctx(), index + 1);
+            } else {
+                match nav {
+                    Some(nav) if mode.is_webtoon() => self.reader_scroll_nav(nav),
+                    Some(ReaderNav::Prev) => self.reader_goto(ui.ctx(), index.saturating_sub(1)),
+                    Some(ReaderNav::Next) => self.reader_goto(ui.ctx(), index + 1),
+                    Some(ReaderNav::First) => self.reader_goto(ui.ctx(), 0),
+                    Some(ReaderNav::Last) => self.reader_goto(ui.ctx(), last),
+                    None => {}
+                }
+                if zoom_in {
+                    self.reader_zoom_by(ZOOM_STEP);
+                }
+                if zoom_out {
+                    self.reader_zoom_by(-ZOOM_STEP);
+                }
+                if reset {
+                    self.reader_reset_zoom();
+                }
+                if fit && !mode.is_webtoon() {
+                    self.reader_toggle_fit();
+                }
             }
         }
 
@@ -3225,7 +3270,8 @@ impl App {
         }
     }
 
-    /// Abre um cbz do acervo: baixa uma vez para o cache e mostra a primeira página.
+    /// Abre um capítulo do acervo (`cbz`/`cbr`/`rar`): baixa uma vez para o cache e mostra a
+    /// primeira página.
     fn open_reader(&mut self, ctx: &egui::Context, remote: String, title: String) {
         let Some(session) = self.session.clone() else {
             self.player_error = Some("sessão expirada: entre de novo para abrir o mangá".to_owned());
@@ -3236,7 +3282,7 @@ impl App {
         self.close_reader();
         self.reader_seq += 1;
         let id = self.reader_seq;
-        // shortcut: o cache guarda um cbz inteiro por capítulo e nunca é limpo; limpar quando começar a incomodar.
+        // shortcut: o cache guarda o arquivo inteiro do capítulo e nunca é limpo; limpar quando começar a incomodar.
         let file = reader_cache_file(&remote, &title);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.reader = Some(Reader {
@@ -3247,6 +3293,16 @@ impl App {
             index: 0,
             status: ReaderStatus::Loading,
             texture: None,
+            cache: std::collections::HashMap::new(),
+            pending: std::collections::HashSet::new(),
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+            fit_width: self.settings.reader_fit_width,
+            mode: ReaderMode::of(&self.settings),
+            webtoon_scroll: 0.0,
+            webtoon_step: 0.0,
+            webtoon_anchor: None,
+            ratios: std::collections::HashMap::new(),
             cancel: cancel.clone(),
         });
         let tx = self.reader_tx.clone();
@@ -3262,11 +3318,11 @@ impl App {
                         .download(&remote, &file, &mut |_, _| {}, &cancel, &pause)
                         .map_err(|e| e.to_string())?;
                 }
-                let pages = cbz_pages(&file)?;
-                let image = cbz_page(&file, &pages[0])?;
+                let pages = chapter::pages(&file)?;
+                let image = chapter::decode(&chapter::page(&file, &pages[0])?)?;
                 Ok(ReaderMsg::Opened { id, pages, image })
             })();
-            let _ = tx.send(msg.unwrap_or_else(|error| ReaderMsg::Failed { id, error }));
+            let _ = tx.send(msg.unwrap_or_else(|error| ReaderMsg::Failed { id, index: None, error }));
             ctx2.request_repaint();
         });
     }
@@ -3336,67 +3392,250 @@ impl App {
         }
     }
 
+    fn reader_zoom_by(&mut self, delta: f32) {
+        if let Some(reader) = &mut self.reader {
+            reader.zoom = reader_zoom_step(reader.zoom, delta);
+        }
+    }
+
+    fn reader_zoom_scale(&mut self, factor: f32) {
+        if let Some(reader) = &mut self.reader {
+            reader.zoom = reader_zoom_mul(reader.zoom, factor);
+        }
+    }
+
+    fn reader_reset_zoom(&mut self) {
+        if let Some(reader) = &mut self.reader {
+            reader.zoom = 1.0;
+            reader.pan = egui::Vec2::ZERO;
+        }
+    }
+
+    fn reader_toggle_fit(&mut self) {
+        let fit = match &mut self.reader {
+            Some(reader) => {
+                reader.fit_width = !reader.fit_width;
+                reader.pan = egui::Vec2::ZERO;
+                reader.fit_width
+            }
+            None => return,
+        };
+        self.settings.reader_fit_width = fit;
+        let _ = settings::save(&self.settings);
+    }
+
+    fn reader_cycle_mode(&mut self) {
+        let mode = ReaderMode::of(&self.settings).next();
+        self.settings.reader_mode = mode.as_str().to_owned();
+        let _ = settings::save(&self.settings);
+        let Some(reader) = &mut self.reader else { return };
+        reader.mode = mode;
+        reader.pan = egui::Vec2::ZERO;
+        if mode.is_webtoon() {
+            // No contínuo o desenho vem só do cache: a página atual precisa estar lá.
+            if let Some(texture) = reader.texture.take() {
+                reader.cache.insert(reader.index, texture);
+            }
+            reader.webtoon_anchor = Some(reader.index);
+            return;
+        }
+        reader.texture = reader.cache.remove(&reader.index);
+        if reader.texture.is_some() {
+            reader.status = ReaderStatus::Ready;
+        } else if !matches!(reader.status, ReaderStatus::Failed(_)) {
+            reader.status = ReaderStatus::Loading;
+        }
+    }
+
+    /// No contínuo não existe virada: a navegação rola uma tela. `step` é a altura da janela do
+    /// último quadro; o fim real só é conhecido no desenho, então `Last` fica em `f32::MAX` e é
+    /// preso lá.
+    fn reader_scroll_nav(&mut self, nav: ReaderNav) {
+        let Some(reader) = &mut self.reader else { return };
+        let step = reader.webtoon_step.max(80.0) * 0.85;
+        reader.webtoon_scroll = match nav {
+            ReaderNav::Prev => (reader.webtoon_scroll - step).max(0.0),
+            ReaderNav::Next => reader.webtoon_scroll + step,
+            ReaderNav::First => 0.0,
+            ReaderNav::Last => f32::MAX,
+        };
+    }
+
     fn reader_goto(&mut self, ctx: &egui::Context, index: usize) {
         let Some(reader) = &mut self.reader else { return };
         if reader.pages.is_empty() || index >= reader.pages.len() || index == reader.index {
             return;
         }
         reader.index = index;
-        reader.status = ReaderStatus::Loading;
-        let id = reader.id;
-        let name = reader.pages[index].clone();
-        let file = reader.file.clone();
-        let tx = self.reader_tx.clone();
-        let ctx2 = ctx.clone();
-        std::thread::spawn(move || {
-            let msg = match cbz_page(&file, &name) {
-                Ok(image) => ReaderMsg::Page { id, index, image },
-                Err(error) => ReaderMsg::Failed { id, error },
-            };
-            let _ = tx.send(msg);
-            ctx2.request_repaint();
-        });
+        reader.pan = egui::Vec2::ZERO;
+        if reader.mode.is_webtoon() {
+            // Sem virada: a página vem do cache e a rolagem pula para ela.
+            reader.webtoon_anchor = Some(index);
+            self.reader_prefetch(ctx);
+            return;
+        }
+        // Página que a pré-busca já decodificou vira na hora, sem passar por "carregando".
+        match reader.cache.remove(&index) {
+            Some(texture) => {
+                reader.texture = Some(texture);
+                reader.status = ReaderStatus::Ready;
+            }
+            None => {
+                reader.texture = None;
+                reader.status = ReaderStatus::Loading;
+            }
+        }
+        if let Some(reader) = &mut self.reader {
+            trim_reader_cache(reader);
+        }
+        self.reader_prefetch(ctx);
     }
 
     fn poll_reader(&mut self, ctx: &egui::Context) {
+        let mut changed = false;
         while let Ok(msg) = self.reader_rx.try_recv() {
             let Some(reader) = &mut self.reader else { continue };
-            if apply_reader_msg(reader, msg, |name, img| Some(texture_from(ctx, name, img))) {
-                ctx.request_repaint();
+            changed |= apply_reader_msg(reader, msg, |name, img| Some(texture_from(ctx, name, img)));
+        }
+        if changed {
+            ctx.request_repaint();
+        }
+        if let Some(reader) = &mut self.reader {
+            trim_reader_cache(reader);
+        }
+        // Preenche o que faltar (página atual e vizinhas); sem nada faltando, não faz nada.
+        self.reader_prefetch(ctx);
+    }
+
+    /// Decodifica em segundo plano a página atual e as vizinhas (`atual ± PREFETCH`), para a virada
+    /// não pagar decode. Medido nos volumes do acervo: abrir o arquivo custa ~7 ms e decodificar
+    /// domina (10–45 ms por página), então vale decodificar adiantado.
+    fn reader_prefetch(&mut self, ctx: &egui::Context) {
+        let Some(reader) = &mut self.reader else { return };
+        if reader.pages.is_empty() {
+            return;
+        }
+        let current = reader.index;
+        let len = reader.pages.len();
+        let mut wanted: Vec<usize> = Vec::new();
+        if reader.texture.is_none() && !reader.cache.contains_key(&current) {
+            wanted.push(current);
+        }
+        for step in 1..=PREFETCH {
+            for index in [current + step, current.saturating_sub(step)] {
+                if index < len && index != current && !reader.cache.contains_key(&index) {
+                    wanted.push(index);
+                }
             }
+        }
+        wanted.retain(|index| !reader.pending.contains(index));
+        if wanted.is_empty() {
+            return;
+        }
+        let id = reader.id;
+        let file = reader.file.clone();
+        let tx = self.reader_tx.clone();
+        for index in wanted {
+            reader.pending.insert(index);
+            let name = reader.pages[index].clone();
+            let file = file.clone();
+            let tx = tx.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let msg = match chapter::page(&file, &name).and_then(|bytes| chapter::decode(&bytes)) {
+                    Ok(image) => ReaderMsg::Page { id, index, image },
+                    Err(error) => ReaderMsg::Failed { id, index: Some(index), error },
+                };
+                let _ = tx.send(msg);
+                ctx.request_repaint();
+            });
         }
     }
 
     fn reader_overlay(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        let Some(reader) = &self.reader else { return };
-        let title = reader.title.clone();
-        let tex = reader.texture.clone();
-        let counter = if reader.pages.is_empty() {
-            "carregando…".to_owned()
-        } else {
-            format!("{} / {}", reader.index + 1, reader.pages.len())
-        };
-        let error = match &reader.status {
-            ReaderStatus::Failed(e) => Some(e.clone()),
-            _ => None,
-        };
+        let Some(view) = self.reader.as_ref().map(ReaderView::of) else { return };
         p.rect_filled(full, CornerRadius::ZERO, Color32::from_rgb(9, 9, 12));
 
         let bar = Rect::from_min_size(full.min, vec2(full.width(), 46.0));
         p.rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(14, 14, 18));
-        text(p, pos2(bar.left() + 18.0, bar.center().y - 9.0), &title, font(13.5, 600), FOREGROUND());
-        text(p, pos2(bar.center().x, bar.center().y - 9.0), &counter, font(13.0, 500), MUTED());
+        text(p, pos2(bar.left() + 18.0, bar.center().y - 9.0), &view.title, font(13.5, 600), FOREGROUND());
+        text(p, pos2(bar.center().x, bar.center().y - 9.0), &view.counter, font(13.0, 500), MUTED());
+
+        // Controles, da direita para a esquerda: fechar, zoom, encaixe e modo de leitura.
         let close = Rect::from_min_size(pos2(bar.right() - 46.0, bar.center().y - 15.0), vec2(30.0, 30.0));
         let close_clicked =
             icon_button(ui, p, close, ui.scope_id().with("reader-close"), Icon::X, FOREGROUND(), true, "Fechar (Esc)").clicked();
+        let zoom_rect = Rect::from_min_size(pos2(close.left() - 60.0, bar.center().y - 12.0), vec2(52.0, 24.0));
+        let zoom_clicked = reader_pill(
+            ui,
+            p,
+            zoom_rect,
+            ui.scope_id().with("reader-zoom"),
+            &format!("{}%", (view.zoom * 100.0).round() as i32),
+            view.zoom != 1.0,
+            "+ / - ampliam, 0 volta a 100%",
+        )
+        .clicked();
+        // No contínuo a coluna já acompanha a largura: o encaixe não tem o que alternar.
+        let fit_rect = Rect::from_min_size(pos2(zoom_rect.left() - 52.0, bar.center().y - 12.0), vec2(44.0, 24.0));
+        let fit_clicked = !view.mode.is_webtoon()
+            && reader_pill(ui, p, fit_rect, ui.scope_id().with("reader-fit"), "FIT", view.fit_width, "Ajustar pela largura (F)")
+                .clicked();
+        let mode_left = if view.mode.is_webtoon() { fit_rect.left() } else { fit_rect.left() - 52.0 };
+        let mode_rect = Rect::from_min_size(pos2(mode_left, bar.center().y - 12.0), vec2(44.0, 24.0));
+        let mode_clicked = reader_pill(
+            ui,
+            p,
+            mode_rect,
+            ui.scope_id().with("reader-mode"),
+            view.mode.label(),
+            view.mode != ReaderMode::Ltr,
+            "Modo de leitura: LTR ocidental, RTL mangá, WEB coluna contínua",
+        )
+        .clicked();
 
         let body = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
-        if let Some(tex) = &tex {
-            let size = tex.size_vec2();
-            let scale = (body.width() / size.x).min(body.height() / size.y).min(1.0);
-            let target = Rect::from_center_size(body.center(), size * scale);
-            p.image(tex.id(), target, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        } else if let Some(err) = &error {
+        if view.mode.is_webtoon() {
+            self.reader_webtoon(ui, p, body, &view);
+        } else {
+            self.reader_paged(ui, p, body, &view);
+        }
+        if mode_clicked {
+            self.reader_cycle_mode();
+        }
+        if fit_clicked {
+            self.reader_toggle_fit();
+        }
+        if zoom_clicked {
+            self.reader_reset_zoom();
+        }
+        if close_clicked {
+            self.close_reader();
+        }
+    }
+
+    /// Uma página por vez: encaixa na janela (ou na largura), arrasta quando passa da tela e vira
+    /// clicando numa metade — invertida em RTL.
+    fn reader_paged(&mut self, ui: &mut egui::Ui, p: &egui::Painter, body: Rect, view: &ReaderView) {
+        // Encaixe: `FIT` usa a largura toda (a altura pede arrasto); o normal cabe inteiro na janela
+        // e nunca amplia além do tamanho original.
+        let fit_scale = |size: egui::Vec2| {
+            let fit = if view.fit_width {
+                body.width() / size.x
+            } else {
+                (body.width() / size.x).min(body.height() / size.y).min(1.0)
+            };
+            size * (fit * view.zoom)
+        };
+        let scaled = view.texture.as_ref().map(|tex| fit_scale(tex.size_vec2()));
+        if let (Some(tex), Some(scaled)) = (&view.texture, scaled) {
+            p.with_clip_rect(p.clip_rect().intersect(body)).image(
+                tex.id(),
+                Rect::from_center_size(body.center() + view.pan, scaled),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else if let Some(err) = &view.error {
             let x = body.center().x - text_width_p(p, err, font(13.0, 500)) / 2.0;
             text(p, pos2(x, body.center().y), err, font(13.0, 500), Color32::from_rgb(220, 120, 120));
         } else {
@@ -3405,18 +3644,82 @@ impl App {
             text(p, pos2(x, body.center().y), msg, font(13.0, 500), MUTED());
         }
 
-        // Metade esquerda volta página, metade direita avança.
-        let half_l = Rect::from_min_max(body.min, pos2(body.center().x, body.max.y));
-        let half_r = Rect::from_min_max(pos2(body.center().x, body.min.y), body.max);
-        let index = self.reader.as_ref().map(|r| r.index).unwrap_or(0);
-        if ui.interact(half_l, ui.scope_id().with("reader-prev"), Sense::click()).clicked() {
-            self.reader_goto(ui.ctx(), index.saturating_sub(1));
+        // Ctrl+roda (ou gesto de zoom) amplia; roda sozinha não mexe em nada.
+        let wheel = ui.input(|i| i.zoom_delta());
+        if (wheel - 1.0).abs() > 0.001 {
+            self.reader_zoom_scale(wheel);
         }
-        if ui.interact(half_r, ui.scope_id().with("reader-next"), Sense::click()).clicked() {
-            self.reader_goto(ui.ctx(), index + 1);
+        // Arrastar move a página ampliada; clicar numa metade vira (invertido em RTL).
+        let area = ui.interact(body, ui.scope_id().with("reader-body"), Sense::click_and_drag());
+        if area.dragged() {
+            let moved = clamp_pan(view.pan + area.drag_delta(), scaled.unwrap_or(body.size()), body.size());
+            if let Some(reader) = &mut self.reader {
+                reader.pan = moved;
+            }
         }
-        if close_clicked {
-            self.close_reader();
+        if area.clicked() {
+            let left = area.interact_pointer_pos().map(|pos| pos.x < body.center().x).unwrap_or(false);
+            match reader_half_nav(view.mode, left) {
+                ReaderNav::Prev => self.reader_goto(ui.ctx(), view.index.saturating_sub(1)),
+                ReaderNav::Next => self.reader_goto(ui.ctx(), view.index + 1),
+                ReaderNav::First => self.reader_goto(ui.ctx(), 0),
+                ReaderNav::Last => self.reader_goto(ui.ctx(), view.pages.saturating_sub(1)),
+            }
+        }
+    }
+
+    /// Coluna contínua: as páginas empilham na largura da janela e a rolagem substitui a virada.
+    /// Página ainda não decodificada vira bloco vazio, para o layout não pular quando ela chega.
+    fn reader_webtoon(&mut self, ui: &mut egui::Ui, p: &egui::Painter, body: Rect, view: &ReaderView) {
+        if view.pages == 0 {
+            let (msg, color) = match &view.error {
+                Some(err) => (err.as_str(), Color32::from_rgb(220, 120, 120)),
+                None => ("Abrindo mangá…", MUTED()),
+            };
+            let x = body.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
+            text(p, pos2(x, body.center().y), msg, font(13.0, 500), color);
+            return;
+        }
+        let width = body.width() * view.zoom;
+        let (tops, heights) = webtoon_layout(view.pages, width, &view.ratios);
+        let total = tops[view.pages - 1] + heights[view.pages - 1];
+        let max_scroll = (total - body.height()).max(0.0);
+        // Roda do mouse rola (é o gesto do contínuo); Ctrl+roda continua ampliando.
+        let (wheel, zoom) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+        if (zoom - 1.0).abs() > 0.001 {
+            self.reader_zoom_scale(zoom);
+        }
+        let area = ui.interact(body, ui.scope_id().with("reader-body"), Sense::drag());
+        let mut scroll = match view.anchor {
+            Some(anchor) => tops[anchor.min(view.pages - 1)],
+            None => view.scroll - wheel,
+        };
+        if area.dragged() {
+            scroll -= area.drag_delta().y;
+        }
+        let scroll = scroll.clamp(0.0, max_scroll);
+
+        let left = body.center().x - width / 2.0;
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let clipped = p.with_clip_rect(p.clip_rect().intersect(body));
+        for index in 0..view.pages {
+            let rect = Rect::from_min_size(pos2(left, body.top() + tops[index] - scroll), vec2(width, heights[index]));
+            if !body.intersects(rect) {
+                continue;
+            }
+            match view.cache.get(&index) {
+                Some(tex) => clipped.image(tex.id(), rect, uv, Color32::WHITE),
+                None => clipped.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(18, 18, 24)),
+            };
+        }
+
+        // O contador segue a página que ocupa o centro da janela: é o que se está lendo.
+        let index = webtoon_page_at(&tops, scroll + body.height() * 0.5);
+        if let Some(reader) = &mut self.reader {
+            reader.webtoon_scroll = scroll;
+            reader.webtoon_step = body.height();
+            reader.webtoon_anchor = None;
+            reader.index = index;
         }
     }
 
@@ -5531,6 +5834,31 @@ fn volume_popup(
 }
 
 /// Botão do player: 44x44, ícone branco e realce redondo de 10% no hover.
+/// Etiqueta clicável do cabeçalho do leitor (modo, encaixe, zoom).
+fn reader_pill(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id: egui::Id,
+    label: &str,
+    active: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
+    let bg = if active {
+        PRIMARY_HALF()
+    } else if resp.hovered() {
+        Color32::from_rgb(28, 28, 36)
+    } else {
+        Color32::from_rgb(20, 20, 26)
+    };
+    p.rect_filled(rect, CornerRadius::same(6), bg);
+    let w = text_width_p(p, label, font(11.5, 600));
+    let color = if active { FOREGROUND() } else { MUTED() };
+    text(p, pos2(rect.center().x - w / 2.0, rect.center().y - 7.0), label, font(11.5, 600), color);
+    resp
+}
+
 fn player_button(
     ui: &mut egui::Ui,
     p: &egui::Painter,
@@ -5885,18 +6213,218 @@ fn split_hits<'a>(
     (matched, others)
 }
 
-// ---------------------------------------------------------------- leitor de mangá (.cbz)
+// ---------------------------------------------------------------- leitor de mangá
+
+/// Modo de leitura: `Ltr` (ocidental), `Rtl` (mangá japonês) ou `Webtoon` (coluna contínua).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReaderMode {
+    Ltr,
+    Rtl,
+    Webtoon,
+}
+
+impl ReaderMode {
+    fn of(prefs: &settings::Settings) -> Self {
+        match prefs.reader_mode.as_str() {
+            "rtl" => Self::Rtl,
+            "webtoon" => Self::Webtoon,
+            _ => Self::Ltr,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Ltr => "ltr",
+            Self::Rtl => "rtl",
+            Self::Webtoon => "webtoon",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ltr => "LTR",
+            Self::Rtl => "RTL",
+            Self::Webtoon => "WEB",
+        }
+    }
+
+    /// Ciclo do botão do cabeçalho: LTR → RTL → contínuo → LTR.
+    fn next(self) -> Self {
+        match self {
+            Self::Ltr => Self::Rtl,
+            Self::Rtl => Self::Webtoon,
+            Self::Webtoon => Self::Ltr,
+        }
+    }
+
+    fn is_webtoon(self) -> bool {
+        self == Self::Webtoon
+    }
+}
+
+/// Para onde uma tecla ou um clique leva, já resolvido pelo modo de leitura.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReaderNav {
+    Prev,
+    Next,
+    First,
+    Last,
+}
+
+/// Tecla → navegação. Setas e PageUp/PageDown espelham em RTL; espaço, Home e End não. No contínuo
+/// a leitura é vertical, então não há espelhamento e as quatro setas navegam.
+fn reader_nav_for_key(mode: ReaderMode, key: egui::Key) -> Option<ReaderNav> {
+    let (forward, back) = match mode {
+        ReaderMode::Ltr => (egui::Key::ArrowRight, egui::Key::ArrowLeft),
+        ReaderMode::Rtl => (egui::Key::ArrowLeft, egui::Key::ArrowRight),
+        ReaderMode::Webtoon => (egui::Key::ArrowRight, egui::Key::ArrowLeft),
+    };
+    if mode.is_webtoon() && key == egui::Key::ArrowDown {
+        return Some(ReaderNav::Next);
+    }
+    if mode.is_webtoon() && key == egui::Key::ArrowUp {
+        return Some(ReaderNav::Prev);
+    }
+    Some(match key {
+        egui::Key::PageDown | egui::Key::Space => ReaderNav::Next,
+        egui::Key::PageUp => ReaderNav::Prev,
+        egui::Key::Home => ReaderNav::First,
+        egui::Key::End => ReaderNav::Last,
+        _ if key == forward => ReaderNav::Next,
+        _ if key == back => ReaderNav::Prev,
+        _ => return None,
+    })
+}
+
+/// Clique nas metades: em RTL a esquerda avança (o miolo do mangá fica à direita). No contínuo o
+/// clique não vira nada — a rolagem manda —, mas o mapeamento continua o do LTR.
+fn reader_half_nav(mode: ReaderMode, left_half: bool) -> ReaderNav {
+    match (mode, left_half) {
+        (ReaderMode::Ltr, true) | (ReaderMode::Rtl, false) | (ReaderMode::Webtoon, true) => ReaderNav::Prev,
+        _ => ReaderNav::Next,
+    }
+}
+
+const ZOOM_MIN: f32 = 0.5;
+const ZOOM_MAX: f32 = 4.0;
+const ZOOM_STEP: f32 = 0.15;
+
+/// Zoom arredondado ao ponto percentual: evita 1.1500001 no rótulo e no clamp.
+fn round_zoom(zoom: f32) -> f32 {
+    (zoom * 100.0).round().clamp(ZOOM_MIN * 100.0, ZOOM_MAX * 100.0) / 100.0
+}
+
+fn reader_zoom_step(zoom: f32, delta: f32) -> f32 {
+    round_zoom(zoom + delta)
+}
+
+fn reader_zoom_mul(zoom: f32, factor: f32) -> f32 {
+    round_zoom(zoom * factor)
+}
+
+/// Altura de cada página na coluna contínua: `largura × proporção`. Página ainda não decodificada
+/// usa a proporção da primeira que já chegou (ou 1,4), então o layout não pula quando ela chega.
+fn webtoon_layout(pages: usize, width: f32, ratios: &std::collections::HashMap<usize, f32>) -> (Vec<f32>, Vec<f32>) {
+    let fallback = ratios.get(&0).copied().or_else(|| ratios.values().next().copied()).unwrap_or(1.4);
+    let mut tops = Vec::with_capacity(pages);
+    let mut heights = Vec::with_capacity(pages);
+    let mut y = 0.0;
+    for index in 0..pages {
+        let height = width * ratios.get(&index).copied().unwrap_or(fallback);
+        tops.push(y);
+        heights.push(height);
+        y += height;
+    }
+    (tops, heights)
+}
+
+/// Página que ocupa o centro da janela — é ela que o contador e o Rich Presence mostram.
+fn webtoon_page_at(tops: &[f32], focus: f32) -> usize {
+    if tops.is_empty() {
+        return 0;
+    }
+    let mut page = 0;
+    for index in 0..tops.len() {
+        if tops[index] <= focus {
+            page = index;
+        } else {
+            break;
+        }
+    }
+    page
+}
+
+/// Arrasto preso à imagem: nunca sobra vazio além da borda quando a página é maior que a janela.
+fn clamp_pan(pan: egui::Vec2, image: egui::Vec2, body: egui::Vec2) -> egui::Vec2 {
+    let limit = ((image - body) / 2.0).max(egui::Vec2::ZERO);
+    egui::vec2(pan.x.clamp(-limit.x, limit.x), pan.y.clamp(-limit.y, limit.y))
+}
 
 enum ReaderMsg {
     Opened { id: u64, pages: Vec<String>, image: image::RgbaImage },
     Page { id: u64, index: usize, image: image::RgbaImage },
-    Failed { id: u64, error: String },
+    /// `index` diz de qual página veio a falha: só a página atual derruba o leitor, vizinha
+    /// que falhou é ignorada (a virada tenta de novo).
+    Failed { id: u64, index: Option<usize>, error: String },
 }
 
 enum ReaderStatus {
     Loading,
     Ready,
     Failed(String),
+}
+
+/// Quantas páginas vizinhas ficam decodificadas em memória (a atual não conta: ela é `texture`).
+const PAGE_CACHE: usize = 5;
+
+/// Até quantas páginas de distância a pré-busca vai (`atual ± PREFETCH`).
+const PREFETCH: usize = 2;
+
+/// Retrato do leitor para o desenho: só o que o overlay precisa. O desenho também altera o estado,
+/// então trabalhar por empréstimo imutável do `Reader` não serviria.
+struct ReaderView {
+    title: String,
+    texture: Option<egui::TextureHandle>,
+    cache: std::collections::HashMap<usize, egui::TextureHandle>,
+    ratios: std::collections::HashMap<usize, f32>,
+    counter: String,
+    error: Option<String>,
+    mode: ReaderMode,
+    zoom: f32,
+    pan: egui::Vec2,
+    fit_width: bool,
+    index: usize,
+    pages: usize,
+    scroll: f32,
+    anchor: Option<usize>,
+}
+
+impl ReaderView {
+    fn of(reader: &Reader) -> Self {
+        Self {
+            title: reader.title.clone(),
+            texture: reader.texture.clone(),
+            cache: reader.cache.clone(),
+            ratios: reader.ratios.clone(),
+            counter: if reader.pages.is_empty() {
+                "carregando…".to_owned()
+            } else {
+                format!("{} / {}", reader.index + 1, reader.pages.len())
+            },
+            error: match &reader.status {
+                ReaderStatus::Failed(e) => Some(e.clone()),
+                _ => None,
+            },
+            mode: reader.mode,
+            zoom: reader.zoom,
+            pan: reader.pan,
+            fit_width: reader.fit_width,
+            index: reader.index,
+            pages: reader.pages.len(),
+            scroll: reader.webtoon_scroll,
+            anchor: reader.webtoon_anchor,
+        }
+    }
 }
 
 struct Reader {
@@ -5907,6 +6435,28 @@ struct Reader {
     index: usize,
     status: ReaderStatus,
     texture: Option<egui::TextureHandle>,
+    /// Páginas vizinhas já decodificadas: a virada de página não paga decode.
+    cache: std::collections::HashMap<usize, egui::TextureHandle>,
+    /// Páginas com decode em andamento, para não pedir a mesma duas vezes.
+    pending: std::collections::HashSet<usize>,
+    /// Ampliação sobre o encaixe (1.0 = encaixada), entre 0,5× e 4×.
+    zoom: f32,
+    /// Deslocamento do arrasto quando a página está maior que a janela.
+    pan: egui::Vec2,
+    /// Encaixe pela largura (a altura passa a exigir arrasto) em vez de caber inteira.
+    fit_width: bool,
+    /// Modo em uso neste capítulo: o botão do cabeçalho troca sem reabrir o arquivo.
+    mode: ReaderMode,
+    /// Rolagem da coluna contínua, em pixels a partir do topo da primeira página.
+    webtoon_scroll: f32,
+    /// Altura da janela no último quadro: as teclas andam uma tela sem conhecer o layout.
+    webtoon_step: f32,
+    /// Página para onde a rolagem salta no próximo quadro (troca para contínuo). O layout só existe
+    /// dentro do desenho, onde a largura é conhecida.
+    webtoon_anchor: Option<usize>,
+    /// Proporção (altura / largura) de cada página já decodificada: a coluna precisa dela para
+    /// empilhar páginas que ainda não chegaram.
+    ratios: std::collections::HashMap<usize, f32>,
     cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -5923,24 +6473,75 @@ fn apply_reader_msg(
     }
     match msg {
         ReaderMsg::Opened { pages, image, .. } => {
-            reader.texture = load_tex(&format!("cbz-{id}"), &image);
+            let texture = load_tex(&format!("cbz-{id}"), &image);
+            reader.ratios.insert(0, image.height() as f32 / image.width() as f32);
+            if reader.mode.is_webtoon() {
+                reader.texture = None;
+                if let Some(texture) = texture {
+                    reader.cache.insert(0, texture);
+                }
+            } else {
+                reader.texture = texture;
+            }
             reader.pages = pages;
             reader.index = 0;
             reader.status = ReaderStatus::Ready;
+            reader.cache.clear();
+            reader.pending.clear();
         }
         ReaderMsg::Page { index, image, .. } => {
-            if index != reader.index {
+            reader.pending.remove(&index);
+            reader.ratios.insert(index, image.height() as f32 / image.width() as f32);
+            let Some(texture) = load_tex(&format!("cbz-{id}-{index}"), &image) else {
+                return false;
+            };
+            if reader.mode.is_webtoon() {
+                // A coluna mostra várias páginas ao mesmo tempo: todas moram no cache.
+                if index.abs_diff(reader.index) <= PREFETCH + 1 {
+                    reader.cache.insert(index, texture);
+                }
                 return false;
             }
-            reader.texture = load_tex(&format!("cbz-{id}-{index}"), &image);
-            reader.status = ReaderStatus::Ready;
+            if index == reader.index {
+                reader.texture = Some(texture);
+                reader.status = ReaderStatus::Ready;
+                return true;
+            }
+            // Vizinha: guarda só o que ainda está perto o bastante para valer a memória.
+            if index.abs_diff(reader.index) <= PREFETCH {
+                reader.cache.insert(index, texture);
+            }
+            return false;
         }
-        ReaderMsg::Failed { error, .. } => {
+        ReaderMsg::Failed { index, error, .. } => {
+            if let Some(index) = index {
+                reader.pending.remove(&index);
+                if index != reader.index {
+                    return false;
+                }
+            }
             reader.status = ReaderStatus::Failed(error);
             reader.texture = None;
         }
     }
     true
+}
+
+/// Solta o que ficou longe: no máximo `PAGE_CACHE` texturas e nunca além de `PREFETCH` páginas, mais
+/// uma no contínuo, onde a tela mostra mais de uma página.
+fn trim_reader_cache(reader: &mut Reader) {
+    let current = reader.index;
+    let window = if reader.mode.is_webtoon() { PREFETCH + 1 } else { PREFETCH };
+    let far: Vec<usize> = reader.cache.keys().copied().filter(|i| i.abs_diff(current) > window).collect();
+    for index in far {
+        reader.cache.remove(&index);
+    }
+    while reader.cache.len() > PAGE_CACHE {
+        let Some(farthest) = reader.cache.keys().copied().max_by_key(|i| i.abs_diff(current)) else {
+            break;
+        };
+        reader.cache.remove(&farthest);
+    }
 }
 
 fn texture_from(ctx: &egui::Context, name: &str, image: &image::RgbaImage) -> egui::TextureHandle {
@@ -6979,41 +7580,16 @@ mod tests {
     }
 
     #[test]
-    fn folder_download_takes_media_and_cbz_only() {
+    fn folder_download_takes_media_and_chapters_only() {
         assert!(is_downloadable("01.mkv"));
         assert!(is_downloadable("01 - Dive.mp3"));
         assert!(is_downloadable("Vol. 11 Ch. 106.cbz"));
+        // O acervo de mangá é quase todo .rar: sem isto "Baixar a pasta" baixava zero.
+        assert!(is_downloadable("[Chrono] Abara - Volume 01.rar"));
+        assert!(is_downloadable("Sakura CardCaptor - Volume 01.cbr"));
         assert!(!is_downloadable("legenda.srt"));
         assert!(!is_downloadable("capa.jpg"));
-    }
-
-    #[test]
-    fn cbz_pages_come_in_natural_order_and_skip_non_images() {
-        use std::io::Write as _;
-        let dir = std::env::temp_dir().join(format!("anigui-cbz-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("teste.cbz");
-
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]))
-            .write_to(&mut png, image::ImageFormat::Png)
-            .unwrap();
-        let png = png.into_inner();
-
-        let mut zw = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-        let opts = zip::write::SimpleFileOptions::default();
-        for name in ["10.png", "2.png", "1.png", "leia.txt"] {
-            zw.start_file(name, opts).unwrap();
-            let body: &[u8] = if name.ends_with(".png") { &png } else { b"nao e imagem" };
-            zw.write_all(body).unwrap();
-        }
-        zw.finish().unwrap();
-
-        let pages = cbz_pages(&path).unwrap();
-        assert_eq!(pages, vec!["1.png".to_owned(), "2.png".to_owned(), "10.png".to_owned()]);
-        assert_eq!(cbz_page(&path, &pages[2]).unwrap().dimensions(), (2, 2));
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!is_downloadable("ANIMAX037.pdf"));
     }
 
     #[test]
@@ -7174,6 +7750,133 @@ mod tests {
     }
 
     #[test]
+    fn reader_keys_and_click_halves_follow_the_reading_mode() {
+        use egui::Key;
+        // LTR: seta direita avança, esquerda volta.
+        assert_eq!(reader_nav_for_key(ReaderMode::Ltr, Key::ArrowRight), Some(ReaderNav::Next));
+        assert_eq!(reader_nav_for_key(ReaderMode::Ltr, Key::ArrowLeft), Some(ReaderNav::Prev));
+        // RTL: espelhado.
+        assert_eq!(reader_nav_for_key(ReaderMode::Rtl, Key::ArrowRight), Some(ReaderNav::Prev));
+        assert_eq!(reader_nav_for_key(ReaderMode::Rtl, Key::ArrowLeft), Some(ReaderNav::Next));
+        for mode in [ReaderMode::Ltr, ReaderMode::Rtl] {
+            // O que não é seta não muda com o modo.
+            assert_eq!(reader_nav_for_key(mode, Key::Space), Some(ReaderNav::Next));
+            assert_eq!(reader_nav_for_key(mode, Key::PageDown), Some(ReaderNav::Next));
+            assert_eq!(reader_nav_for_key(mode, Key::PageUp), Some(ReaderNav::Prev));
+            assert_eq!(reader_nav_for_key(mode, Key::Home), Some(ReaderNav::First));
+            assert_eq!(reader_nav_for_key(mode, Key::End), Some(ReaderNav::Last));
+            assert_eq!(reader_nav_for_key(mode, Key::F), None);
+        }
+        // Contínuo: leitura vertical, nada de espelhar; as quatro setas navegam.
+        assert_eq!(reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowDown), Some(ReaderNav::Next));
+        assert_eq!(reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowUp), Some(ReaderNav::Prev));
+        assert_eq!(reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowRight), Some(ReaderNav::Next));
+        assert_eq!(reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowLeft), Some(ReaderNav::Prev));
+        assert_eq!(reader_nav_for_key(ReaderMode::Webtoon, Key::Space), Some(ReaderNav::Next));
+        // Clique: em RTL a metade esquerda avança.
+        assert_eq!(reader_half_nav(ReaderMode::Ltr, true), ReaderNav::Prev);
+        assert_eq!(reader_half_nav(ReaderMode::Ltr, false), ReaderNav::Next);
+        assert_eq!(reader_half_nav(ReaderMode::Rtl, true), ReaderNav::Next);
+        assert_eq!(reader_half_nav(ReaderMode::Rtl, false), ReaderNav::Prev);
+    }
+
+    #[test]
+    fn zoom_steps_are_rounded_and_clamped() {
+        assert_eq!(reader_zoom_step(1.0, ZOOM_STEP), 1.15);
+        assert_eq!(reader_zoom_step(1.15, ZOOM_STEP), 1.3);
+        assert_eq!(reader_zoom_step(ZOOM_MAX, ZOOM_STEP), ZOOM_MAX);
+        assert_eq!(reader_zoom_step(ZOOM_MIN, -ZOOM_STEP), ZOOM_MIN);
+        assert_eq!(reader_zoom_mul(1.0, 1.1), 1.1);
+        assert_eq!(reader_zoom_mul(3.9, 2.0), ZOOM_MAX);
+        assert_eq!(reader_zoom_mul(1.0, 0.1), ZOOM_MIN);
+    }
+
+    #[test]
+    fn drag_stays_inside_the_image() {
+        let body = egui::vec2(1000.0, 800.0);
+        // Imagem maior que a janela: o arrasto para na borda.
+        let image = egui::vec2(1600.0, 1200.0);
+        assert_eq!(clamp_pan(egui::vec2(5000.0, -5000.0), image, body), egui::vec2(300.0, -200.0));
+        // Imagem menor ou igual: não desloca nada.
+        assert_eq!(
+            clamp_pan(egui::vec2(50.0, 50.0), egui::vec2(600.0, 400.0), body),
+            egui::Vec2::ZERO
+        );
+    }
+
+    #[test]
+    fn reader_mode_cycles_through_three_modules_and_invalid_values_fall_back_to_ltr() {
+        assert_eq!(ReaderMode::Ltr.next().as_str(), "rtl");
+        assert_eq!(ReaderMode::Rtl.next().as_str(), "webtoon");
+        assert_eq!(ReaderMode::Webtoon.next().as_str(), "ltr");
+        assert_eq!(ReaderMode::Webtoon.label(), "WEB");
+        let prefs = settings::Settings { reader_mode: "rtl".into(), ..settings::Settings::default() };
+        assert_eq!(ReaderMode::of(&prefs), ReaderMode::Rtl);
+        let prefs = settings::Settings { reader_mode: "webtoon".into(), ..settings::Settings::default() };
+        assert_eq!(ReaderMode::of(&prefs), ReaderMode::Webtoon);
+        let prefs = settings::Settings { reader_mode: "vertical".into(), ..settings::Settings::default() };
+        assert_eq!(ReaderMode::of(&prefs), ReaderMode::Ltr, "valor inválido cai em LTR");
+    }
+
+    #[test]
+    fn webtoon_stacks_pages_by_known_and_estimated_heights() {
+        let mut ratios = std::collections::HashMap::new();
+        ratios.insert(0, 2.0);
+        ratios.insert(1, 1.0);
+        // Largura 100: páginas de 200 e 100; a terceira ainda não chegou e herda a proporção da 0.
+        let (tops, heights) = webtoon_layout(3, 100.0, &ratios);
+        assert_eq!(heights, vec![200.0, 100.0, 200.0]);
+        assert_eq!(tops, vec![0.0, 200.0, 300.0]);
+        // Sem nenhuma página decodificada, o layout assume a proporção padrão.
+        let (_, heights) = webtoon_layout(2, 100.0, &std::collections::HashMap::new());
+        assert_eq!(heights, vec![140.0, 140.0]);
+    }
+
+    #[test]
+    fn webtoon_current_page_follows_the_viewport_center() {
+        let tops = [0.0, 200.0, 300.0, 500.0];
+        assert_eq!(webtoon_page_at(&tops, -50.0), 0);
+        assert_eq!(webtoon_page_at(&tops, 50.0), 0);
+        assert_eq!(webtoon_page_at(&tops, 199.0), 0);
+        assert_eq!(webtoon_page_at(&tops, 200.0), 1);
+        assert_eq!(webtoon_page_at(&tops, 350.0), 2);
+        assert_eq!(webtoon_page_at(&tops, 99_999.0), 3, "rolagem presa no fim fica na última");
+        assert_eq!(webtoon_page_at(&[], 10.0), 0);
+    }
+
+    #[test]
+    fn webtoon_pages_land_in_the_cache_instead_of_the_current_slot() {
+        let ctx = egui::Context::default();
+        let img = image::RgbaImage::from_pixel(4, 8, image::Rgba([7, 7, 7, 255]));
+        let mut reader = reader_for_test(3, 6);
+        reader.mode = ReaderMode::Webtoon;
+        reader.index = 1;
+        // Página central: no contínuo não há "página atual" única, todas moram no cache.
+        assert!(!apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Page { id: 3, index: 1, image: img.clone() },
+            |n, i| tex(&ctx, n, i),
+        ));
+        assert!(reader.texture.is_none(), "o contínuo não usa a textura única");
+        assert!(reader.cache.contains_key(&1));
+        // Proporção guardada para empilhar o layout: 8 de altura por 4 de largura.
+        assert_eq!(reader.ratios.get(&1), Some(&2.0));
+        // Duas páginas adiante ainda entram (a coluna mostra mais de uma); quatro, não.
+        assert!(!apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Page { id: 3, index: 3, image: img.clone() },
+            |n, i| tex(&ctx, n, i),
+        ));
+        assert!(reader.cache.contains_key(&3));
+        assert!(!apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Page { id: 3, index: 5, image: img },
+            |n, i| tex(&ctx, n, i),
+        ));
+        assert!(!reader.cache.contains_key(&5));
+    }
+
+    #[test]
     fn reader_cache_separates_same_title_from_different_folders() {
         let a = reader_cache_file("Mangás/Mangá A/Capítulo 01.cbz", "Capítulo 01.cbz");
         let b = reader_cache_file("Mangás/Mangá B/Capítulo 01.cbz", "Capítulo 01.cbz");
@@ -7183,20 +7886,37 @@ mod tests {
         assert!(a.file_name().unwrap().to_string_lossy().ends_with("Capítulo 01.cbz"));
     }
 
-    #[test]
-    fn stale_reader_messages_are_ignored_across_opened_page_and_failed() {
-        let img = image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]));
-        let cancel_b = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mut reader = Reader {
-            id: 2,
-            title: "Cap B".into(),
-            file: "b.cbz".into(),
-            pages: Vec::new(),
+    fn reader_for_test(id: u64, pages: usize) -> Reader {
+        Reader {
+            id,
+            title: "teste".into(),
+            file: "teste.cbz".into(),
+            pages: (0..pages).map(|i| format!("{i}.png")).collect(),
             index: 0,
             status: ReaderStatus::Loading,
             texture: None,
-            cancel: cancel_b,
-        };
+            cache: std::collections::HashMap::new(),
+            pending: std::collections::HashSet::new(),
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+            fit_width: false,
+            mode: ReaderMode::Ltr,
+            webtoon_scroll: 0.0,
+            webtoon_step: 0.0,
+            webtoon_anchor: None,
+            ratios: std::collections::HashMap::new(),
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    fn tex(ctx: &egui::Context, name: &str, image: &image::RgbaImage) -> Option<egui::TextureHandle> {
+        Some(texture_from(ctx, name, image))
+    }
+
+    #[test]
+    fn stale_reader_messages_are_ignored_across_opened_page_and_failed() {
+        let img = image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]));
+        let mut reader = reader_for_test(2, 0);
 
         assert!(apply_reader_msg(
             &mut reader,
@@ -7219,24 +7939,95 @@ mod tests {
         ));
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Failed { id: 1, error: "download cancelado".into() },
+            ReaderMsg::Failed { id: 1, index: None, error: "download cancelado".into() },
             |_, _| None,
         ));
         assert!(matches!(reader.status, ReaderStatus::Ready));
         assert_eq!(reader.pages, vec!["b1.png", "b2.png"]);
 
-        // Página do capítulo atual fora do índice corrente também é ignorada.
+        // Página do capítulo atual fora do índice corrente não troca a tela (vai para a
+        // pré-busca); quando o índice chega nela, aí sim aparece.
         assert!(!apply_reader_msg(
             &mut reader,
             ReaderMsg::Page { id: 2, index: 1, image: img.clone() },
             |_, _| None,
         ));
         reader.index = 1;
+        let ctx = egui::Context::default();
         assert!(apply_reader_msg(
             &mut reader,
             ReaderMsg::Page { id: 2, index: 1, image: img },
-            |_, _| None,
+            |n, i| tex(&ctx, n, i),
         ));
+        assert!(matches!(reader.status, ReaderStatus::Ready));
+        assert!(reader.texture.is_some(), "página atual precisa aparecer na tela");
+    }
+
+    #[test]
+    fn prefetched_pages_are_cached_and_turn_instantly() {
+        let ctx = egui::Context::default();
+        let img = image::RgbaImage::from_pixel(1, 1, image::Rgba([9, 9, 9, 255]));
+        let mut reader = reader_for_test(1, 6);
+
+        // Página atual: aparece.
+        assert!(apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Page { id: 1, index: 0, image: img.clone() },
+            |n, i| tex(&ctx, n, i),
+        ));
+        assert!(matches!(reader.status, ReaderStatus::Ready));
+        assert!(reader.texture.is_some());
+
+        // Vizinha: entra no cache e não mexe na tela.
+        assert!(!apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Page { id: 1, index: 1, image: img.clone() },
+            |n, i| tex(&ctx, n, i),
+        ));
+        assert!(reader.cache.contains_key(&1), "vizinha deveria ficar pronta em memória");
+
+        // Longe demais para valer memória: descartada.
+        assert!(!apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Page { id: 1, index: 5, image: img.clone() },
+            |n, i| tex(&ctx, n, i),
+        ));
+        assert!(!reader.cache.contains_key(&5));
+
+        // Chegou a página: sai da lista de pendentes (senão nunca seria pedida de novo).
+        reader.pending.insert(2);
+        assert!(!apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Page { id: 1, index: 2, image: img.clone() },
+            |n, i| tex(&ctx, n, i),
+        ));
+        assert!(!reader.pending.contains(&2));
+
+        // Falha de vizinha não derruba a página atual.
+        assert!(!apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Failed { id: 1, index: Some(3), error: "sem página".into() },
+            |n, i| tex(&ctx, n, i),
+        ));
+        assert!(matches!(reader.status, ReaderStatus::Ready));
+    }
+
+    #[test]
+    fn cache_keeps_only_five_pages_near_the_current_one() {
+        let ctx = egui::Context::default();
+        let img = image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]));
+        let mut reader = reader_for_test(1, 20);
+        reader.index = 10;
+        for index in 0..20usize {
+            reader.cache.insert(index, texture_from(&ctx, &format!("t{index}"), &img));
+        }
+        trim_reader_cache(&mut reader);
+        assert!(reader.cache.len() <= PAGE_CACHE, "cache ficou com {}", reader.cache.len());
+        assert!(
+            reader.cache.keys().all(|i| i.abs_diff(10) <= PREFETCH),
+            "sobrou página longe: {:?}",
+            reader.cache.keys().collect::<Vec<_>>()
+        );
     }
 
     #[test]

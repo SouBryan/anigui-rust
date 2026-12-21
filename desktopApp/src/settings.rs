@@ -27,6 +27,17 @@ pub struct Settings {
     /// Exibe atividade atual no Discord Rich Presence. Padrão ligado.
     #[serde(default = "default_discord_presence")]
     pub discord_presence: bool,
+    /// Modo de leitura do mangá: `ltr` (ocidental), `rtl` (mangá japonês) ou `webtoon` (coluna
+    /// contínua, sem virada de página).
+    #[serde(default = "default_reader_mode")]
+    pub reader_mode: String,
+    /// Leitor de mangá ajustado pela largura em vez de caber inteiro na janela.
+    #[serde(default)]
+    pub reader_fit_width: bool,
+}
+
+fn default_reader_mode() -> String {
+    "ltr".to_owned()
 }
 
 fn default_discord_presence() -> bool {
@@ -59,6 +70,8 @@ impl Default for Settings {
             volume_video: default_volume(),
             volume_audio: default_volume(),
             discord_presence: default_discord_presence(),
+            reader_mode: default_reader_mode(),
+            reader_fit_width: false,
         }
     }
 }
@@ -75,6 +88,9 @@ impl Settings {
         }
         if !matches!(self.theme.as_str(), "dark" | "light" | "twice") {
             self.theme = default_theme();
+        }
+        if !matches!(self.reader_mode.as_str(), "ltr" | "rtl" | "webtoon") {
+            self.reader_mode = default_reader_mode();
         }
         self.mpv_path = self.mpv_path.trim().to_owned();
         self.vlc_path = self.vlc_path.trim().to_owned();
@@ -125,6 +141,17 @@ mod tests {
         assert_eq!(s.player, "embedded");
         assert!(!s.catalog);
         assert!(s.discord_presence);
+        assert_eq!(s.reader_mode, "ltr");
+        assert!(!s.reader_fit_width);
+    }
+
+    #[test]
+    fn reader_mode_falls_back_to_ltr() {
+        let s: Settings = serde_json::from_str(r#"{"download_dir":"D","threads":1,"concurrency":1,"reader_mode":"vertical"}"#).unwrap();
+        assert_eq!(s.clamped().reader_mode, "ltr");
+        let s: Settings = serde_json::from_str(r#"{"download_dir":"D","threads":1,"concurrency":1,"reader_mode":"rtl","reader_fit_width":true}"#).unwrap();
+        assert_eq!(s.clone().clamped().reader_mode, "rtl");
+        assert!(s.clamped().reader_fit_width);
     }
 
     #[test]
