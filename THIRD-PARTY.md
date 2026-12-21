@@ -50,6 +50,12 @@ Fonte Inter, pesos 400/500/600/700, sob SIL Open Font License 1.1. Licença em
 
 Ícones Lucide (ISC). Os paths usados estão em `desktopApp/src/icons.rs`.
 
+## rar-reader
+
+Leitor de RAR para o leitor de mangá (`.rar`/`.cbr`), em Rust puro, licença **BSD-2-Clause**
+(https://github.com/centrevilletech/rar-reader). É um porte dos leitores de RAR do libarchive 3.8.11
+(RAR 1.5–4.x e RAR 5), sem código do unRAR/UnRAR.dll. Ele só lê: não é usado para criar arquivos.
+
 ## Marcas
 
 Anitsu, Anitsu Cloud e o acervo pertencem aos seus autores. Este projeto não é oficial e não

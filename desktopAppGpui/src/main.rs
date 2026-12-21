@@ -13,6 +13,8 @@ mod auth;
 mod catalog;
 #[path = "../../desktopApp/src/config.rs"]
 mod config;
+#[path = "../../desktopApp/src/chapter.rs"]
+mod chapter;
 #[path = "../../desktopApp/src/downloads.rs"]
 mod downloads;
 #[path = "../../desktopApp/src/external.rs"]
@@ -599,7 +601,7 @@ impl AppView {
                             }
                         }
                         Msg::ReaderFailed(err) => {
-                            self.status_toast = Some(format!("Leitor .cbz: {err}"));
+                            self.status_toast = Some(format!("Leitor de mangá: {err}"));
                         }
                     }
                 }
@@ -1131,8 +1133,8 @@ impl AppView {
     }
 
     fn open_file_item(&mut self, file: &FileInfo, cx: &mut Context<Self>) {
-        if media::ext_of(&file.name) == "cbz" {
-            self.open_cbz(file, cx);
+        if chapter::is_chapter(&file.name) {
+            self.open_chapter(file, cx);
             return;
         }
         if !media::is_media(&file.name) {
@@ -1155,7 +1157,7 @@ impl AppView {
         self.open_from_queue(queue, queue_pos, cx);
     }
 
-    fn open_cbz(&mut self, file: &FileInfo, cx: &mut Context<Self>) {
+    fn open_chapter(&mut self, file: &FileInfo, cx: &mut Context<Self>) {
         let Some(mut session) = self.session.clone() else {
             return;
         };
@@ -1189,8 +1191,10 @@ impl AppView {
                     }
                 }
             }
-            match media::cbz_pages(&cache_path) {
-                Ok(pages) if !pages.is_empty() => match media::cbz_page(&cache_path, &pages[0]) {
+            match chapter::pages(&cache_path) {
+                Ok(pages) if !pages.is_empty() => match chapter::page(&cache_path, &pages[0])
+                    .and_then(|bytes| chapter::decode(&bytes))
+                {
                     Ok(rgba) => {
                         let _ = tx.send(Msg::ReaderReady {
                             remote,
@@ -1206,7 +1210,7 @@ impl AppView {
                 },
                 Ok(_) => {
                     let _ = tx.send(Msg::ReaderFailed(
-                        "Nenhuma página encontrada no .cbz".into(),
+                        "Nenhuma página encontrada no capítulo".into(),
                     ));
                 }
                 Err(e) => {
@@ -1231,7 +1235,7 @@ impl AppView {
 
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            if let Ok(rgba) = media::cbz_page(&path, &page_name) {
+            if let Ok(rgba) = chapter::page(&path, &page_name).and_then(|bytes| chapter::decode(&bytes)) {
                 let _ = tx.send(Msg::ReaderPage {
                     index,
                     image: rgba_to_render_image(rgba),
@@ -3295,7 +3299,7 @@ impl AppView {
                                         div()
                                             .text_xs()
                                             .text_color(p.fg_muted)
-                                            .child("Cliente desktop para acervo Anitsu com player libmpv embutido, leitor .cbz, downloads paralelos e Discord Rich Presence."),
+                                            .child("Cliente desktop para acervo Anitsu com player libmpv embutido, leitor de mangá (.cbz/.cbr/.rar), downloads paralelos e Discord Rich Presence."),
                                     ),
                             )
                             .into_any_element(),

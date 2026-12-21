@@ -37,3 +37,4 @@ desktopApp/vendor/
 /*.png
 desktopApp/*.png
 *.dll
+*.log
