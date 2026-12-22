@@ -104,9 +104,9 @@ impl From<std::io::Error> for Error {
     }
 }
 
-/// Tentativas de um `GET` com `Range` antes de desistir. Desistir custa caro: quem chamou cai no
-/// download do arquivo inteiro.
-const RANGE_ATTEMPTS: u32 = 3;
+/// Tentativas de um `GET` antes de desistir. Desistir custa caro: no download, quem chamou cai no
+/// arquivo inteiro; na listagem, o usuário fica sem a pasta.
+const GET_ATTEMPTS: u32 = 3;
 
 /// Teto de espera por `retry-after` (o servidor pede 30–47 s quando se acelera).
 const MAX_RETRY_WAIT: u64 = 45;
@@ -156,26 +156,12 @@ impl Client {
 
     pub fn list(&self, path: &str) -> Result<DirectoryListing, Error> {
         let url = format!("{}/api/files", self.base);
-        let resp = self
-            .http
-            .get(url)
-            .query(&[("path", path)])
-            .header(reqwest::header::COOKIE, &self.cookie)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()?;
-        read_json(resp)
+        read_json(self.get_with_retry(&url, &[("path", path)], None)?)
     }
 
     pub fn search(&self, q: &str) -> Result<SearchResponse, Error> {
         let url = format!("{}/api/search", self.base);
-        let resp = self
-            .http
-            .get(url)
-            .query(&[("q", q)])
-            .header(reqwest::header::COOKIE, &self.cookie)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()?;
-        read_json(resp)
+        read_json(self.get_with_retry(&url, &[("q", q)], None)?)
     }
 
     /// Tamanho sem baixar o arquivo. `HEAD` não funciona; usa `Range: bytes=0-0`.
@@ -209,30 +195,39 @@ impl Client {
         Ok(resp.bytes()?.to_vec())
     }
 
-    /// `GET` no endpoint de download com `Range`, repetindo quando o servidor pede (`429`/`5xx`) e
-    /// respeitando o `retry-after`. É o caminho do leitor remoto: desistir aqui custa baixar o
-    /// arquivo inteiro, então esperar 30 s sai barato.
+    /// `GET` no endpoint de download com `Range`.
     fn range_get(&self, path: &str, spec: &str) -> Result<reqwest::blocking::Response, Error> {
         let url = format!("{}/api/download", self.base);
-        for attempt in 1..=RANGE_ATTEMPTS {
-            let resp = self
-                .http
-                .get(&url)
-                .query(&[("path", path)])
-                .header(reqwest::header::COOKIE, &self.cookie)
-                .header(reqwest::header::RANGE, format!("bytes={spec}"))
-                .send()?;
+        self.get_with_retry(&url, &[("path", path)], Some(spec))
+    }
+
+    /// `GET` repetindo quando o servidor pede (`429`/`5xx`) e respeitando o `retry-after`. No download
+    /// desistir custa baixar o arquivo inteiro; na listagem custa um beco sem saída na tela (429 some
+    /// depois de 30–47 s), então a espera vale nos dois. `spec` só existe no caminho com `Range`.
+    fn get_with_retry(
+        &self,
+        url: &str,
+        query: &[(&str, &str)],
+        spec: Option<&str>,
+    ) -> Result<reqwest::blocking::Response, Error> {
+        for attempt in 1..=GET_ATTEMPTS {
+            let mut req = self.http.get(url).query(query).header(reqwest::header::COOKIE, &self.cookie);
+            req = match spec {
+                Some(spec) => req.header(reqwest::header::RANGE, format!("bytes={spec}")),
+                None => req.header(reqwest::header::ACCEPT, "application/json"),
+            };
+            let resp = req.send()?;
             let status = resp.status();
             if status.as_u16() != 429 && !status.is_server_error() {
                 return Ok(resp);
             }
-            if attempt == RANGE_ATTEMPTS {
+            if attempt == GET_ATTEMPTS {
                 return Err(status_error(resp));
             }
             let asked = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok());
             std::thread::sleep(Duration::from_secs(retry_wait(asked, attempt)));
         }
-        Err(Error::Body("range sem resposta".to_owned()))
+        Err(Error::Body("GET sem resposta".to_owned()))
     }
 
     /// Baixa para `dest` com `.part` e retomada sequencial. Sem hash: só tamanho.
@@ -631,6 +626,58 @@ pub fn parse_content_range_start(value: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Servidor local que responde `429` (com `retry-after: 0`) nas `fail` primeiras requisições e
+    /// depois entrega `body`. Devolve a URL base e quantas requisições chegaram.
+    fn serve_429_then_body(
+        fail: usize,
+        body: &'static str,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { return };
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !req.windows(4).any(|w| w == b"\x0d\x0a\x0d\x0a") {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                }
+                let seen = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let response = if seen < fail {
+                    format!("HTTP/1.1 429 Too Many Requests\x0d\x0aRetry-After: 0\x0d\x0aContent-Length: 0\x0d\x0aConnection: close\x0d\x0a\x0d\x0a")
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\x0d\x0aContent-Type: application/json\x0d\x0aContent-Length: {}\x0d\x0aConnection: close\x0d\x0a\x0d\x0a{body}",
+                        body.len()
+                    )
+                };
+                let _ = s.write_all(response.as_bytes());
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+    #[test]
+    fn listagem_espera_o_429_em_vez_de_entregar_erro_na_tela() {
+        // Antes, um `429` ao listar virava beco sem saída: o usuário tinha de clicar em "Tentar de novo".
+        let (base, hits) = serve_429_then_body(
+            1,
+            r#"{"path": "Mangás", "parent": null, "files": [
+                {"name": "Séries Mangás", "is_directory": true, "size": 4096,
+                 "modified": "2026-12-20T10:00:00", "extension": null}]}"#,
+        );
+        let client = Client::new(&base, "a=1").unwrap();
+        let listing = client.list("Mangás").expect("a segunda tentativa devia passar");
+        assert_eq!(listing.files.len(), 1);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2, "uma tentativa a mais");
+    }
 
     #[test]
     fn parses_listing() {
