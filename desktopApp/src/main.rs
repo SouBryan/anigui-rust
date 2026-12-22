@@ -6,6 +6,7 @@
 
 mod anitsu;
 mod auth;
+mod cache;
 mod catalog;
 mod chapter;
 mod config;

@@ -5,7 +5,7 @@
 //! requisições e fica em cache por 4 h; a nuvem Anitsu só é tocada ao abrir uma
 //! pasta ou baixar, então não há varredura repetida no acervo.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -39,24 +39,8 @@ impl Entry {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Cache {
-    /// Versão do formato gravado: cache de formato antigo é ignorado, não lido pela metade.
-    #[serde(default)]
-    version: u32,
-    fetched_at: i64,
-    entries: Vec<Entry>,
-}
-
 /// Sobe quando o `Entry` ganha campo que só o servidor fornece (foi o caso do `mal_id`).
 const CACHE_VERSION: u32 = 2;
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 fn http() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
@@ -66,21 +50,13 @@ fn http() -> Result<reqwest::blocking::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Lê o cache se ainda estiver dentro da validade. Nunca falha por cache ausente.
+/// Lê o cache se ainda estiver dentro da validade e na versão do formato atual.
 pub fn load_cache(max_age: i64) -> Option<Vec<Entry>> {
-    let raw = std::fs::read_to_string(file()).ok()?;
-    let cache: Cache = serde_json::from_str(&raw).ok()?;
-    (cache.version == CACHE_VERSION && now() - cache.fetched_at <= max_age && !cache.entries.is_empty())
-        .then_some(cache.entries)
+    crate::cache::load(&file(), CACHE_VERSION, max_age)
 }
 
 fn save_cache(entries: &[Entry]) -> Result<(), String> {
-    let text = serde_json::to_string(&Cache { version: CACHE_VERSION, fetched_at: now(), entries: entries.to_vec() })
-        .map_err(|e| e.to_string())?;
-    if let Some(dir) = file().parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(file(), text).map_err(|e| e.to_string())
+    crate::cache::save(&file(), CACHE_VERSION, entries)
 }
 
 fn file() -> std::path::PathBuf {

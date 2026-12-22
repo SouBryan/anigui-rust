@@ -70,8 +70,9 @@ pub struct MediaInfo {
 pub struct Presence {
     tx: Sender<State>,
     last: Option<State>,
-    /// Estilo "genérico": o cartão não leva o ícone do AniGUI e a leitura usa o layout de `Watching`
-    /// (que o Discord desenha sem o nome da Application).
+    /// Estilo "genérico": o cartão sai por outra Application (a do anime ou a do mangá) e a leitura
+    /// usa o tipo `Watching`. O nome que aparece no cartão é o da Application — não dá para trocá-lo
+    /// por RPC —, então o estilo genérico é o que permite não exibir "AniGUI".
     generic: Arc<AtomicBool>,
 }
 
@@ -405,8 +406,8 @@ fn activity(state: &State, idle_since: i64, generic: bool) -> Activity {
         State::Reading { title, series, page, pages, start, cover, link } => {
             let (details, state) = reading_lines(title, series.as_deref(), *page, *pages);
             let assets = cover_assets(cover.as_deref(), &details, generic);
-            // `Watching` é o tipo que o Discord desenha como "Assistindo", sem o nome da Application no
-            // cartão. O padrão do estilo do AniGUI (`Playing`) mostra "Jogando / AniGUI".
+            // `Watching` é o tipo que o Discord desenha como "Assistindo" (não existe "Lendo"). O nome da
+            // Application aparece no cartão em qualquer tipo; quem o troca é o id escolhido em `app_id`.
             let kind = if generic { ActivityType::Watching } else { ActivityType::Playing };
             let mut a = Activity::new()
                 .kind(kind)
