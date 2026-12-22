@@ -141,11 +141,6 @@ pub fn series_for<'a>(entries: &'a [Entry], remote: &str) -> Option<&'a Entry> {
     best
 }
 
-/// Capa da série a que um arquivo remoto pertence (vazia no catálogo conta como sem capa).
-pub fn cover_for(entries: &[Entry], remote: &str) -> Option<String> {
-    series_for(entries, remote).map(|entry| entry.image.clone()).filter(|image| !image.is_empty())
-}
-
 /// Quantos volumes a pasta aberta tem de fato, quando ela fica devendo ao catálogo:
 /// `Some((tem, esperado))` só quando há capítulo na pasta e faltam volumes.
 ///
@@ -230,7 +225,7 @@ mod tests {
         // Série sem capa no catálogo ainda é achada: o nome aparece, só a capa fica de fora.
         let sem_capa = "Mangás/Séries Mangás/Letra O/One Piece (1997)/One Piece Vol 01.cbz";
         assert_eq!(series_for(&entries, sem_capa).map(|entry| entry.title.as_str()), Some("One Piece"));
-        assert_eq!(cover_for(&entries, sem_capa), None);
+        assert_eq!(series_for(&entries, sem_capa).map(|entry| entry.image.as_str()), Some(""));
     }
 
     #[test]
@@ -238,11 +233,9 @@ mod tests {
         let curta = Entry { id: -1, name: "Abara (2005)".into(), path: "Mangás/A".into(), image: "curta".into(), ..Entry::default() };
         let funda = Entry { id: -2, name: "Chrono".into(), path: "Mangás/A/Abara (2005)".into(), image: "funda".into(), ..Entry::default() };
         let entries = vec![curta, funda];
-        assert_eq!(cover_for(&entries, "Mangás/A/Abara (2005)/Chrono/01.rar"), Some("funda".to_owned()));
-        assert_eq!(
-            series_for(&entries, "Mangás/A/Abara (2005)/Chrono/01.rar").map(|entry| entry.name.clone()),
-            Some("Chrono".to_owned())
-        );
+        let serie = series_for(&entries, "Mangás/A/Abara (2005)/Chrono/01.rar").expect("devia achar a versão");
+        assert_eq!(serie.image, "funda", "a capa é a da pasta mais funda");
+        assert_eq!(serie.name, "Chrono");
     }
 
     #[test]
