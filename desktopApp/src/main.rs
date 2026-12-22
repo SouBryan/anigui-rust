@@ -17,6 +17,7 @@ mod media;
 mod player;
 mod presence;
 mod playlist;
+mod progress;
 mod settings;
 mod theme;
 mod vault;
@@ -163,6 +164,8 @@ struct App {
     /// Contêiner aberto no acervo: um `.zip`/`.rar` que guarda capítulos, não páginas. Os capítulos
     /// aparecem como arquivos comuns e só eles vão para o leitor.
     container: Option<Container>,
+    /// Página em que cada capítulo parou, por caminho remoto. Reabrir volta onde estava.
+    reader_progress: progress::Store,
     /// Playlist aguardando confirmação de exclusão.
     pl_delete: Option<u64>,
     /// Pasta sendo mapeada na nuvem e quantos itens já foram vistos.
@@ -285,6 +288,7 @@ impl App {
             ctx_menu: None,
             folder_confirm: None,
             container: None,
+            reader_progress: if demo { progress::Store::new() } else { progress::load() },
             pl_delete: None,
             folder_plan: None,
             plan_seen: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -1643,6 +1647,7 @@ impl App {
                 match nav {
                     Some(nav) if mode.is_webtoon() => self.reader_scroll_nav(nav),
                     Some(ReaderNav::Prev) => self.reader_goto(ui.ctx(), index.saturating_sub(1)),
+                    Some(ReaderNav::Next) if index >= last => self.reader_next_chapter(ui.ctx()),
                     Some(ReaderNav::Next) => self.reader_goto(ui.ctx(), index + 1),
                     Some(ReaderNav::First) => self.reader_goto(ui.ctx(), 0),
                     Some(ReaderNav::Last) => self.reader_goto(ui.ctx(), last),
@@ -3353,6 +3358,7 @@ impl App {
         let id = self.reader_seq;
         // shortcut: o cache guarda o arquivo inteiro do capítulo e nunca é limpo; limpar quando começar a incomodar.
         let file = reader_cache_file(&remote, &title);
+        let start = self.reader_progress.get(&remote).copied().unwrap_or(0);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.reader = Some(Reader {
             id,
@@ -3396,7 +3402,7 @@ impl App {
                         .download(&remote, &file, &mut |_, _| {}, &cancel, &pause)
                         .map_err(|e| e.to_string())?;
                 }
-                open_contents(id, &file)
+                open_contents(id, &file, start)
             })();
             let _ = tx.send(msg.unwrap_or_else(|error| ReaderMsg::Failed { id, index: None, error }));
             ctx2.request_repaint();
@@ -3414,6 +3420,7 @@ impl App {
             ContainerSource::Remote(remote) => format!("{remote}/{name}"),
             ContainerSource::File(path) => format!("{}/{name}", path.display()),
         };
+        let start = self.reader_progress.get(&remote).copied().unwrap_or(0);
         let file = reader_cache_file(&remote, &name);
         self.close_reader();
         self.reader_seq += 1;
@@ -3453,7 +3460,7 @@ impl App {
                         }
                     }
                 }
-                open_contents(id, &file)
+                open_contents(id, &file, start)
             })();
             let _ = tx.send(msg.unwrap_or_else(|error| ReaderMsg::Failed { id, index: None, error }));
             ctx2.request_repaint();
@@ -3519,7 +3526,50 @@ impl App {
         self.presence.update(state);
     }
 
+    /// Guarda em que página o capítulo aberto está. Só escreve quando muda de verdade: no contínuo o
+    /// índice anda enquanto rola, e regravar a cada quadro seria I/O à toa.
+    fn save_reader_progress(&mut self) {
+        let Some(reader) = &self.reader else { return };
+        if reader.pages.is_empty() {
+            return;
+        }
+        let index = reader.index.min(reader.pages.len() - 1);
+        if self.reader_progress.get(&reader.remote) == Some(&index) {
+            return;
+        }
+        self.reader_progress.insert(reader.remote.clone(), index);
+        if let Err(e) = progress::save(&self.reader_progress) {
+            if cfg!(debug_assertions) {
+                eprintln!("progresso: {e}");
+            }
+        }
+    }
+
+    /// Última página pediu a próxima: abre o capítulo seguinte da mesma pasta, ou o próximo capítulo
+    /// guardado no contêiner aberto.
+    fn reader_next_chapter(&mut self, ctx: &egui::Context) {
+        let Some(reader) = &self.reader else { return };
+        if reader.pages.is_empty() {
+            return;
+        }
+        let name = reader.remote.rsplit('/').next().unwrap_or_default().to_owned();
+        if let Some(container) = &self.container
+            && container.chapters.iter().any(|chapter| *chapter == name)
+            && let Some(next) = next_chapter(container.chapters.iter().map(String::as_str), &name)
+        {
+            self.reader_open_inner(ctx, container.source.clone(), next);
+            return;
+        }
+        let Some(listing) = &self.listing else { return };
+        let Some(next) = next_chapter(listing.files.iter().map(|file| file.name.as_str()), &name) else {
+            return;
+        };
+        let remote = join_path(&self.path, &next);
+        self.open_reader(ctx, remote, next);
+    }
+
     fn close_reader(&mut self) {
+        self.save_reader_progress();
         if let Some(reader) = self.reader.take() {
             reader.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -3654,6 +3704,7 @@ impl App {
         }
         // Preenche o que faltar (página atual e vizinhas); sem nada faltando, não faz nada.
         self.reader_prefetch(ctx);
+        self.save_reader_progress();
     }
 
     /// Decodifica em segundo plano a página atual e as vizinhas (`atual ± PREFETCH`), para a virada
@@ -3810,6 +3861,7 @@ impl App {
             let left = area.interact_pointer_pos().map(|pos| pos.x < body.center().x).unwrap_or(false);
             match reader_half_nav(view.mode, left) {
                 ReaderNav::Prev => self.reader_goto(ui.ctx(), view.index.saturating_sub(1)),
+                ReaderNav::Next if view.index >= view.pages.saturating_sub(1) => self.reader_next_chapter(ui.ctx()),
                 ReaderNav::Next => self.reader_goto(ui.ctx(), view.index + 1),
                 ReaderNav::First => self.reader_goto(ui.ctx(), 0),
                 ReaderNav::Last => self.reader_goto(ui.ctx(), view.pages.saturating_sub(1)),
@@ -6494,6 +6546,14 @@ fn webtoon_layout(pages: usize, width: f32, ratios: &std::collections::HashMap<u
     (tops, heights)
 }
 
+/// Próximo capítulo depois de `current`, em ordem natural. Só nome que abre no leitor entra na conta.
+fn next_chapter<'a>(names: impl Iterator<Item = &'a str>, current: &str) -> Option<String> {
+    let mut chapters: Vec<&str> = names.filter(|name| chapter::is_chapter(name)).collect();
+    chapters.sort_by(|a, b| natural_cmp(a, b));
+    let pos = chapters.iter().position(|name| *name == current)?;
+    chapters.get(pos + 1).map(|name| (*name).to_owned())
+}
+
 /// Página que ocupa o centro da janela — é ela que o contador e o Rich Presence mostram.
 fn webtoon_page_at(tops: &[f32], focus: f32) -> usize {
     if tops.is_empty() {
@@ -6517,7 +6577,8 @@ fn clamp_pan(pan: egui::Vec2, image: egui::Vec2, body: egui::Vec2) -> egui::Vec2
 }
 
 enum ReaderMsg {
-    Opened { id: u64, pages: Vec<String>, image: image::RgbaImage },
+    /// `index` é a página em que o leitor começa: a que ficou salva do capítulo, ou a primeira.
+    Opened { id: u64, pages: Vec<String>, index: usize, image: image::RgbaImage },
     /// O arquivo é um contêiner: guarda capítulos, não páginas (o acervo tem `Caps. 101-200.zip`
     /// com 100 `.zip` dentro).
     Chapters { id: u64, chapters: Vec<String> },
@@ -6717,11 +6778,12 @@ struct Reader {
 }
 
 /// Abre um arquivo local e devolve o que ele tem: páginas decodificadas ou lista de capítulos.
-fn open_contents(id: u64, file: &std::path::Path) -> Result<ReaderMsg, String> {
+fn open_contents(id: u64, file: &std::path::Path, start: usize) -> Result<ReaderMsg, String> {
     match chapter::contents(file)? {
         chapter::Contents::Pages(pages) => {
-            let image = chapter::decode(&chapter::page(file, &pages[0])?)?;
-            Ok(ReaderMsg::Opened { id, pages, image })
+            let index = start.min(pages.len() - 1);
+            let image = chapter::decode(&chapter::page(file, &pages[index])?)?;
+            Ok(ReaderMsg::Opened { id, pages, index, image })
         }
         chapter::Contents::Chapters(chapters) => Ok(ReaderMsg::Chapters { id, chapters }),
     }
@@ -6742,19 +6804,19 @@ fn apply_reader_msg(
         return false;
     }
     match msg {
-        ReaderMsg::Opened { pages, image, .. } => {
+        ReaderMsg::Opened { pages, index, image, .. } => {
             let texture = load_tex(&format!("cbz-{id}"), &image);
-            reader.ratios.insert(0, image.height() as f32 / image.width() as f32);
+            reader.ratios.insert(index, image.height() as f32 / image.width() as f32);
             if reader.mode.is_webtoon() {
                 reader.texture = None;
                 if let Some(texture) = texture {
-                    reader.cache.insert(0, texture);
+                    reader.cache.insert(index, texture);
                 }
             } else {
                 reader.texture = texture;
             }
             reader.pages = pages;
-            reader.index = 0;
+            reader.index = index;
             reader.status = ReaderStatus::Ready;
             reader.cache.clear();
             reader.pending.clear();
@@ -8194,6 +8256,75 @@ mod tests {
     }
 
     #[test]
+    fn progress_roundtrips_and_a_corrupt_file_means_empty() {
+        let dir = std::env::temp_dir().join(format!("anigui-progresso-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("progresso-manga.json");
+
+        let mut store = progress::Store::new();
+        store.insert("Mangás/Série/Vol 01.cbz".to_owned(), 12);
+        store.insert("Mangás/Série/Caps 1-100.zip/Cap. 3.zip".to_owned(), 4);
+        progress::save_to(&path, &store).unwrap();
+        assert_eq!(progress::load_from(&path).unwrap(), store);
+
+        // JSON quebrado ou arquivo ausente vira vazio: perder progresso não pode derrubar o app.
+        std::fs::write(&path, "{ isso não é json").unwrap();
+        assert!(progress::load_from(&path).is_none());
+        assert!(progress::load_from(&dir.join("nao-existe.json")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn next_chapter_follows_natural_order_and_skips_what_does_not_open() {
+        let names = ["Vol 10.cbz", "Vol 2.cbz", "cover.jpg", "Vol 1.cbz", "leia.txt"];
+        let list = || names.iter().copied();
+        assert_eq!(next_chapter(list(), "Vol 1.cbz"), Some("Vol 2.cbz".to_owned()));
+        assert_eq!(next_chapter(list(), "Vol 2.cbz"), Some("Vol 10.cbz".to_owned()), "ordem natural");
+        assert_eq!(next_chapter(list(), "Vol 10.cbz"), None, "o último não tem próximo");
+        assert_eq!(next_chapter(list(), "leia.txt"), None, "o que não abre no leitor não conta");
+        // `cover.jpg` é capítulo de uma página, então serve de ponto de partida.
+        assert_eq!(next_chapter(list(), "cover.jpg"), Some("Vol 1.cbz".to_owned()));
+        assert_eq!(next_chapter(list(), "nao-existe.cbz"), None);
+    }
+
+    #[test]
+    fn reopening_a_chapter_starts_at_the_saved_page() {
+        use std::io::Write as _;
+        let dir = std::env::temp_dir().join(format!("anigui-retoma-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("volume.cbz");
+
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([9, 9, 9, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let png = png.into_inner();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        for name in ["1.png", "2.png", "3.png"] {
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(&png).unwrap();
+        }
+        zip.finish().unwrap();
+
+        match open_contents(1, &path, 2).unwrap() {
+            ReaderMsg::Opened { pages, index, .. } => {
+                assert_eq!(pages.len(), 3);
+                assert_eq!(index, 2, "reabre na página em que parou");
+            }
+            _ => panic!("esperava páginas"),
+        }
+        // Índice salvo além do fim (arquivo trocado no acervo) é preso na última página.
+        match open_contents(1, &path, 99).unwrap() {
+            ReaderMsg::Opened { index, .. } => assert_eq!(index, 2),
+            _ => panic!("esperava páginas"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn remote_zip_lists_and_extracts_without_downloading_the_whole_file() {
         use std::io::Write as _;
         // Contêiner grande o bastante para os blocos de 256 KB valerem: 1.000 capítulos de ~4 KB.
@@ -8288,7 +8419,7 @@ mod tests {
 
         assert!(apply_reader_msg(
             &mut reader,
-            ReaderMsg::Opened { id: 2, pages: vec!["b1.png".into(), "b2.png".into()], image: img.clone() },
+            ReaderMsg::Opened { id: 2, pages: vec!["b1.png".into(), "b2.png".into()], index: 0, image: img.clone() },
             |_, _| None,
         ));
         assert!(matches!(reader.status, ReaderStatus::Ready));
@@ -8297,7 +8428,7 @@ mod tests {
         // Respostas atrasadas do capítulo 1 (Opened, Page e Failed) não afetam o capítulo 2.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Opened { id: 1, pages: vec!["a1.png".into()], image: img.clone() },
+            ReaderMsg::Opened { id: 1, pages: vec!["a1.png".into()], index: 0, image: img.clone() },
             |_, _| None,
         ));
         assert!(!apply_reader_msg(
