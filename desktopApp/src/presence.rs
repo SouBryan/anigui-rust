@@ -36,6 +36,8 @@ pub enum State {
         title: String,
         page: usize,
         pages: usize,
+        /// Capa da série, vinda do catálogo de mangá. `None` quando o título não está no catálogo.
+        cover: Option<String>,
     },
 }
 
@@ -346,9 +348,15 @@ fn activity(state: &State, idle_since: i64) -> Activity {
             }
             a
         }
-        State::Reading { title, page, pages } => {
+        State::Reading { title, page, pages, cover } => {
+            let assets = match cover {
+                Some(url) => Assets::new()
+                    .large_image(url, Some(&clip(title)))
+                    .small_image(LARGE_IMAGE, Some("AniGUI")),
+                None => default_assets,
+            };
             let state = if *pages > 0 { format!("Página {} de {}", page + 1, pages) } else { "Abrindo...".into() };
-            Activity::new().details(clip(title)).state(state).assets(default_assets)
+            Activity::new().details(clip(title)).state(state).assets(assets)
         }
     }
 }
