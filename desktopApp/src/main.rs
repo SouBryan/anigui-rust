@@ -3557,15 +3557,21 @@ impl App {
             return;
         }
         let name = reader.remote.rsplit('/').next().unwrap_or_default().to_owned();
-        if let Some(container) = &self.container
+        // Dentro de um contêiner o próximo é o próximo capítulo da lista dele; no fim da lista,
+        // continua no arquivo seguinte da pasta (o acervo põe `Caps. 1-100.zip` e `Caps. 101-200.zip`
+        // lado a lado) em vez de parar no fim do primeiro.
+        let mut from = name.clone();
+        if let Some(container) = self.container.clone()
             && container.chapters.iter().any(|chapter| *chapter == name)
-            && let Some(next) = next_chapter(container.chapters.iter().map(String::as_str), &name)
         {
-            self.reader_open_inner(ctx, container.source.clone(), next);
-            return;
+            if let Some(next) = next_chapter(container.chapters.iter().map(String::as_str), &name) {
+                self.reader_open_inner(ctx, container.source.clone(), next);
+                return;
+            }
+            from = container.title.clone();
         }
         let Some(listing) = &self.listing else { return };
-        let Some(next) = next_chapter(listing.files.iter().map(|file| file.name.as_str()), &name) else {
+        let Some(next) = next_chapter(listing.files.iter().map(|file| file.name.as_str()), &from) else {
             return;
         };
         let remote = join_path(&self.path, &next);
@@ -8282,11 +8288,12 @@ mod tests {
 
     /// Servidor mínimo que honra `Range`, para exercitar o leitor remoto sem acervo. Devolve a base
     /// e quantos bytes entregou, que é o que prova que o arquivo inteiro não desceu.
-    fn serve_ranges(body: Vec<u8>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>) {
+    fn serve_ranges(body: Vec<u8>, throttle: usize) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let served = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut left = throttle;
         let counter = served.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -8299,6 +8306,12 @@ mod tests {
                         break;
                     }
                     req.extend_from_slice(&buf[..n]);
+                }
+                if left > 0 {
+                    left -= 1;
+                    let head = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = s.write_all(head.as_bytes());
+                    continue;
                 }
                 let text = String::from_utf8_lossy(&req).to_lowercase();
                 let range = text.lines().find_map(|l| l.strip_prefix("range:")).map(|v| v.trim().to_owned());
@@ -8328,7 +8341,7 @@ mod tests {
     #[test]
     fn cache_pruning_removes_the_oldest_first_and_spares_what_is_in_use() {
         use std::path::{Path, PathBuf};
-        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        use std::time::{Duration, UNIX_EPOCH};
         let at = |secs| UNIX_EPOCH + Duration::from_secs(secs);
         let entries = vec![
             CacheEntry { path: PathBuf::from("/leitor/a.zip"), size: 40, used: at(1) },
@@ -8411,6 +8424,13 @@ mod tests {
         // `cover.jpg` é capítulo de uma página, então serve de ponto de partida.
         assert_eq!(next_chapter(list(), "cover.jpg"), Some("Vol 1.cbz".to_owned()));
         assert_eq!(next_chapter(list(), "nao-existe.cbz"), None);
+
+        // Contêiner esgotado continua no arquivo seguinte da pasta (caso do Blue Lock no acervo).
+        let pasta = ["Caps. 1-100.zip", "Caps. 101-200.zip", "Caps. 201-300.zip"];
+        assert_eq!(
+            next_chapter(pasta.iter().copied(), "Caps. 1-100.zip"),
+            Some("Caps. 101-200.zip".to_owned())
+        );
     }
 
     #[test]
@@ -8450,6 +8470,26 @@ mod tests {
     }
 
     #[test]
+    fn remote_zip_waits_out_a_429_instead_of_giving_up() {
+        use std::io::Write as _;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("Cap. 1.zip", opts).unwrap();
+        zip.write_all(b"zip de mentira").unwrap();
+        let body = zip.finish().unwrap().into_inner();
+
+        // A primeira resposta é `429` com `retry-after: 0`: desistir ali faria o app baixar o arquivo
+        // inteiro em vez de listar o contêiner, que é justamente o que o retry evita.
+        let (base, _served) = serve_ranges(body, 1);
+        let client = anitsu::Client::new(&base, "a=1").unwrap();
+        let mut source = RemoteZip::open(&client, "Mangás/x/Caps.zip".to_owned()).unwrap();
+        assert_eq!(
+            chapter::contents_from(&mut source).unwrap(),
+            chapter::Contents::Chapters(vec!["Cap. 1.zip".to_owned()])
+        );
+    }
+
+    #[test]
     fn remote_zip_lists_and_extracts_without_downloading_the_whole_file() {
         use std::io::Write as _;
         // Contêiner grande o bastante para os blocos de 256 KB valerem: 1.000 capítulos de ~4 KB.
@@ -8473,7 +8513,7 @@ mod tests {
         let total = body.len();
         assert!(total > 4_000_000, "contêiner pequeno demais para o teste valer: {total}");
 
-        let (base, served) = serve_ranges(body);
+        let (base, served) = serve_ranges(body, 0);
         let client = anitsu::Client::new(&base, "a=1").unwrap();
         let mut source = RemoteZip::open(&client, "Mangás/Serie/Caps. 1-1000.zip".to_owned()).unwrap();
         match chapter::contents_from(&mut source).unwrap() {
