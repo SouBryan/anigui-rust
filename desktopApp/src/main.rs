@@ -3837,11 +3837,52 @@ impl App {
             from = container.title.clone();
         }
         let Some(listing) = &self.listing else { return };
-        let Some(next) = next_chapter(listing.files.iter().map(|file| file.name.as_str()), &from) else {
+        if let Some(next) = next_chapter(listing.files.iter().map(|file| file.name.as_str()), &from) {
+            let remote = join_path(&self.path, &next);
+            self.open_reader(ctx, remote, next);
             return;
-        };
-        let remote = join_path(&self.path, &next);
-        self.open_reader(ctx, remote, next);
+        }
+        self.reader_next_folder(ctx);
+    }
+
+    /// Fim da pasta: se ela é uma versão dentro de um título (`Abara (2005)/Versão Chrono`), segue para
+    /// o primeiro capítulo da versão seguinte em vez de parar no fim do primeiro volume.
+    fn reader_next_folder(&mut self, ctx: &egui::Context) {
+        let Some(session) = self.session.clone() else { return };
+        let Some((parent, folder)) = self.path.rsplit_once('/') else { return };
+        // Fora de uma pasta de título o vizinho é outro mangá: emendar ali seria ler o título errado.
+        if !is_title_folder(parent.rsplit('/').next().unwrap_or_default()) {
+            return;
+        }
+        let Some(reader) = self.reader.as_ref().filter(|reader| !reader.pages.is_empty()) else { return };
+        let id = reader.id;
+        let (parent, folder) = (parent.to_owned(), folder.to_owned());
+        let tx = self.reader_tx.clone();
+        let ctx2 = ctx.clone();
+        std::thread::spawn(move || {
+            let found = (|| -> Result<Option<(String, String)>, String> {
+                let (_, client) = session_client(session)?;
+                let list = |path: &str| -> Result<(Vec<String>, Vec<String>), String> {
+                    let listing = client.list(path).map_err(|e| e.to_string())?;
+                    let mut dirs = Vec::new();
+                    let mut files = Vec::new();
+                    for info in listing.files {
+                        if info.is_directory {
+                            dirs.push(info.name);
+                        } else {
+                            files.push(info.name);
+                        }
+                    }
+                    Ok((dirs, files))
+                };
+                sibling_chapter(&parent, &folder, &list)
+            })();
+            // Nada adiante (última versão do título): o leitor fica onde está, sem erro na tela.
+            if let Ok(Some((remote, title))) = found {
+                let _ = tx.send(ReaderMsg::NextChapter { id, remote, title });
+            }
+            ctx2.request_repaint();
+        });
     }
 
     fn close_reader(&mut self) {
@@ -3967,6 +4008,14 @@ impl App {
                 self.close_reader();
                 self.container = Some(container);
                 self.scroll = 0.0;
+                changed = true;
+                continue;
+            }
+            // A pasta acabou e o próximo capítulo já veio resolvido da outra versão do título.
+            if let ReaderMsg::NextChapter { id, remote, title } = &msg
+                && self.reader.as_ref().is_some_and(|reader| reader.id == *id)
+            {
+                self.open_reader(ctx, remote.clone(), title.clone());
                 changed = true;
                 continue;
             }
@@ -6831,6 +6880,52 @@ fn webtoon_layout(pages: usize, width: f32, ratios: &std::collections::HashMap<u
     (tops, heights)
 }
 
+/// Pasta de título do acervo: termina com o ano entre parênteses (`Abara (2005)`). É o que separa
+/// "outra versão do mesmo mangá" (`Versão Panini`) de "o mangá seguinte da letra" (`Bakuman (2008)`).
+fn is_title_folder(name: &str) -> bool {
+    let Some(year) = name.strip_suffix(')').and_then(|rest| rest.rsplit_once('(')) else {
+        return false;
+    };
+    year.1.len() == 4 && year.1.chars().all(|digit| digit.is_ascii_digit())
+}
+
+/// Primeiro capítulo de uma pasta listada, em ordem natural.
+fn first_chapter<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
+    names.filter(|name| chapter::is_chapter(name)).min_by(|a, b| natural_cmp(a, b)).map(str::to_owned)
+}
+
+/// Pastas depois de `after`, em ordem natural.
+fn next_folders<'a>(dirs: impl Iterator<Item = &'a str>, after: &str) -> Vec<String> {
+    let mut names: Vec<&str> = dirs.collect();
+    names.sort_by(|a, b| natural_cmp(a, b));
+    match names.iter().position(|name| *name == after) {
+        Some(pos) => names[pos + 1..].iter().map(|name| (*name).to_owned()).collect(),
+        // A pasta de origem não está na listagem (sumiu do acervo): não dá para saber o que vem depois.
+        None => Vec::new(),
+    }
+}
+
+/// Próximo capítulo quando a pasta atual acabou e ela é uma versão dentro do título:
+/// `Abara (2005)/Versão Chrono` esgotada continua em `Abara (2005)/Versão Panini`.
+///
+/// `list` lista uma pasta e devolve (pastas, arquivos) — é o que permite testar sem rede. Devolve o
+/// caminho remoto do capítulo e o nome dele.
+fn sibling_chapter(
+    parent: &str,
+    folder: &str,
+    list: &dyn Fn(&str) -> Result<(Vec<String>, Vec<String>), String>,
+) -> Result<Option<(String, String)>, String> {
+    let (dirs, _) = list(parent)?;
+    for next in next_folders(dirs.iter().map(String::as_str), folder) {
+        let dir = join_path(parent, &next);
+        let (_, files) = list(&dir)?;
+        if let Some(chapter) = first_chapter(files.iter().map(String::as_str)) {
+            return Ok(Some((join_path(&dir, &chapter), chapter)));
+        }
+    }
+    Ok(None)
+}
+
 /// Próximo capítulo depois de `current`, em ordem natural. Só nome que abre no leitor entra na conta.
 fn next_chapter<'a>(names: impl Iterator<Item = &'a str>, current: &str) -> Option<String> {
     let mut chapters: Vec<&str> = names.filter(|name| chapter::is_chapter(name)).collect();
@@ -6871,6 +6966,9 @@ enum ReaderMsg {
     /// `index` diz de qual página veio a falha: só a página atual derruba o leitor, vizinha
     /// que falhou é ignorada (a virada tenta de novo).
     Failed { id: u64, index: Option<usize>, error: String },
+    /// A pasta acabou e o próximo capítulo está na versão seguinte do mesmo título: já resolvido na
+    /// thread, é só abrir.
+    NextChapter { id: u64, remote: String, title: String },
 }
 
 enum ReaderStatus {
@@ -7124,6 +7222,7 @@ fn apply_reader_msg(
         ReaderMsg::Opened { id, .. }
         | ReaderMsg::Chapters { id, .. }
         | ReaderMsg::Page { id, .. }
+        | ReaderMsg::NextChapter { id, .. }
         | ReaderMsg::Failed { id, .. } => *id,
     };
     if id != reader.id {
@@ -7185,6 +7284,8 @@ fn apply_reader_msg(
             reader.status = ReaderStatus::Failed(error);
             reader.texture = None;
         }
+        // Tratada por `poll_reader`, que abre o capítulo da versão seguinte.
+        ReaderMsg::NextChapter { .. } => {}
     }
     true
 }
@@ -8723,6 +8824,59 @@ mod tests {
             next_chapter(pasta.iter().copied(), "Caps. 1-100.zip"),
             Some("Caps. 101-200.zip".to_owned())
         );
+    }
+
+    #[test]
+    fn only_a_title_folder_lets_the_reader_go_on_to_the_next_version() {
+        assert!(is_title_folder("Abara (2005)"));
+        assert!(is_title_folder("Saiki Kusuo no psi-nan (2012)"));
+        assert!(!is_title_folder("Versão Chrono"), "versão não é título");
+        assert!(!is_title_folder("Letra A"));
+        assert!(!is_title_folder("Titulo (sem ano)"));
+        assert!(!is_title_folder("Titulo (05)"));
+    }
+
+    #[test]
+    fn the_next_version_of_the_title_starts_at_its_first_chapter() {
+        let pastas: std::collections::HashMap<&str, (Vec<String>, Vec<String>)> = [
+            (
+                "Mangás/Séries Mangás/Letra A/Abara (2005)",
+                (
+                    vec!["Versão Panini".to_owned(), "Versão Chrono".to_owned()],
+                    Vec::new(),
+                ),
+            ),
+            (
+                "Mangás/Séries Mangás/Letra A/Abara (2005)/Versão Chrono",
+                (Vec::new(), vec!["[Chrono] Abara - Volume 02.rar".to_owned(), "[Chrono] Abara - Volume 01.rar".to_owned()]),
+            ),
+            (
+                "Mangás/Séries Mangás/Letra A/Abara (2005)/Versão Panini",
+                (
+                    Vec::new(),
+                    vec!["capa.jpg".to_owned(), "Abara v02 (2009).cbz".to_owned(), "Abara v01 (2009).cbz".to_owned()],
+                ),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let list = |path: &str| -> Result<(Vec<String>, Vec<String>), String> {
+            pastas.get(path).cloned().ok_or_else(|| format!("sem pasta {path}"))
+        };
+        let pasta = "Mangás/Séries Mangás/Letra A/Abara (2005)";
+
+        // Chrono esgotada continua na Panini, no volume 1 dela (e `capa.jpg` não é capítulo).
+        assert_eq!(
+            sibling_chapter(pasta, "Versão Chrono", &list).unwrap(),
+            Some((
+                "Mangás/Séries Mangás/Letra A/Abara (2005)/Versão Panini/Abara v01 (2009).cbz".to_owned(),
+                "Abara v01 (2009).cbz".to_owned()
+            ))
+        );
+        // Última versão: acaba ali, sem inventar capítulo.
+        assert_eq!(sibling_chapter(pasta, "Versão Panini", &list).unwrap(), None);
+        // Pasta que não está na listagem (sumiu do acervo) não vira salto para o começo da lista.
+        assert_eq!(sibling_chapter(pasta, "Versão Fantasma", &list).unwrap(), None);
     }
 
     #[test]
