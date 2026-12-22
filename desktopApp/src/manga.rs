@@ -20,9 +20,15 @@ const PAGE: u32 = 500;
 
 #[derive(Serialize, Deserialize)]
 struct Cache {
+    /// Versão do formato gravado: cache de formato antigo é ignorado, não lido pela metade.
+    #[serde(default)]
+    version: u32,
     fetched_at: i64,
     entries: Vec<Entry>,
 }
+
+/// Sobe quando o `Entry` ganha campo que só o servidor fornece (foi o caso do `mal_id`).
+const CACHE_VERSION: u32 = 2;
 
 fn now() -> i64 {
     SystemTime::now()
@@ -39,11 +45,12 @@ fn file() -> std::path::PathBuf {
 pub fn load_cache(max_age: i64) -> Option<Vec<Entry>> {
     let raw = std::fs::read_to_string(file()).ok()?;
     let cache: Cache = serde_json::from_str(&raw).ok()?;
-    (now() - cache.fetched_at <= max_age && !cache.entries.is_empty()).then_some(cache.entries)
+    (cache.version == CACHE_VERSION && now() - cache.fetched_at <= max_age && !cache.entries.is_empty())
+        .then_some(cache.entries)
 }
 
 fn save_cache(entries: &[Entry]) -> Result<(), String> {
-    let text = serde_json::to_string(&Cache { fetched_at: now(), entries: entries.to_vec() })
+    let text = serde_json::to_string(&Cache { version: CACHE_VERSION, fetched_at: now(), entries: entries.to_vec() })
         .map_err(|e| e.to_string())?;
     if let Some(dir) = file().parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -80,6 +87,7 @@ pub fn parse_page(body: &serde_json::Value) -> Vec<Entry> {
             score: item["score"].as_f64(),
             episodes: item["volumes"].as_i64(),
             image: item["image"].as_str().unwrap_or("").to_owned(),
+            mal_id: item["mal_id"].as_i64(),
         });
     }
     out
@@ -163,7 +171,7 @@ mod tests {
                 {
                     "id": 85829, "name": "Sabaku no Harem (2014)", "path": "Mangás/Séries Mangás/Letra S",
                     "title": "Sabaku no Harem", "title_english": null, "year": 2014, "score": 7.2,
-                    "volumes": 10, "chapters": 41, "image": "https://s4.anilist.co/x.jpg"
+                    "volumes": 10, "chapters": 41, "image": "https://s4.anilist.co/x.jpg", "mal_id": 37755
                 },
                 {
                     "id": 13, "name": "One Piece (1997)", "path": "Mangás/Séries Mangás/Letra O",
@@ -182,6 +190,13 @@ mod tests {
         assert_eq!(entries[0].episodes, Some(10));
         assert_eq!(entries[0].year, Some(2014));
         assert_eq!(entries[0].folder(), "Mangás/Séries Mangás/Letra S/Sabaku no Harem (2014)");
+    }
+
+    #[test]
+    fn id_do_mal_vem_da_api_e_nulo_nao_quebra() {
+        let entries = parse_page(&body());
+        assert_eq!(entries[0].mal_id, Some(37755), "é o id do botão do MyAnimeList");
+        assert_eq!(entries[1].mal_id, None, "série sem id no MAL não inventa um");
     }
 
     #[test]
