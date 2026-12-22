@@ -7506,7 +7506,7 @@ fn ls_cmd(path: String) -> eframe::Result<()> {
     let (_, client) = session_or_exit();
     match client.list(&path) {
         Ok(l) => {
-            for f in l.files.iter().take(200) {
+            for f in l.files.iter() {
                 println!(
                     "{}\t{}\t{}",
                     if f.is_directory { "D" } else { "F" },
