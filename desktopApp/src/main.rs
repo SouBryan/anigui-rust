@@ -3371,6 +3371,7 @@ impl App {
             texture: None,
             cache: std::collections::HashMap::new(),
             pending: std::collections::HashSet::new(),
+            failed: std::collections::HashSet::new(),
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             fit_width: self.settings.reader_fit_width,
@@ -3381,6 +3382,7 @@ impl App {
             ratios: std::collections::HashMap::new(),
             cancel: cancel.clone(),
         });
+        prune_reader_cache(self.reader.as_ref().map(|reader| reader.file.as_path()));
         let tx = self.reader_tx.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
@@ -3436,6 +3438,7 @@ impl App {
             texture: None,
             cache: std::collections::HashMap::new(),
             pending: std::collections::HashSet::new(),
+            failed: std::collections::HashSet::new(),
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             fit_width: self.settings.reader_fit_width,
@@ -3446,6 +3449,7 @@ impl App {
             ratios: std::collections::HashMap::new(),
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
+        prune_reader_cache(self.reader.as_ref().map(|reader| reader.file.as_path()));
         let tx = self.reader_tx.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
@@ -3573,6 +3577,7 @@ impl App {
         if let Some(reader) = self.reader.take() {
             reader.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        prune_reader_cache(None);
     }
 
     fn reader_zoom_by(&mut self, delta: f32) {
@@ -3728,7 +3733,7 @@ impl App {
                 }
             }
         }
-        wanted.retain(|index| !reader.pending.contains(index));
+        wanted.retain(|index| !reader.pending.contains(index) && !reader.failed.contains(index));
         if wanted.is_empty() {
             return;
         }
@@ -6690,6 +6695,40 @@ fn remote_container(client: &anitsu::Client, remote: &str) -> Option<Vec<String>
     }
 }
 
+/// Teto do cache em `data_dir()/leitor/`. Cada capítulo extraído de um contêiner grava ~10 MB, então
+/// sem teto a pasta cresce por meses.
+const READER_CACHE_CEILING: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Arquivo do cache do leitor: caminho, tamanho e quando foi tocado por último.
+struct CacheEntry {
+    path: std::path::PathBuf,
+    size: u64,
+    used: std::time::SystemTime,
+}
+
+/// Quais arquivos saem para o cache caber no teto: os mais antigos primeiro. O capítulo aberto
+/// (`keep`) e os `.part` de download em andamento nunca saem.
+fn cache_victims(entries: &[CacheEntry], ceiling: u64, keep: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut total: u64 = entries.iter().map(|entry| entry.size).sum();
+    if total <= ceiling {
+        return Vec::new();
+    }
+    let mut candidates: Vec<&CacheEntry> = entries
+        .iter()
+        .filter(|entry| entry.path != keep && entry.path.extension().map_or(true, |ext| ext != "part"))
+        .collect();
+    candidates.sort_by_key(|entry| entry.used);
+    let mut victims = Vec::new();
+    for entry in candidates {
+        if total <= ceiling {
+            break;
+        }
+        total = total.saturating_sub(entry.size);
+        victims.push(entry.path.clone());
+    }
+    victims
+}
+
 /// Quantas páginas vizinhas ficam decodificadas em memória (a atual não conta: ela é `texture`).
 const PAGE_CACHE: usize = 5;
 
@@ -6756,6 +6795,8 @@ struct Reader {
     cache: std::collections::HashMap<usize, egui::TextureHandle>,
     /// Páginas com decode em andamento, para não pedir a mesma duas vezes.
     pending: std::collections::HashSet<usize>,
+    /// Páginas que já falharam: sem isto a pré-busca pediria a mesma página quebrada a cada quadro.
+    failed: std::collections::HashSet<usize>,
     /// Ampliação sobre o encaixe (1.0 = encaixada), entre 0,5× e 4×.
     zoom: f32,
     /// Deslocamento do arrasto quando a página está maior que a janela.
@@ -6781,7 +6822,12 @@ struct Reader {
 fn open_contents(id: u64, file: &std::path::Path, start: usize) -> Result<ReaderMsg, String> {
     match chapter::contents(file)? {
         chapter::Contents::Pages(pages) => {
-            let index = start.min(pages.len() - 1);
+            // `contents` só devolve páginas quando há pelo menos uma; o guarda é para o dia em que
+            // alguém mexer lá e o `- 1` virar pânico na thread da UI.
+            let Some(last) = pages.len().checked_sub(1) else {
+                return Err("capítulo sem imagens dentro".to_owned());
+            };
+            let index = start.min(last);
             let image = chapter::decode(&chapter::page(file, &pages[index])?)?;
             Ok(ReaderMsg::Opened { id, pages, index, image })
         }
@@ -6817,6 +6863,7 @@ fn apply_reader_msg(
             }
             reader.pages = pages;
             reader.index = index;
+            reader.failed.clear();
             reader.status = ReaderStatus::Ready;
             reader.cache.clear();
             reader.pending.clear();
@@ -6850,6 +6897,7 @@ fn apply_reader_msg(
         ReaderMsg::Failed { index, error, .. } => {
             if let Some(index) = index {
                 reader.pending.remove(&index);
+                reader.failed.insert(index);
                 if index != reader.index {
                     return false;
                 }
@@ -6875,6 +6923,28 @@ fn trim_reader_cache(reader: &mut Reader) {
             break;
         };
         reader.cache.remove(&farthest);
+    }
+}
+
+/// Mantém `data_dir()/leitor/` abaixo do teto, deixando em paz o capítulo aberto.
+fn prune_reader_cache(keep: Option<&std::path::Path>) {
+    let dir = reader_cache_dir();
+    let Ok(read) = std::fs::read_dir(&dir) else { return };
+    let mut entries = Vec::new();
+    for entry in read.flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        entries.push(CacheEntry {
+            path: entry.path(),
+            size: meta.len(),
+            used: meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+        });
+    }
+    let keep = keep.unwrap_or(std::path::Path::new(""));
+    for path in cache_victims(&entries, READER_CACHE_CEILING, keep) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -8256,6 +8326,61 @@ mod tests {
     }
 
     #[test]
+    fn cache_pruning_removes_the_oldest_first_and_spares_what_is_in_use() {
+        use std::path::{Path, PathBuf};
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        let at = |secs| UNIX_EPOCH + Duration::from_secs(secs);
+        let entries = vec![
+            CacheEntry { path: PathBuf::from("/leitor/a.zip"), size: 40, used: at(1) },
+            CacheEntry { path: PathBuf::from("/leitor/b.zip"), size: 40, used: at(3) },
+            CacheEntry { path: PathBuf::from("/leitor/c.zip"), size: 40, used: at(2) },
+        ];
+        let old = Path::new("/capitulo-aberto.zip");
+
+        // 120 no total com teto 50: saem os dois mais antigos (a e c), sobra o mais novo.
+        assert_eq!(
+            cache_victims(&entries, 50, old),
+            vec![PathBuf::from("/leitor/a.zip"), PathBuf::from("/leitor/c.zip")]
+        );
+        // O capítulo aberto nunca sai, mesmo sendo o mais antigo.
+        assert_eq!(
+            cache_victims(&entries, 50, Path::new("/leitor/a.zip")),
+            vec![PathBuf::from("/leitor/c.zip"), PathBuf::from("/leitor/b.zip")]
+        );
+        // Dentro do teto nada sai.
+        assert!(cache_victims(&entries, 500, old).is_empty());
+        // `.part` é download em andamento: fica, mesmo sendo o mais antigo e o maior.
+        let downloading = vec![
+            CacheEntry { path: PathBuf::from("/leitor/x.zip.part"), size: 999, used: at(0) },
+            CacheEntry { path: PathBuf::from("/leitor/y.zip"), size: 40, used: at(5) },
+        ];
+        assert_eq!(cache_victims(&downloading, 10, old), vec![PathBuf::from("/leitor/y.zip")]);
+    }
+
+    #[test]
+    fn a_page_that_failed_is_not_asked_again() {
+        let mut reader = reader_for_test(9, 4);
+        reader.index = 2;
+        // Vizinha quebrada: não derruba o leitor e não volta para a fila.
+        assert!(!apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Failed { id: 9, index: Some(1), error: "página 1: bytes inválidos".into() },
+            |_, _| None,
+        ));
+        assert!(reader.failed.contains(&1));
+        assert!(matches!(reader.status, ReaderStatus::Loading), "vizinha não muda a tela");
+
+        // A página que está na tela é outra história: aí o leitor mostra o erro.
+        assert!(apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Failed { id: 9, index: Some(2), error: "página 2: bytes inválidos".into() },
+            |_, _| None,
+        ));
+        assert!(matches!(reader.status, ReaderStatus::Failed(_)));
+        assert!(reader.failed.contains(&2));
+    }
+
+    #[test]
     fn progress_roundtrips_and_a_corrupt_file_means_empty() {
         let dir = std::env::temp_dir().join(format!("anigui-progresso-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -8396,6 +8521,7 @@ mod tests {
             texture: None,
             cache: std::collections::HashMap::new(),
             pending: std::collections::HashSet::new(),
+            failed: std::collections::HashSet::new(),
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             fit_width: false,
