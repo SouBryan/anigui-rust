@@ -3736,6 +3736,11 @@ impl App {
         });
     }
 
+    /// Id no MyAnimeList da série que está no player, pela mesma resolução que o presence usa.
+    fn player_mal_id(&self) -> Option<i64> {
+        presence::resolve_media(self.player_remote.as_deref(), &self.player_title, self.catalog.as_deref()).mal_id
+    }
+
     fn update_presence(&mut self) {
         self.presence.set_generic(self.settings.discord_presence_style == "generico");
         if !self.settings.discord_presence {
@@ -3928,6 +3933,12 @@ impl App {
         };
         self.settings.reader_fit_width = fit;
         let _ = settings::save(&self.settings);
+    }
+
+    /// Id no MyAnimeList da série que está aberta no leitor, achada pela pasta do arquivo.
+    fn reader_mal_id(&self) -> Option<i64> {
+        let remote = &self.reader.as_ref()?.remote;
+        manga::series_for(self.mangas.as_deref().unwrap_or(&[]), remote)?.mal_id
     }
 
     fn reader_cycle_mode(&mut self) {
@@ -4124,12 +4135,23 @@ impl App {
             "Modo de leitura: LTR ocidental, RTL mangá, WEB coluna contínua",
         )
         .clicked();
+        // A série aberta pode ter par no MyAnimeList; sem id, o botão não aparece.
+        let mal_id = self.reader_mal_id();
+        let mal_rect = Rect::from_min_size(pos2(mode_rect.left() - 52.0, bar.center().y - 12.0), vec2(44.0, 24.0));
+        let mal_clicked = mal_id.is_some()
+            && reader_pill(ui, p, mal_rect, ui.scope_id().with("reader-mal"), "MAL", false, "Abrir no MyAnimeList")
+                .clicked();
 
         let body = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
         if view.mode.is_webtoon() {
             self.reader_webtoon(ui, p, body, &view);
         } else {
             self.reader_paged(ui, p, body, &view);
+        }
+        if mal_clicked && let Some(id) = mal_id {
+            if let Err(e) = auth::open_url(&mal_url(true, id)) {
+                self.player_error = Some(format!("abrir no MyAnimeList: {e}"));
+            }
         }
         if mode_clicked {
             self.reader_cycle_mode();
@@ -5101,13 +5123,22 @@ impl App {
                 vec2(video.width(), 92.0_f32.min(video.height() * 0.45)),
             );
             vgradient(p, top, Color32::from_black_alpha(170), Color32::TRANSPARENT);
-            text(
-                p,
-                pos2(video.left() + 20.0, video.top() + 16.0),
-                &truncate(&self.player_title, 80),
-                font(16.0, 600),
-                WHITE(),
+            let title = truncate(&self.player_title, 80);
+            text(p, pos2(video.left() + 20.0, video.top() + 16.0), &title, font(16.0, 600), WHITE());
+            // Botão do MyAnimeList ao lado do título: sem par no MAL, não aparece.
+            let mal_id = self.player_mal_id();
+            let mal_rect = Rect::from_min_size(
+                pos2(video.left() + 32.0 + text_width_p(p, &title, font(16.0, 600)), video.top() + 12.0),
+                vec2(44.0, 24.0),
             );
+            let mal_clicked = mal_id.is_some()
+                && reader_pill(ui, p, mal_rect, ui.scope_id().with("player-mal"), "MAL", false, "Abrir no MyAnimeList")
+                    .clicked();
+            if mal_clicked && let Some(id) = mal_id {
+                if let Err(e) = auth::open_url(&mal_url(false, id)) {
+                    self.player_error = Some(format!("abrir no MyAnimeList: {e}"));
+                }
+            }
             if let Some(e) = &err {
                 let msg = truncate(e, 90);
                 let tw = text_width_p(p, &msg, font(12.0, 500));
@@ -6950,6 +6981,12 @@ fn sibling_chapter(
     Ok(None)
 }
 
+/// Link do MyAnimeList do botão do cabeçalho. `manga` separa as duas seções do site.
+fn mal_url(manga: bool, id: i64) -> String {
+    let kind = if manga { "manga" } else { "anime" };
+    format!("https://myanimelist.net/{kind}/{id}")
+}
+
 /// Próximo capítulo depois de `current`, em ordem natural. Só nome que abre no leitor entra na conta.
 fn next_chapter<'a>(names: impl Iterator<Item = &'a str>, current: &str) -> Option<String> {
     let mut chapters: Vec<&str> = names.filter(|name| chapter::is_chapter(name)).collect();
@@ -7636,14 +7673,19 @@ fn value_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
 }
 
 fn display_name(session: &Value) -> String {
+    // `global_name` primeiro: no Discord atual é o nome de exibição. `full_name`/`name` do Supabase
+    // guardam o @ (handle) e o handle com o `#0000` antigo, que o Discord aposentou em 2023.
     for path in [
+        &["user", "user_metadata", "custom_claims", "global_name"][..],
+        &["user", "identities", "0", "identity_data", "custom_claims", "global_name"][..],
+        &["user", "user_metadata", "preferred_username"][..],
         &["user", "user_metadata", "full_name"][..],
         &["user", "user_metadata", "name"][..],
-        &["user", "user_metadata", "preferred_username"][..],
-        &["user", "user_metadata", "custom_claims", "global_name"][..],
         &["user", "email"][..],
     ] {
         if let Some(v) = value_at(session, path) {
+            // Sessão antiga pode trazer `nome#0000`: o discriminador não faz parte do nome.
+            let v = v.split('#').next().unwrap_or(v).trim();
             if !v.is_empty() {
                 return v.to_owned();
             }
@@ -8830,6 +8872,37 @@ mod tests {
         assert!(progress::load_from(&path).is_none());
         assert!(progress::load_from(&dir.join("nao-existe.json")).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nome_no_cabecalho_e_o_de_exibicao_nao_o_arroba() {
+        // Sessão real de Discord: `full_name`/`name` trazem o @ e o `#0000` aposentado.
+        let session = serde_json::json!({
+            "user": {
+                "email": "pessoa@exemplo.com",
+                "user_metadata": {
+                    "full_name": "soubryan",
+                    "name": "soubryan#0",
+                    "custom_claims": { "global_name": "Bryan_" }
+                }
+            }
+        });
+        assert_eq!(display_name(&session), "Bryan_");
+
+        // Sessão sem `global_name` (conta antiga): cai no @, já sem o discriminador.
+        let velha = serde_json::json!({
+            "user": { "user_metadata": { "full_name": "soubryan", "name": "soubryan#0000" } }
+        });
+        assert_eq!(display_name(&velha), "soubryan");
+
+        // Sem nada de nome, nem o e-mail vazio viram um cartão em branco.
+        assert_eq!(display_name(&serde_json::json!({})), "Conta");
+    }
+
+    #[test]
+    fn mal_url_points_at_the_right_section_of_the_site() {
+        assert_eq!(mal_url(false, 1519), "https://myanimelist.net/anime/1519");
+        assert_eq!(mal_url(true, 37755), "https://myanimelist.net/manga/37755");
     }
 
     #[test]

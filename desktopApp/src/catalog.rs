@@ -22,6 +22,10 @@ pub struct Entry {
     pub score: Option<f64>,
     pub episodes: Option<i64>,
     pub image: String,
+    /// Id no MyAnimeList (vem dentro do blob `jikan` do worker). Serve ao botão "abrir no
+    /// MyAnimeList"; série sem par no MAL fica com `None`.
+    #[serde(default)]
+    pub mal_id: Option<i64>,
 }
 
 impl Entry {
@@ -37,9 +41,15 @@ impl Entry {
 
 #[derive(Serialize, Deserialize)]
 struct Cache {
+    /// Versão do formato gravado: cache de formato antigo é ignorado, não lido pela metade.
+    #[serde(default)]
+    version: u32,
     fetched_at: i64,
     entries: Vec<Entry>,
 }
+
+/// Sobe quando o `Entry` ganha campo que só o servidor fornece (foi o caso do `mal_id`).
+const CACHE_VERSION: u32 = 2;
 
 fn now() -> i64 {
     SystemTime::now()
@@ -60,11 +70,12 @@ fn http() -> Result<reqwest::blocking::Client, String> {
 pub fn load_cache(max_age: i64) -> Option<Vec<Entry>> {
     let raw = std::fs::read_to_string(file()).ok()?;
     let cache: Cache = serde_json::from_str(&raw).ok()?;
-    (now() - cache.fetched_at <= max_age && !cache.entries.is_empty()).then_some(cache.entries)
+    (cache.version == CACHE_VERSION && now() - cache.fetched_at <= max_age && !cache.entries.is_empty())
+        .then_some(cache.entries)
 }
 
 fn save_cache(entries: &[Entry]) -> Result<(), String> {
-    let text = serde_json::to_string(&Cache { fetched_at: now(), entries: entries.to_vec() })
+    let text = serde_json::to_string(&Cache { version: CACHE_VERSION, fetched_at: now(), entries: entries.to_vec() })
         .map_err(|e| e.to_string())?;
     if let Some(dir) = file().parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -130,6 +141,7 @@ pub fn fetch(report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String>
                 score: jikan["score"].as_f64(),
                 episodes: jikan["episodes"].as_i64(),
                 image,
+                mal_id: jikan["mal_id"].as_i64(),
             });
         }
         report(out.len(), total.max(out.len()));

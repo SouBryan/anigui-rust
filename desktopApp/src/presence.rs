@@ -10,6 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Key do asset em Rich Presence > Art Assets no Developer Portal.
 const LARGE_IMAGE: &str = "anigui_512x512";
+/// Asset do MyAnimeList subido no mesmo Developer Portal, usado no estilo `generico`.
+const MAL_IMAGE: &str = "myanimelist_3840x3840";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IdleArea {
@@ -55,6 +57,8 @@ pub struct MediaInfo {
     pub title: String,
     pub episode: Option<String>,
     pub cover: Option<String>,
+    /// Id no MyAnimeList da série resolvida (para o botão "abrir no MyAnimeList").
+    pub mal_id: Option<i64>,
 }
 
 pub struct Presence {
@@ -175,6 +179,7 @@ pub fn resolve_media(
         title: if cleaned.is_empty() { fallback_title.to_owned() } else { cleaned },
         episode,
         cover: None,
+        mal_id: None,
     }
 }
 
@@ -195,7 +200,7 @@ fn info_from_entry(entry: &crate::catalog::Entry, episode: Option<String>) -> Me
         entry.title.trim().to_owned()
     };
     let cover = (!entry.image.trim().is_empty()).then(|| entry.image.trim().to_owned());
-    MediaInfo { title, episode, cover }
+    MediaInfo { title, episode, cover, mal_id: entry.mal_id }
 }
 
 fn strip_brackets_and_ext(raw: &str) -> String {
@@ -335,26 +340,27 @@ fn reading_lines(title: &str, series: Option<&str>, page: usize, pages: usize) -
     (details, state)
 }
 
-/// Cartão com a capa e, no estilo do AniGUI, o logo como selo (`small_image`). No estilo genérico o
-/// selo sai: o cartão fica igual ao de um serviço de streaming.
+/// Cartão com a capa e o selo da marca no canto (`small_image`): o logo do AniGUI no estilo `app`, o
+/// do MyAnimeList no `generico`. Sem capa, o logo grande é o próprio selo.
 fn cover_assets(cover: Option<&str>, text: &str, generic: bool) -> Assets {
+    let logo = if generic { (MAL_IMAGE, "MyAnimeList") } else { (LARGE_IMAGE, "AniGUI") };
     match cover {
-        Some(url) if generic => Assets::new().large_image(url, Some(text)),
-        Some(url) => Assets::new().large_image(url, Some(text)).small_image(LARGE_IMAGE, Some("AniGUI")),
-        None => Assets::new().large_image(LARGE_IMAGE, Some("AniGUI")),
+        Some(url) => Assets::new().large_image(url, Some(text)).small_image(logo.0, Some(logo.1)),
+        None => Assets::new().large_image(logo.0, Some(logo.1)),
     }
 }
 
 fn activity(state: &State, idle_since: i64, generic: bool) -> Activity {
-    let default_assets = Assets::new().large_image(LARGE_IMAGE, Some("AniGUI"));
+    let logo = if generic { (MAL_IMAGE, "MyAnimeList") } else { (LARGE_IMAGE, "AniGUI") };
+    let default_assets = Assets::new().large_image(logo.0, Some(logo.1));
     match state {
         State::Disabled => Activity::new(),
         State::Idle(area) => {
             let details = match area {
-                IdleArea::Acervo => "Navegando no acervo",
+                IdleArea::Acervo => "Navegando nos animes",
                 IdleArea::Catalogo => "Navegando no catálogo",
-                IdleArea::Mangas => "Navegando no catálogo de mangá",
-                IdleArea::Busca => "Buscando no acervo",
+                IdleArea::Mangas => "Navegando nos mangás",
+                IdleArea::Busca => "Procurando animes",
                 IdleArea::Playlist => "Navegando nas playlists",
             };
             Activity::new()
@@ -411,6 +417,8 @@ fn run(rx: Receiver<State>, generic: Arc<AtomicBool>) {
         return;
     }
     let mut client: Option<Client<discordipc::InnerClient>> = None;
+    // Application com que a conexão viva está identificada: o estilo pode trocar de id.
+    let mut connected: Option<String> = None;
     let mut pending: Option<State> = Some(State::Idle(IdleArea::Acervo));
     let mut idle_since = now();
     let mut last_sent: Option<State> = None;
@@ -431,17 +439,33 @@ fn run(rx: Receiver<State>, generic: Arc<AtomicBool>) {
                 let _ = c.send_and_wait(Packet::new_activity(None, None));
                 let _ = c.disconnect();
             }
+            connected = None;
             pending = None;
             last_sent = Some(state);
             continue;
+        }
+        // O estilo escolhe a Application: `generico` usa a id própria (nome e ícone dela no cartão),
+        // caindo na do AniGUI quando a config não traz uma.
+        let style = generic.load(Ordering::Relaxed);
+        let wanted = if style { crate::config::discord_client_id_generic() } else { id.as_str() };
+        if client.is_some() && connected.as_deref() != Some(wanted) {
+            if let Some(c) = client.take() {
+                let _ = c.send_and_wait(Packet::new_activity(None, None));
+                let _ = c.disconnect();
+            }
+            connected = None;
+            last_sent = None;
         }
         if client.is_none() {
             if Instant::now() < retry_at {
                 continue;
             }
-            let c = Client::new_simple(id.clone());
+            let c = Client::new_simple(wanted.to_owned());
             match c.connect_and_wait().map(|p| p.filter()) {
-                Ok(Ok(_)) => client = Some(c),
+                Ok(Ok(_)) => {
+                    client = Some(c);
+                    connected = Some(wanted.to_owned());
+                }
                 _ => {
                     retry_at = Instant::now() + Duration::from_secs(20);
                     continue;
@@ -452,7 +476,6 @@ fn run(rx: Receiver<State>, generic: Arc<AtomicBool>) {
         if matches!(state, State::Idle(_)) && last_sent.as_ref().is_some_and(|l| !matches!(l, State::Idle(_))) {
             idle_since = now();
         }
-        let style = generic.load(Ordering::Relaxed);
         let packet = Packet::new_activity(Some(&activity(&state, idle_since, style)), None);
         match c.send_and_wait(packet) {
             Ok(_) => {
@@ -487,6 +510,7 @@ mod tests {
             score: Some(7.5),
             episodes: Some(49),
             image: "https://cdn.myanimelist.net/images/anime/1/1.jpg".into(),
+            mal_id: Some(1519),
         }];
         let info = resolve_media(
             Some("Animes/Letra F/Futari wa Pretty Cure/[Aenianos]_Futari_wa_Pretty_Cure_01_[960x720][290930D1].mkv"),
@@ -495,6 +519,8 @@ mod tests {
         );
         assert_eq!(info.title, "Futari wa Precure");
         assert_eq!(info.episode.as_deref(), Some("Episódio 01"));
+        // O botão "abrir no MyAnimeList" do cabeçalho usa este id: sem ele, o botão não aparece.
+        assert_eq!(info.mal_id, Some(1519));
         assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/1/1.jpg"));
     }
 

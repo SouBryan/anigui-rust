@@ -14,6 +14,10 @@ pub struct ClientConfig {
     /// Application ID do Discord Developer Portal (Rich Presence); vazio desliga.
     #[serde(default)]
     pub discord_client_id: String,
+    /// Application usada no estilo genérico do presence (nome e ícone próprios, ex.: MyAnimeList).
+    /// Vazio cai na `discord_client_id`.
+    #[serde(default, rename = "discordClientIdGenerico")]
+    pub discord_client_id_generic: String,
 }
 
 static CONFIG: OnceLock<ClientConfig> = OnceLock::new();
@@ -43,6 +47,13 @@ pub fn supabase_url() -> &'static str {
 
 pub fn discord_client_id() -> &'static str {
     get().discord_client_id.trim()
+}
+
+/// Id do estilo genérico; sem um configurado, o cartão continua saindo pela Application do AniGUI
+/// (só o ícone muda).
+pub fn discord_client_id_generic() -> &'static str {
+    let generic = get().discord_client_id_generic.trim();
+    if generic.is_empty() { discord_client_id() } else { generic }
 }
 
 #[cfg(test)]
