@@ -124,10 +124,10 @@ pub fn fetch(report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String>
     Ok(out)
 }
 
-/// Capa da série a que um arquivo remoto pertence. Serve ao Rich Presence: lendo
-/// `Mangás/Séries Mangás/Letra A/Abara (2005)/Abara Vol 01.rar`, a capa é a da pasta `Abara (2005)`.
-/// Escolhe a pasta mais funda que casa, para não pegar a capa de um título cujo nome é prefixo de outro.
-pub fn cover_for(entries: &[Entry], remote: &str) -> Option<String> {
+/// Série a que um arquivo remoto pertence. Serve ao Rich Presence: lendo
+/// `Mangás/Séries Mangás/Letra A/Abara (2005)/Abara Vol 01.rar`, a série é a pasta `Abara (2005)`.
+/// Escolhe a pasta mais funda que casa, para não pegar a série cujo nome é prefixo de outra.
+pub fn series_for<'a>(entries: &'a [Entry], remote: &str) -> Option<&'a Entry> {
     let mut best: Option<&Entry> = None;
     for entry in entries {
         let folder = entry.folder();
@@ -138,7 +138,12 @@ pub fn cover_for(entries: &[Entry], remote: &str) -> Option<String> {
             best = Some(entry);
         }
     }
-    best.map(|e| e.image.clone()).filter(|image| !image.is_empty())
+    best
+}
+
+/// Capa da série a que um arquivo remoto pertence (vazia no catálogo conta como sem capa).
+pub fn cover_for(entries: &[Entry], remote: &str) -> Option<String> {
+    series_for(entries, remote).map(|entry| entry.image.clone()).filter(|image| !image.is_empty())
 }
 
 /// Quantos volumes a pasta aberta tem de fato, quando ela fica devendo ao catálogo:
@@ -214,23 +219,30 @@ mod tests {
     }
 
     #[test]
-    fn capa_do_arquivo_aberto_vem_da_pasta_de_titulo() {
+    fn serie_do_arquivo_aberto_vem_da_pasta_de_titulo() {
         let entries = entradas();
         let remote = "Mangás/Séries Mangás/Letra S/Sabaku no Harem (2014)/Sabaku no Harem Vol 01.rar";
-        assert_eq!(cover_for(&entries, remote), Some("https://s4.anilist.co/x.jpg".to_owned()));
-        // Arquivo fora de qualquer pasta do catálogo não tem capa.
-        assert_eq!(cover_for(&entries, "Mangás/Séries Mangás/Letra Z/Outro (2001)/a.rar"), None);
-        // Série sem capa no catálogo também não inventa uma.
+        let serie = series_for(&entries, remote).expect("devia achar a série");
+        assert_eq!(serie.title, "Sabaku no Harem", "é o nome que vai para o presence");
+        assert_eq!(serie.image, "https://s4.anilist.co/x.jpg");
+        // Arquivo fora de qualquer pasta do catálogo não tem série.
+        assert!(series_for(&entries, "Mangás/Séries Mangás/Letra Z/Outro (2001)/a.rar").is_none());
+        // Série sem capa no catálogo ainda é achada: o nome aparece, só a capa fica de fora.
         let sem_capa = "Mangás/Séries Mangás/Letra O/One Piece (1997)/One Piece Vol 01.cbz";
+        assert_eq!(series_for(&entries, sem_capa).map(|entry| entry.title.as_str()), Some("One Piece"));
         assert_eq!(cover_for(&entries, sem_capa), None);
     }
 
     #[test]
-    fn capa_pega_a_pasta_mais_funda() {
+    fn serie_pega_a_pasta_mais_funda() {
         let curta = Entry { id: -1, name: "Abara (2005)".into(), path: "Mangás/A".into(), image: "curta".into(), ..Entry::default() };
         let funda = Entry { id: -2, name: "Chrono".into(), path: "Mangás/A/Abara (2005)".into(), image: "funda".into(), ..Entry::default() };
         let entries = vec![curta, funda];
         assert_eq!(cover_for(&entries, "Mangás/A/Abara (2005)/Chrono/01.rar"), Some("funda".to_owned()));
+        assert_eq!(
+            series_for(&entries, "Mangás/A/Abara (2005)/Chrono/01.rar").map(|entry| entry.name.clone()),
+            Some("Chrono".to_owned())
+        );
     }
 
     #[test]

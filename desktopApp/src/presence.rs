@@ -33,9 +33,16 @@ pub enum State {
         audio: bool,
     },
     Reading {
+        /// Nome do arquivo aberto (`Capitulo 32.cbz`): o "capítulo" na segunda linha.
         title: String,
+        /// Título da série no catálogo de mangá. `None` quando a pasta não está no catálogo, e aí o
+        /// nome do arquivo é tudo o que se tem para mostrar.
+        series: Option<String>,
         page: usize,
         pages: usize,
+        /// Quando o capítulo foi aberto: dá ao Discord um "há quanto tempo" estável, em vez de ele
+        /// reiniciar o relógio a cada página virada (a página muda o estado, e o estado muda a activity).
+        start: i64,
         /// Capa da série, vinda do catálogo de mangá. `None` quando o título não está no catálogo.
         cover: Option<String>,
     },
@@ -301,6 +308,19 @@ fn clip(s: &str) -> String {
     out
 }
 
+/// As duas linhas do presence de leitura: em cima a série (ou o nome do arquivo, sem catálogo) e
+/// embaixo o capítulo com a página. A contagem de páginas sozinha já foi a linha de baixo inteira;
+/// com o catálogo na mão vale mais dizer qual capítulo está aberto.
+fn reading_lines(title: &str, series: Option<&str>, page: usize, pages: usize) -> (String, String) {
+    let details = clip(series.unwrap_or(title));
+    let pages_text = if pages > 0 { format!("Página {} de {}", page + 1, pages) } else { "Abrindo...".to_owned() };
+    let state = match series {
+        Some(_) => clip(&format!("{title} · {pages_text}")),
+        None => clip(&pages_text),
+    };
+    (details, state)
+}
+
 fn activity(state: &State, idle_since: i64) -> Activity {
     let default_assets = Assets::new().large_image(LARGE_IMAGE, Some("AniGUI"));
     match state {
@@ -348,15 +368,19 @@ fn activity(state: &State, idle_since: i64) -> Activity {
             }
             a
         }
-        State::Reading { title, page, pages, cover } => {
+        State::Reading { title, series, page, pages, start, cover } => {
+            let (details, state) = reading_lines(title, series.as_deref(), *page, *pages);
             let assets = match cover {
                 Some(url) => Assets::new()
-                    .large_image(url, Some(&clip(title)))
+                    .large_image(url, Some(&details))
                     .small_image(LARGE_IMAGE, Some("AniGUI")),
                 None => default_assets,
             };
-            let state = if *pages > 0 { format!("Página {} de {}", page + 1, pages) } else { "Abrindo...".into() };
-            Activity::new().details(clip(title)).state(state).assets(assets)
+            Activity::new()
+                .details(details)
+                .state(state)
+                .assets(assets)
+                .timestamps(Timestamps::new().start(*start))
         }
     }
 }
@@ -511,5 +535,24 @@ mod tests {
         assert_eq!(extract_episode("Anime Ep 15.mp4").as_deref(), Some("Episódio 15"));
         assert_eq!(extract_episode("Anime S02E03v2.mkv").as_deref(), Some("Episódio 03"));
         assert_eq!(extract_episode("Kimi no Na wa [BD 1080p].mkv"), None);
+    }
+
+    #[test]
+    fn leitura_mostra_a_serie_em_cima_e_o_capitulo_embaixo() {
+        // Caso real: arquivo `Capitulo 32.cbz` dentro de `5-toubun no Hanayome (2017)`.
+        assert_eq!(
+            reading_lines("Capitulo 32.cbz", Some("5-toubun no Hanayome"), 7, 20),
+            ("5-toubun no Hanayome".to_owned(), "Capitulo 32.cbz · Página 8 de 20".to_owned())
+        );
+        // Sem catálogo sobra o nome do arquivo, e aí repetir ele embaixo seria à toa.
+        assert_eq!(
+            reading_lines("Capitulo 32.cbz", None, 7, 20),
+            ("Capitulo 32.cbz".to_owned(), "Página 8 de 20".to_owned())
+        );
+        // Página que ainda não carregou não inventa contagem.
+        assert_eq!(
+            reading_lines("Vol 01.cbz", Some("Abara"), 0, 0),
+            ("Abara".to_owned(), "Vol 01.cbz · Abrindo...".to_owned())
+        );
     }
 }
