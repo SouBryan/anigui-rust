@@ -104,6 +104,20 @@ impl From<std::io::Error> for Error {
     }
 }
 
+/// Tentativas de um `GET` com `Range` antes de desistir. Desistir custa caro: quem chamou cai no
+/// download do arquivo inteiro.
+const RANGE_ATTEMPTS: u32 = 3;
+
+/// Teto de espera por `retry-after` (o servidor pede 30–47 s quando se acelera).
+const MAX_RETRY_WAIT: u64 = 45;
+
+/// Espera antes de repetir um `GET` que levou `429`/`5xx`: o `retry-after` manda, preso no teto; sem
+/// cabeçalho, espera crescente (1 s, 2 s, 4 s…).
+fn retry_wait(header: Option<&str>, attempt: u32) -> u64 {
+    let asked = header.and_then(|value| value.trim().parse::<u64>().ok());
+    asked.unwrap_or(1u64 << (attempt.saturating_sub(1)).min(5)).min(MAX_RETRY_WAIT)
+}
+
 /// Resultado de um probe de tamanho via `GET Range: bytes=0-0`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Probe {
@@ -166,14 +180,7 @@ impl Client {
 
     /// Tamanho sem baixar o arquivo. `HEAD` não funciona; usa `Range: bytes=0-0`.
     pub fn probe(&self, path: &str) -> Result<Probe, Error> {
-        let url = format!("{}/api/download", self.base);
-        let resp = self
-            .http
-            .get(url)
-            .query(&[("path", path)])
-            .header(reqwest::header::COOKIE, &self.cookie)
-            .header(reqwest::header::RANGE, "bytes=0-0")
-            .send()?;
+        let resp = self.range_get(path, "0-0")?;
         let status = resp.status();
         if !status.is_success() {
             return Err(status_error(resp));
@@ -191,14 +198,7 @@ impl Client {
     /// Bytes de `start..=end` do arquivo remoto. É o que permite listar e extrair um capítulo de
     /// dentro de um contêiner de centenas de MB sem baixar o arquivo inteiro.
     pub fn range(&self, path: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
-        let url = format!("{}/api/download", self.base);
-        let resp = self
-            .http
-            .get(url)
-            .query(&[("path", path)])
-            .header(reqwest::header::COOKIE, &self.cookie)
-            .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
-            .send()?;
+        let resp = self.range_get(path, &format!("{start}-{end}"))?;
         let status = resp.status();
         if !status.is_success() {
             return Err(status_error(resp));
@@ -207,6 +207,32 @@ impl Client {
             return Err(Error::RangeIgnored);
         }
         Ok(resp.bytes()?.to_vec())
+    }
+
+    /// `GET` no endpoint de download com `Range`, repetindo quando o servidor pede (`429`/`5xx`) e
+    /// respeitando o `retry-after`. É o caminho do leitor remoto: desistir aqui custa baixar o
+    /// arquivo inteiro, então esperar 30 s sai barato.
+    fn range_get(&self, path: &str, spec: &str) -> Result<reqwest::blocking::Response, Error> {
+        let url = format!("{}/api/download", self.base);
+        for attempt in 1..=RANGE_ATTEMPTS {
+            let resp = self
+                .http
+                .get(&url)
+                .query(&[("path", path)])
+                .header(reqwest::header::COOKIE, &self.cookie)
+                .header(reqwest::header::RANGE, format!("bytes={spec}"))
+                .send()?;
+            let status = resp.status();
+            if status.as_u16() != 429 && !status.is_server_error() {
+                return Ok(resp);
+            }
+            if attempt == RANGE_ATTEMPTS {
+                return Err(status_error(resp));
+            }
+            let asked = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok());
+            std::thread::sleep(Duration::from_secs(retry_wait(asked, attempt)));
+        }
+        Err(Error::Body("range sem resposta".to_owned()))
     }
 
     /// Baixa para `dest` com `.part` e retomada sequencial. Sem hash: só tamanho.
@@ -669,6 +695,14 @@ mod tests {
     }
 
     #[test]
+    fn retry_waits_follow_the_server_and_the_ceiling() {
+        assert_eq!(retry_wait(Some("30"), 1), 30, "obedece o retry-after do servidor");
+        assert_eq!(retry_wait(Some("600"), 1), MAX_RETRY_WAIT, "presa no teto");
+        assert_eq!(retry_wait(Some("0"), 1), 0, "zero é zero (usado nos testes)");
+        assert_eq!(retry_wait(Some("lixo"), 2), 2, "cabeçalho inválido cai no crescimento");
+        assert_eq!(retry_wait(None, 3), 4);
+    }
+
     fn parses_content_range() {
         assert_eq!(parse_content_range("bytes 0-0/52921308"), Some(52_921_308));
         assert_eq!(parse_content_range("bytes 52921307-52921307/52921308"), Some(52_921_308));
