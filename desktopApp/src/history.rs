@@ -8,6 +8,8 @@ pub enum Spot {
     Folder(String),
     Playlist(u64),
     Catalog,
+    /// Catálogo de mangá (API própria), separado do catálogo de anime.
+    Mangas,
     /// Guarda a consulta daquela busca, para restaurar a mesma página.
     Search(String),
 }

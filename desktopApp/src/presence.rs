@@ -13,6 +13,8 @@ const LARGE_IMAGE: &str = "anigui_512x512";
 pub enum IdleArea {
     Acervo,
     Catalogo,
+    /// Catálogo de mangá, servido pela API própria.
+    Mangas,
     Busca,
     Playlist,
 }
@@ -305,6 +307,7 @@ fn activity(state: &State, idle_since: i64) -> Activity {
             let details = match area {
                 IdleArea::Acervo => "Navegando no acervo",
                 IdleArea::Catalogo => "Navegando no catálogo",
+                IdleArea::Mangas => "Navegando no catálogo de mangá",
                 IdleArea::Busca => "Buscando no acervo",
                 IdleArea::Playlist => "Navegando nas playlists",
             };

@@ -13,6 +13,7 @@ mod downloads;
 mod external;
 mod history;
 mod icons;
+mod manga;
 mod media;
 mod player;
 mod presence;
@@ -74,6 +75,9 @@ enum Msg {
     CatalogProgress(usize, usize),
     CatalogReady(Vec<catalog::Entry>),
     CatalogFailed(String),
+    MangaProgress(usize, usize),
+    MangaReady(Vec<catalog::Entry>),
+    MangaFailed(String),
     FolderPlan {
         name: String,
         dirs_only: bool,
@@ -122,6 +126,12 @@ struct App {
     catalog_error: Option<String>,
     catalog_rx: Option<Receiver<Msg>>,
     catalog_letter: Option<char>,
+    mangas_mode: bool,
+    mangas: Option<Vec<catalog::Entry>>,
+    mangas_progress: Option<(usize, usize)>,
+    mangas_error: Option<String>,
+    mangas_rx: Option<Receiver<Msg>>,
+    mangas_letter: Option<char>,
     covers: CoverCache<egui::TextureHandle>,
     cover_failed: HashSet<i64>,
     cover_tx: std::sync::mpsc::Sender<(i64, Option<Vec<u8>>)>,
@@ -255,6 +265,12 @@ impl App {
             catalog_error: None,
             catalog_rx: None,
             catalog_letter: None,
+            mangas_mode: false,
+            mangas: if demo { None } else { manga::load_cache(manga::CACHE_SECS) },
+            mangas_progress: None,
+            mangas_error: None,
+            mangas_rx: None,
+            mangas_letter: None,
             covers: CoverCache::new(COVER_BUDGET),
             cover_failed: HashSet::new(),
             cover_tx,
@@ -372,6 +388,15 @@ impl App {
                 app.active_playlist = None;
                 app.load_catalog(&cc.egui_ctx);
             }
+            Ok("mangas") => {
+                app.mangas_mode = true;
+                app.catalog_mode = false;
+                app.active_playlist = None;
+                if let Ok(q) = std::env::var("ANIGUI_SHOT_QUERY") {
+                    app.query = q;
+                }
+                app.load_mangas(&cc.egui_ctx);
+            }
             Ok("playlist") => {
                 app.catalog_mode = false;
                 app.active_playlist = app.playlists.playlists.first().map(|p| p.id);
@@ -394,6 +419,7 @@ impl App {
             Some(id) => Spot::Playlist(id),
             None if app.search_page => Spot::Search(app.query.trim().to_owned()),
             None if app.catalog_mode => Spot::Catalog,
+            None if app.mangas_mode => Spot::Mangas,
             None => Spot::Folder(String::new()),
         });
         app
@@ -593,6 +619,68 @@ impl App {
         }
     }
 
+    /// Carrega o catálogo de mangá da API própria. O cache já foi tentado no `new`.
+    fn load_mangas(&mut self, ctx: &egui::Context) {
+        if self.mangas.is_some() || self.mangas_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.mangas_rx = Some(rx);
+        self.mangas_progress = Some((0, 0));
+        self.mangas_error = None;
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let mut report = |done: usize, total: usize| {
+                let _ = tx.send(Msg::MangaProgress(done, total));
+                ctx.request_repaint();
+            };
+            let msg = match manga::fetch(&mut report) {
+                Ok(entries) => Msg::MangaReady(entries),
+                Err(e) => Msg::MangaFailed(e),
+            };
+            let _ = tx.send(msg);
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_mangas(&mut self, _ctx: &egui::Context) {
+        let Some(rx) = self.mangas_rx.take() else { return };
+        loop {
+            match rx.try_recv() {
+                Ok(Msg::MangaProgress(done, total)) => self.mangas_progress = Some((done, total)),
+                Ok(msg @ Msg::MangaReady(_)) | Ok(msg @ Msg::MangaFailed(_)) => {
+                    self.apply_mangas(msg);
+                    return;
+                }
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => {
+                    self.mangas_rx = Some(rx);
+                    return;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.mangas_progress = None;
+                    self.mangas_error = Some("catálogo de mangá interrompido".to_owned());
+                    return;
+                }
+            }
+        }
+    }
+
+    fn apply_mangas(&mut self, msg: Msg) {
+        match msg {
+            Msg::MangaReady(entries) => {
+                self.mangas = Some(entries);
+                self.mangas_progress = None;
+                self.mangas_error = None;
+            }
+            Msg::MangaFailed(e) => {
+                self.mangas_progress = None;
+                self.mangas_error = Some(e);
+            }
+            _ => {}
+        }
+    }
+
     /// Cobre a busca: com catálogo em memória a filtragem é exata e local.
     fn search_hits_now(&self) -> Vec<catalog::Entry> {
         let Some(entries) = &self.catalog else { return Vec::new() };
@@ -606,6 +694,7 @@ impl App {
         self.search_page = true;
         self.active_playlist = None;
         self.catalog_mode = false;
+        self.mangas_mode = false;
         self.scroll = 0.0;
         self.history.push(Spot::Search(self.query.trim().to_owned()));
         // Se o popover já buscou esta consulta, não repete a chamada.
@@ -716,6 +805,7 @@ impl App {
     fn toggle_catalog(&mut self, ctx: &egui::Context) {
         self.catalog_mode = !self.catalog_mode;
         self.settings.catalog = self.catalog_mode;
+        self.mangas_mode = false;
         self.search_page = false;
         self.active_playlist = None;
         self.scroll = 0.0;
@@ -725,6 +815,22 @@ impl App {
             self.load_catalog(ctx);
         } else {
             // Volta para a pasta que estava aberta; a listagem dela continua na tela.
+            self.history.push(Spot::Folder(self.path.clone()));
+        }
+    }
+
+    fn toggle_mangas(&mut self, ctx: &egui::Context) {
+        self.mangas_mode = !self.mangas_mode;
+        self.catalog_mode = false;
+        self.settings.catalog = false;
+        self.search_page = false;
+        self.active_playlist = None;
+        self.scroll = 0.0;
+        let _ = settings::save(&self.settings);
+        if self.mangas_mode {
+            self.history.push(Spot::Mangas);
+            self.load_mangas(ctx);
+        } else {
             self.history.push(Spot::Folder(self.path.clone()));
         }
     }
@@ -1308,10 +1414,20 @@ impl App {
             }
             Spot::Catalog => {
                 self.catalog_mode = true;
+                self.mangas_mode = false;
                 self.search_page = false;
                 self.active_playlist = None;
                 self.scroll = 0.0;
                 self.load_catalog(ctx);
+                true
+            }
+            Spot::Mangas => {
+                self.mangas_mode = true;
+                self.catalog_mode = false;
+                self.search_page = false;
+                self.active_playlist = None;
+                self.scroll = 0.0;
+                self.load_mangas(ctx);
                 true
             }
             Spot::Search(query) => {
@@ -1543,6 +1659,16 @@ impl App {
             Msg::CatalogFailed(e) => {
                 self.catalog_progress = None;
                 self.catalog_error = Some(e);
+            }
+            Msg::MangaProgress(done, total) => self.mangas_progress = Some((done, total)),
+            Msg::MangaReady(entries) => {
+                self.mangas = Some(entries);
+                self.mangas_progress = None;
+                self.mangas_error = None;
+            }
+            Msg::MangaFailed(e) => {
+                self.mangas_progress = None;
+                self.mangas_error = Some(e);
             }
             Msg::FolderPlan { name, dirs_only, dirs, files } => {
                 self.folder_plan = None;
@@ -1981,6 +2107,33 @@ impl App {
 
         // Em playlist o header esconde visão e catálogo: não são ações da playlist.
         if self.active_playlist.is_none() {
+            // Mangás: catálogo de mangá, servido pela API própria.
+            rx -= 84.0;
+            let mag_btn = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(80.0, 32.0));
+            let mag_resp = ui
+                .interact(mag_btn, ui.scope_id().with("btn-mangas"), Sense::click())
+                .on_hover_text("Catálogo de mangá");
+            if self.mangas_mode {
+                p.rect_filled(mag_btn, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
+                p.rect_stroke(mag_btn, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
+            } else if mag_resp.hovered() {
+                p.rect_filled(mag_btn, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+            }
+            draw_focus_ring(p, mag_btn, RADIUS_CONTROL, mag_resp.has_focus());
+            let mlabel = "Mangás";
+            let mw = text_width_p(p, mlabel, font(12.0, 600));
+            text(
+                p,
+                pos2(mag_btn.center().x - mw / 2.0, cy - 8.0),
+                mlabel,
+                font(12.0, 600),
+                if self.mangas_mode { PRIMARY() } else { FOREGROUND() },
+            );
+            if mag_resp.clicked() {
+                self.toggle_mangas(ui.ctx());
+            }
+            rx -= 8.0;
+
             // Catálogo: troca a navegação por pastas pela visão de catálogo.
             rx -= 96.0;
             let cat_btn = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(92.0, 32.0));
@@ -2020,7 +2173,7 @@ impl App {
             }
             let grid_btn = Rect::from_min_size(toggle_box.min + vec2(4.0, 4.0), vec2(32.0, 32.0));
             let list_btn = grid_btn.translate(vec2(36.0, 0.0));
-            let locked = self.catalog_mode;
+            let locked = self.catalog_mode || self.mangas_mode;
             let grid_resp = ui
                 .interact(grid_btn, ui.scope_id().with("view-grid"), Sense::click())
                 .on_hover_text(if locked { "Grade travada no modo catálogo" } else { "Modo Grade" });
@@ -2090,7 +2243,7 @@ impl App {
         if edit_resp.has_focus() {
             p.rect_stroke(search_rect, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY()), StrokeKind::Inside);
         }
-        if edit_resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if edit_resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.mangas_mode {
             self.open_search_page(ui.ctx());
         }
         if edit_resp.changed() {
@@ -2667,6 +2820,11 @@ impl App {
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
+        if self.mangas_mode {
+            self.mangas_content(ui, p, inner);
+            self.explorer_scrollbar(ui, p, inner);
+            return;
+        }
         if self.container.is_some() {
             self.container_view(ui, p, inner);
             self.explorer_scrollbar(ui, p, inner);
@@ -3204,6 +3362,31 @@ impl App {
         };
 
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
+        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog_letter) {
+            self.catalog_letter = value;
+            self.scroll = 0.0;
+        }
+
+        let filtered: Vec<catalog::Entry> = entries
+            .into_iter()
+            .filter(|e| match self.catalog_letter {
+                None => true,
+                Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
+            })
+            .collect();
+
+        let grid = Rect::from_min_max(pos2(rect.left(), bar.bottom() + 10.0), rect.max);
+        self.catalog_grid(ui, p, grid, &filtered, "eps");
+    }
+
+    /// Barra "Todos A–Z" das telas de catálogo. Devolve a letra escolhida quando houve clique.
+    fn letter_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        bar: Rect,
+        selected: Option<char>,
+    ) -> Option<Option<char>> {
         let clipped = p.with_clip_rect(p.clip_rect().intersect(bar));
         let bp = &clipped;
         let mut bx = bar.left();
@@ -3223,7 +3406,7 @@ impl App {
                 break;
             }
             let resp = ui.interact(r, ui.scope_id().with(("letter", label)), Sense::click());
-            let active = self.catalog_letter == value;
+            let active = selected == value;
             if active {
                 p.rect_filled(r, CornerRadius::same(6), PRIMARY());
             } else if resp.hovered() {
@@ -3236,21 +3419,64 @@ impl App {
             }
             bx += w + 3.0;
         }
-        if let Some(value) = pick {
-            self.catalog_letter = value;
+        pick
+    }
+
+    /// Catálogo de mangá: mesma grade do catálogo de anime, lendo a API própria. A contagem na
+    /// tarja é de volumes, não de episódios.
+    fn mangas_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+        if let Some((done, total)) = self.mangas_progress {
+            self.content_h = 0.0;
+            centered(p, rect.center().x, rect.center().y - 10.0, &format!("Carregando mangás… {done}/{total}"));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            return;
+        }
+        if let Some(err) = &self.mangas_error {
+            self.content_h = 0.0;
+            let msg = format!("Catálogo de mangá indisponível: {}", truncate(err, 60));
+            centered(p, rect.center().x, rect.center().y - 30.0, &msg);
+            let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
+            if secondary_button(ui, p, btn, ui.scope_id().with("mangas-retry"), "Tentar de novo", true, "Recarregar catálogo de mangá").clicked() {
+                self.mangas_error = None;
+                self.load_mangas(ui.ctx());
+            }
+            return;
+        }
+        let Some(entries) = self.mangas.clone() else {
+            centered(p, rect.center().x, rect.center().y - 10.0, "Carregando mangás…");
+            self.load_mangas(ui.ctx());
+            return;
+        };
+
+        let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
+        if let Some(value) = self.letter_bar(ui, p, bar, self.mangas_letter) {
+            self.mangas_letter = value;
             self.scroll = 0.0;
         }
 
-        let filtered: Vec<catalog::Entry> = entries
-            .into_iter()
-            .filter(|e| match self.catalog_letter {
-                None => true,
-                Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
-            })
-            .collect();
+        // Busca própria: a caixa do topo filtra este catálogo (não consulta o acervo) enquanto a tela
+        // de mangá está aberta. `catalog::search` já ordena exato > prefixo > contém.
+        let filtered: Vec<catalog::Entry> = if self.query.trim().is_empty() {
+            entries
+                .into_iter()
+                .filter(|e| match self.mangas_letter {
+                    None => true,
+                    Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
+                })
+                .collect()
+        } else {
+            catalog::search(&entries, self.query.trim())
+                .into_iter()
+                .filter(|e| match self.mangas_letter {
+                    None => true,
+                    Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
+                })
+                .cloned()
+                .collect()
+        };
 
         let grid = Rect::from_min_max(pos2(rect.left(), bar.bottom() + 10.0), rect.max);
-        self.catalog_grid(ui, p, grid, &filtered);
+        self.catalog_grid(ui, p, grid, &filtered, "vols");
     }
 
     fn search_results(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
@@ -3267,7 +3493,7 @@ impl App {
             let label = format!("{} no catálogo local para \"{q}\"", hits.len());
             text(p, pos2(rect.left(), rect.top() + 4.0), &label, font(13.0, 500), MUTED());
             let grid = Rect::from_min_max(pos2(rect.left(), rect.top() + 42.0), rect.max);
-            self.catalog_grid(ui, p, grid, &hits);
+            self.catalog_grid(ui, p, grid, &hits, "eps");
             return;
         }
 
@@ -3522,6 +3748,8 @@ impl App {
                 presence::IdleArea::Busca
             } else if self.catalog_mode {
                 presence::IdleArea::Catalogo
+            } else if self.mangas_mode {
+                presence::IdleArea::Mangas
             } else {
                 presence::IdleArea::Acervo
             };
@@ -3935,7 +4163,8 @@ impl App {
         }
     }
 
-    fn catalog_grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, entries: &[catalog::Entry]) {
+    /// Grade de capas do catálogo. `unit` é o rótulo da contagem: `eps` no anime, `vols` no mangá.
+    fn catalog_grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, entries: &[catalog::Entry], unit: &str) {
         if entries.is_empty() {
             self.content_h = 0.0;
             centered(p, clip.center().x, clip.center().y - 10.0, "Nenhum resultado encontrado");
@@ -3999,7 +4228,7 @@ impl App {
                 meta.push(year.to_string());
             }
             if let Some(eps) = entry.episodes {
-                meta.push(format!("{eps} eps"));
+                meta.push(format!("{eps} {unit}"));
             }
             let meta = meta.join(" • ");
             text(cp, pos2(card.left() + 8.0, card.top() + cover_h + 26.0), &truncate(&meta, max_chars + 4), font(11.0, 400), MUTED());
@@ -4022,6 +4251,7 @@ impl App {
         }
         if let Some(target) = navigate {
             self.catalog_mode = false;
+            self.mangas_mode = false;
             self.settings.catalog = false;
             let _ = settings::save(&self.settings);
             self.go(ui.ctx(), target);
@@ -7113,6 +7343,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll(ui.ctx());
         self.poll_catalog(ui.ctx());
+        self.poll_mangas(ui.ctx());
         self.poll_covers(ui.ctx());
         self.poll_queue_end(ui.ctx());
         self.poll_scan(ui.ctx());
@@ -7134,6 +7365,7 @@ impl eframe::App for App {
         }
 
         if matches!(self.phase, Phase::Ready)
+            && !self.mangas_mode
             && !self.query.trim().is_empty()
             && self.query != self.last_query
             && ui.input(|i| i.time) >= self.search_at
@@ -7729,6 +7961,22 @@ fn main() -> eframe::Result<()> {
             Ok(entries) => println!("CATALOG_OK n={}", entries.len()),
             Err(e) => {
                 eprintln!("FALHOU catálogo: {e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--mangas") {
+        let mut report = |done: usize, total: usize| println!("MANGAS {done}/{total}");
+        match manga::fetch(&mut report) {
+            Ok(entries) => {
+                println!("MANGAS_OK n={}", entries.len());
+                for entry in entries.iter().take(3) {
+                    println!("{}\t{}\t{}\t{:?}", entry.title, entry.year.unwrap_or(0), entry.episodes.unwrap_or(0), entry.folder());
+                }
+            }
+            Err(e) => {
+                eprintln!("FALHOU mangás: {e}");
                 std::process::exit(1);
             }
         }
