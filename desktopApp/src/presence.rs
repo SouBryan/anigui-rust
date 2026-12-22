@@ -422,6 +422,18 @@ fn activity(state: &State, idle_since: i64, generic: bool) -> Activity {
     }
 }
 
+/// Application que assina o cartão. No estilo genérico o mangá tem app própria ("Mangas"): ler quadrinho
+/// com o cartão creditado a "Animes" ficaria errado. Sem id de mangá na config, cai na de anime.
+fn app_id(state: &State, generic: bool) -> &'static str {
+    if !generic {
+        return crate::config::discord_client_id();
+    }
+    match state {
+        State::Reading { .. } | State::Idle(IdleArea::Mangas) => crate::config::discord_client_id_generic_manga(),
+        _ => crate::config::discord_client_id_generic(),
+    }
+}
+
 fn run(rx: Receiver<State>, generic: Arc<AtomicBool>) {
     // Sem ID no client.config.json: presence desligado (só esvazia a fila).
     let id = crate::config::discord_client_id().to_string();
@@ -460,7 +472,7 @@ fn run(rx: Receiver<State>, generic: Arc<AtomicBool>) {
         // O estilo escolhe a Application: `generico` usa a id própria (nome e ícone dela no cartão),
         // caindo na do AniGUI quando a config não traz uma.
         let style = generic.load(Ordering::Relaxed);
-        let wanted = if style { crate::config::discord_client_id_generic() } else { id.as_str() };
+        let wanted = app_id(&state, style);
         if client.is_some() && connected.as_deref() != Some(wanted) {
             if let Some(c) = client.take() {
                 let _ = c.send_and_wait(Packet::new_activity(None, None));
@@ -593,6 +605,38 @@ mod tests {
         assert_eq!(extract_episode("Anime Ep 15.mp4").as_deref(), Some("Episódio 15"));
         assert_eq!(extract_episode("Anime S02E03v2.mkv").as_deref(), Some("Episódio 03"));
         assert_eq!(extract_episode("Kimi no Na wa [BD 1080p].mkv"), None);
+    }
+
+    #[test]
+    fn cada_tipo_de_cartao_sai_pela_sua_application() {
+        let lendo = State::Reading {
+            title: "Capitulo 32.cbz".into(),
+            series: Some("5-toubun no Hanayome".into()),
+            page: 0,
+            pages: 20,
+            start: 1,
+            cover: None,
+            link: None,
+        };
+        let vendo = State::Watching {
+            title: "Bad Girl".into(),
+            episode: Some("Episódio 01".into()),
+            cover: None,
+            start: Some(1),
+            end: Some(2),
+            audio: false,
+            link: None,
+        };
+
+        // Estilo do AniGUI: tudo pela mesma Application.
+        assert_eq!(app_id(&lendo, false), crate::config::discord_client_id());
+        assert_eq!(app_id(&vendo, false), crate::config::discord_client_id());
+
+        // Genérico: mangá (lendo ou navegando) tem app própria; o resto sai pela de anime.
+        assert_eq!(app_id(&lendo, true), crate::config::discord_client_id_generic_manga());
+        assert_eq!(app_id(&State::Idle(IdleArea::Mangas), true), crate::config::discord_client_id_generic_manga());
+        assert_eq!(app_id(&vendo, true), crate::config::discord_client_id_generic());
+        assert_eq!(app_id(&State::Idle(IdleArea::Acervo), true), crate::config::discord_client_id_generic());
     }
 
     #[test]
