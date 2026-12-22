@@ -25,6 +25,11 @@ fn is_page_name(name: &str) -> bool {
     !name.starts_with("__MACOSX") && IMAGE_EXTS.contains(&ext_of(name).as_str())
 }
 
+/// Nome de entrada que é outro capítulo (contêiner de capítulos, não de páginas).
+fn is_inner_chapter(name: &str) -> bool {
+    matches!(ext_of(name).as_str(), "cbz" | "zip" | "cbr" | "rar")
+}
+
 pub fn kind_of(name: &str) -> Kind {
     let ext = ext_of(name);
     if matches!(ext.as_str(), "cbz" | "zip") {
@@ -67,6 +72,85 @@ pub fn pages(path: &Path) -> Result<Vec<String>, String> {
     Ok(pages)
 }
 
+/// O que há dentro do arquivo: as páginas do capítulo ou os capítulos que ele guarda.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Contents {
+    Pages(Vec<String>),
+    Chapters(Vec<String>),
+}
+
+/// Abre decidindo entre capítulo e contêiner. O acervo tem contêineres: `Caps. 101-200.zip` guarda
+/// 100 `.zip`, um por capítulo — sem isso o leitor diria "sem imagens dentro" e nada abriria.
+pub fn contents(path: &Path) -> Result<Contents, String> {
+    let error = match pages(path) {
+        Ok(pages) => return Ok(Contents::Pages(pages)),
+        Err(error) => error,
+    };
+    let chapters = inner_chapters(path).unwrap_or_default();
+    if chapters.is_empty() { Err(error) } else { Ok(Contents::Chapters(chapters)) }
+}
+
+/// Como [`contents`], mas lendo de qualquer fonte `Read + Seek` (rede, memória). Só Zip: RAR lido
+/// por `Range` exigiria o fluxo inteiro para RAR sólido, então continua preso ao arquivo baixado.
+pub fn contents_from<R: std::io::Read + std::io::Seek>(source: &mut R) -> Result<Contents, String> {
+    let mut pages = zip_entries(source, is_page_name)?;
+    if !pages.is_empty() {
+        pages.sort_by(|a, b| natural_cmp(a, b));
+        return Ok(Contents::Pages(pages));
+    }
+    let mut chapters = zip_entries(source, is_inner_chapter)?;
+    chapters.sort_by(|a, b| natural_cmp(a, b));
+    if chapters.is_empty() {
+        return Err("capítulo sem imagens dentro".to_owned());
+    }
+    Ok(Contents::Chapters(chapters))
+}
+
+/// Copia a entrada `name` de uma fonte qualquer para `dest`.
+pub fn extract_from<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str, dest: &Path) -> Result<(), String> {
+    let bytes = zip_bytes(source, name).map_err(|e| e.replace("página", "capítulo"))?;
+    std::fs::write(dest, bytes).map_err(|e| format!("capítulo {name}: {e}"))
+}
+
+/// Capítulos guardados dentro do arquivo, em ordem natural. Vazio quando não é contêiner.
+pub fn inner_chapters(path: &Path) -> Result<Vec<String>, String> {
+    let mut names = match kind_of(&file_name(path)) {
+        Kind::Zip => {
+            let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+            zip_entries(&mut file, is_inner_chapter)?
+        }
+        Kind::Rar => rar_entries(path, is_inner_chapter)?,
+        Kind::Image | Kind::Unsupported => Vec::new(),
+    };
+    names.sort_by(|a, b| natural_cmp(a, b));
+    Ok(names)
+}
+
+/// Copia um capítulo guardado no contêiner para `dest`, que passa a ser lido como qualquer outro.
+pub fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
+    match kind_of(&file_name(path)) {
+        Kind::Zip => {
+            let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
+                .map_err(|e| format!("zip inválido: {e}"))?;
+            let mut entry = zip.by_name(name).map_err(|e| format!("capítulo {name}: {e}"))?;
+            let mut out = std::fs::File::create(dest).map_err(|e| format!("capítulo {name}: {e}"))?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| format!("capítulo {name}: {e}"))?;
+            Ok(())
+        }
+        Kind::Rar => {
+            let mut archive = rar_open(path)?;
+            let index = archive
+                .entries()
+                .iter()
+                .position(|entry| entry.name == name)
+                .ok_or_else(|| format!("capítulo {name} não está no arquivo"))?;
+            let bytes = archive.extract_to_vec(index).map_err(|e| format!("capítulo {name}: {e}"))?;
+            std::fs::write(dest, bytes).map_err(|e| format!("capítulo {name}: {e}"))
+        }
+        Kind::Image | Kind::Unsupported => Err(format!("{} não guarda capítulos", file_name(path))),
+    }
+}
+
 /// Bytes de uma página listada por [`pages`].
 pub fn page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
     match kind_of(&file_name(path)) {
@@ -84,27 +168,41 @@ pub fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
         .map_err(|e| e.to_string())
 }
 
-fn zip_pages(path: &Path) -> Result<Vec<String>, String> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("zip inválido: {e}"))?;
+fn zip_open<R: std::io::Read + std::io::Seek>(source: R) -> Result<zip::ZipArchive<R>, String> {
+    zip::ZipArchive::new(source).map_err(|e| format!("zip inválido: {e}"))
+}
+
+fn zip_entries<R: std::io::Read + std::io::Seek>(source: &mut R, keep: fn(&str) -> bool) -> Result<Vec<String>, String> {
+    let zip = zip_open(source)?;
+    // `file_names` vem do diretório central já lido; `by_index(i).name()` leria o header local de
+    // cada entrada, o que num zip remoto varreria o arquivo inteiro só para listar.
     let mut names = Vec::new();
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.name().map_err(|e| e.to_string())?.into_owned();
-        if is_page_name(&name) {
-            names.push(name);
+    for name in zip.file_names() {
+        // Nome que não decodifica não é página nem capítulo: segue adiante.
+        let Ok(name) = name else { continue };
+        if keep(&name) {
+            names.push(name.into_owned());
         }
     }
     Ok(names)
 }
 
-fn zip_page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("zip inválido: {e}"))?;
+fn zip_pages(path: &Path) -> Result<Vec<String>, String> {
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    zip_entries(&mut file, is_page_name)
+}
+
+fn zip_bytes<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str) -> Result<Vec<u8>, String> {
+    let mut zip = zip_open(source)?;
     let mut entry = zip.by_name(name).map_err(|e| format!("página {name}: {e}"))?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut entry, &mut bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
+}
+
+fn zip_page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    zip_bytes(&mut file, name)
 }
 
 fn rar_open(path: &Path) -> Result<rar_reader::Archive<std::io::BufReader<std::fs::File>>, String> {
@@ -113,6 +211,10 @@ fn rar_open(path: &Path) -> Result<rar_reader::Archive<std::io::BufReader<std::f
 }
 
 fn rar_pages(path: &Path) -> Result<Vec<String>, String> {
+    rar_entries(path, is_page_name)
+}
+
+fn rar_entries(path: &Path, keep: fn(&str) -> bool) -> Result<Vec<String>, String> {
     let archive = rar_open(path)?;
     // RAR 4 sólido: o crate (como o libarchive) só decodifica o primeiro arquivo do fluxo, então
     // qualquer página depois da primeira ficaria inacessível — melhor recusar do que abrir pela
@@ -123,7 +225,7 @@ fn rar_pages(path: &Path) -> Result<Vec<String>, String> {
     Ok(archive
         .entries()
         .iter()
-        .filter(|entry| matches!(entry.kind, rar_reader::EntryKind::File) && is_page_name(&entry.name))
+        .filter(|entry| matches!(entry.kind, rar_reader::EntryKind::File) && keep(&entry.name))
         .map(|entry| entry.name.clone())
         .collect())
 }
@@ -209,6 +311,11 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         }
         assert_eq!(kind_of("episodio.mkv"), Kind::Unsupported);
         assert_eq!(crate::media::chapter_note("episodio.mkv"), None);
+        // Contêiner guarda capítulos; imagem solta e texto não.
+        assert!(is_inner_chapter("Cap. 101.zip"));
+        assert!(is_inner_chapter("volume.CBR"));
+        assert!(!is_inner_chapter("1.png"));
+        assert!(!is_inner_chapter("leia.txt"));
     }
 
     #[test]
@@ -230,6 +337,63 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         let pages = pages(&path).unwrap();
         assert_eq!(pages, vec!["1.png".to_owned(), "2.png".to_owned(), "10.png".to_owned()]);
         assert_eq!(decode(&page(&path, &pages[2]).unwrap()).unwrap().dimensions(), (2, 2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Um `.cbz` em memória com as páginas pedidas (todas o mesmo PNG 2×2).
+    fn cbz_bytes(pages: &[&str]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for name in pages {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(&tiny_png()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn container_lists_and_extracts_the_chapters_it_holds() {
+        use std::io::Write as _;
+        let dir = temp_dir("container");
+        let container = dir.join("Caps. 101-200.zip");
+
+        // O caso real do acervo: um zip com um zip por capítulo dentro.
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&container).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, page) in [("Cap. 101.zip", "1.png"), ("Cap. 2.zip", "2.png")] {
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(&cbz_bytes(&[page])).unwrap();
+        }
+        zip.finish().unwrap();
+
+        // Nenhuma página no topo, então o arquivo é contêiner — e a lista sai em ordem natural.
+        assert_eq!(pages(&container).unwrap_err(), "capítulo sem imagens dentro");
+        assert_eq!(
+            contents(&container).unwrap(),
+            Contents::Chapters(vec!["Cap. 2.zip".to_owned(), "Cap. 101.zip".to_owned()])
+        );
+
+        // O capítulo escolhido vira arquivo e abre como qualquer outro.
+        let out = dir.join("cap-101.zip");
+        extract(&container, "Cap. 101.zip", &out).unwrap();
+        assert_eq!(pages(&out).unwrap(), vec!["1.png".to_owned()]);
+        assert_eq!(decode(&page(&out, "1.png").unwrap()).unwrap().dimensions(), (2, 2));
+        // Capítulo que não existe no contêiner erra com mensagem, não com pânico.
+        assert!(extract(&container, "Cap. 404.zip", &out).unwrap_err().starts_with("capítulo Cap. 404.zip"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plain_chapter_is_opened_as_pages_not_as_a_container() {
+        let dir = temp_dir("plano");
+        let path = dir.join("volume.cbz");
+        std::fs::write(&path, cbz_bytes(&["1.png", "2.png"])).unwrap();
+        assert_eq!(
+            contents(&path).unwrap(),
+            Contents::Pages(vec!["1.png".to_owned(), "2.png".to_owned()])
+        );
+        assert!(inner_chapters(&path).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

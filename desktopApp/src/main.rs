@@ -160,6 +160,9 @@ struct App {
     ctx_menu: Option<(Pos2, CtxTarget, f64)>,
     /// Pasta aguardando confirmação de download (duplo clique).
     folder_confirm: Option<(String, String)>,
+    /// Contêiner aberto no acervo: um `.zip`/`.rar` que guarda capítulos, não páginas. Os capítulos
+    /// aparecem como arquivos comuns e só eles vão para o leitor.
+    container: Option<Container>,
     /// Playlist aguardando confirmação de exclusão.
     pl_delete: Option<u64>,
     /// Pasta sendo mapeada na nuvem e quantos itens já foram vistos.
@@ -281,6 +284,7 @@ impl App {
             folder_click: None,
             ctx_menu: None,
             folder_confirm: None,
+            container: None,
             pl_delete: None,
             folder_plan: None,
             plan_seen: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -1333,6 +1337,7 @@ impl App {
         };
         self.phase = Phase::Loading;
         self.scroll = 0.0;
+        self.container = None;
         self.search_page = false;
         self.catalog_mode = false;
         self.search = None;
@@ -1354,6 +1359,10 @@ impl App {
     }
 
     fn go_back(&mut self, ctx: &egui::Context) {
+        if self.container.take().is_some() {
+            self.scroll = 0.0;
+            return;
+        }
         while let Some(spot) = self.history.back() {
             if self.show_spot(ctx, spot) {
                 return;
@@ -1362,6 +1371,10 @@ impl App {
     }
 
     fn go_forward(&mut self, ctx: &egui::Context) {
+        if self.container.take().is_some() {
+            self.scroll = 0.0;
+            return;
+        }
         while let Some(spot) = self.history.forward() {
             if self.show_spot(ctx, spot) {
                 return;
@@ -1370,6 +1383,11 @@ impl App {
     }
 
     fn go_up(&mut self, ctx: &egui::Context) {
+        // Sair do contêiner volta para a pasta dele, sem recarregar nada.
+        if self.container.take().is_some() {
+            self.scroll = 0.0;
+            return;
+        }
         if self.path.is_empty() {
             return;
         }
@@ -2644,6 +2662,11 @@ impl App {
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
+        if self.container.is_some() {
+            self.container_view(ui, p, inner);
+            self.explorer_scrollbar(ui, p, inner);
+            return;
+        }
 
         if let Some(listing) = self.listing.take() {
             if listing.files.is_empty() {
@@ -2665,6 +2688,52 @@ impl App {
             self.listing = Some(listing);
         }
         self.explorer_scrollbar(ui, p, inner);
+    }
+
+    /// Capítulos guardados no contêiner, listados como arquivos: clicar abre no leitor de mangá.
+    fn container_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+        let Some(container) = self.container.clone() else { return };
+        let header_h = 58.0;
+        let row_h = 44.0;
+        let height = header_h + container.chapters.len() as f32 * row_h + 8.0;
+        self.content_h = height;
+        self.handle_scroll(ui, rect, (height - rect.height()).max(0.0));
+        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - self.scroll), vec2(rect.width(), height));
+
+        text(p, pos2(outer.left(), outer.top()), &container.title, font(15.0, 600), FOREGROUND());
+        let count = container.chapters.len();
+        let hint = format!("{count} capítulos dentro deste arquivo — clique para abrir");
+        text(p, pos2(outer.left(), outer.top() + 22.0), &hint, font(12.0, 400), MUTED());
+        p.hline(outer.left()..=outer.right(), outer.top() + header_h - 8.0, Stroke::new(1.0, BORDER_HALF()));
+
+        let mut open: Option<String> = None;
+        for (index, name) in container.chapters.iter().enumerate() {
+            let row = Rect::from_min_size(
+                pos2(outer.left(), outer.top() + header_h + index as f32 * row_h),
+                vec2(outer.width(), row_h - 2.0),
+            );
+            if !rect.intersects(row) {
+                continue;
+            }
+            let resp = ui.interact(row.intersect(rect), ui.scope_id().with(("container-row", index)), Sense::click());
+            if resp.hovered() {
+                p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+            }
+            icons::draw(
+                p,
+                Rect::from_min_size(pos2(row.left() + 6.0, row.center().y - 9.0), vec2(18.0, 18.0)),
+                Icon::File,
+                MUTED(),
+                2.0,
+            );
+            text(p, pos2(row.left() + 34.0, row.center().y - 9.0), name, font(14.5, 500), FOREGROUND());
+            if resp.clicked() {
+                open = Some(name.clone());
+            }
+        }
+        if let Some(name) = open {
+            self.reader_open_inner(ui.ctx(), container.source.clone(), name);
+        }
     }
 
     fn playlist_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
@@ -3287,7 +3356,8 @@ impl App {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.reader = Some(Reader {
             id,
-            title,
+            title: title.clone(),
+            remote: remote.clone(),
             file: file.clone(),
             pages: Vec::new(),
             index: 0,
@@ -3311,16 +3381,79 @@ impl App {
             let msg = (|| -> Result<ReaderMsg, String> {
                 std::fs::create_dir_all(reader_cache_dir())
                     .map_err(|e| format!("pasta do leitor: {e}"))?;
+                let (_, client) = session_client(session)?;
+                // Zip: listar pelo diretório central remoto evita baixar o contêiner inteiro. Com o
+                // arquivo já no cache, o caminho local sai mais barato que alguns blocos de rede.
+                if !file.exists()
+                    && matches!(chapter::kind_of(&title), chapter::Kind::Zip)
+                    && let Some(chapters) = remote_container(&client, &remote)
+                {
+                    return Ok(ReaderMsg::Chapters { id, chapters });
+                }
                 if !file.exists() {
-                    let (_, client) = session_client(session)?;
                     let pause = std::sync::atomic::AtomicBool::new(false);
                     client
                         .download(&remote, &file, &mut |_, _| {}, &cancel, &pause)
                         .map_err(|e| e.to_string())?;
                 }
-                let pages = chapter::pages(&file)?;
-                let image = chapter::decode(&chapter::page(&file, &pages[0])?)?;
-                Ok(ReaderMsg::Opened { id, pages, image })
+                open_contents(id, &file)
+            })();
+            let _ = tx.send(msg.unwrap_or_else(|error| ReaderMsg::Failed { id, index: None, error }));
+            ctx2.request_repaint();
+        });
+    }
+
+    /// Abre um capítulo guardado dentro de um contêiner: extrai para o cache (uma vez) e segue como
+    /// qualquer outro arquivo local.
+    fn reader_open_inner(&mut self, ctx: &egui::Context, source: ContainerSource, name: String) {
+        let Some(session) = self.session.clone() else {
+            self.player_error = Some("sessão expirada: entre de novo para abrir o capítulo".to_owned());
+            return;
+        };
+        let remote = match &source {
+            ContainerSource::Remote(remote) => format!("{remote}/{name}"),
+            ContainerSource::File(path) => format!("{}/{name}", path.display()),
+        };
+        let file = reader_cache_file(&remote, &name);
+        self.close_reader();
+        self.reader_seq += 1;
+        let id = self.reader_seq;
+        self.reader = Some(Reader {
+            id,
+            title: name.clone(),
+            remote,
+            file: file.clone(),
+            pages: Vec::new(),
+            index: 0,
+            status: ReaderStatus::Loading,
+            texture: None,
+            cache: std::collections::HashMap::new(),
+            pending: std::collections::HashSet::new(),
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+            fit_width: self.settings.reader_fit_width,
+            mode: ReaderMode::of(&self.settings),
+            webtoon_scroll: 0.0,
+            webtoon_step: 0.0,
+            webtoon_anchor: None,
+            ratios: std::collections::HashMap::new(),
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+        let tx = self.reader_tx.clone();
+        let ctx2 = ctx.clone();
+        std::thread::spawn(move || {
+            let msg = (|| -> Result<ReaderMsg, String> {
+                if !file.exists() {
+                    match &source {
+                        ContainerSource::File(container) => chapter::extract(container, &name, &file)?,
+                        ContainerSource::Remote(container) => {
+                            let (_, client) = session_client(session)?;
+                            let mut source = RemoteZip::open(&client, container.clone())?;
+                            chapter::extract_from(&mut source, &name, &file)?;
+                        }
+                    }
+                }
+                open_contents(id, &file)
             })();
             let _ = tx.send(msg.unwrap_or_else(|error| ReaderMsg::Failed { id, index: None, error }));
             ctx2.request_repaint();
@@ -3494,6 +3627,22 @@ impl App {
     fn poll_reader(&mut self, ctx: &egui::Context) {
         let mut changed = false;
         while let Ok(msg) = self.reader_rx.try_recv() {
+            // Contêiner não é capítulo: o leitor sai de cena e o acervo lista os capítulos de dentro.
+            if let ReaderMsg::Chapters { id, chapters } = &msg
+                && let Some(reader) = self.reader.as_ref().filter(|reader| reader.id == *id)
+            {
+                let source = if reader.file.exists() {
+                    ContainerSource::File(reader.file.clone())
+                } else {
+                    ContainerSource::Remote(reader.remote.clone())
+                };
+                let container = Container { source, title: reader.title.clone(), chapters: chapters.clone() };
+                self.close_reader();
+                self.container = Some(container);
+                self.scroll = 0.0;
+                changed = true;
+                continue;
+            }
             let Some(reader) = &mut self.reader else { continue };
             changed |= apply_reader_msg(reader, msg, |name, img| Some(texture_from(ctx, name, img)));
         }
@@ -4231,6 +4380,13 @@ impl App {
                 }
                 return;
             }
+        }
+
+        if let Some(container) = &self.container {
+            let cy = rect.center().y;
+            let count = container.chapters.len().to_string();
+            draw_badge(p, pos2(rect.left() + 14.0, cy - 15.0), &count, "capítulos", Icon::File);
+            return;
         }
 
         let (folders, files, bytes) = self.counts();
@@ -6362,6 +6518,9 @@ fn clamp_pan(pan: egui::Vec2, image: egui::Vec2, body: egui::Vec2) -> egui::Vec2
 
 enum ReaderMsg {
     Opened { id: u64, pages: Vec<String>, image: image::RgbaImage },
+    /// O arquivo é um contêiner: guarda capítulos, não páginas (o acervo tem `Caps. 101-200.zip`
+    /// com 100 `.zip` dentro).
+    Chapters { id: u64, chapters: Vec<String> },
     Page { id: u64, index: usize, image: image::RgbaImage },
     /// `index` diz de qual página veio a falha: só a página atual derruba o leitor, vizinha
     /// que falhou é ignorada (a virada tenta de novo).
@@ -6372,6 +6531,102 @@ enum ReaderStatus {
     Loading,
     Ready,
     Failed(String),
+}
+
+/// Capítulos guardados em um arquivo do acervo (`Caps. 101-200.zip` com 100 `.zip` dentro). Listar
+/// sai do diretório central; extrair um capítulo lê só o trecho dele.
+#[derive(Clone)]
+struct Container {
+    source: ContainerSource,
+    title: String,
+    chapters: Vec<String>,
+}
+
+/// De onde vêm os capítulos: do remoto, lido por `Range` (o caso bom, sem baixar o contêiner), ou do
+/// arquivo já baixado (RAR, ou servidor que não aceita `Range`).
+#[derive(Clone)]
+enum ContainerSource {
+    Remote(String),
+    File(std::path::PathBuf),
+}
+
+/// Arquivo remoto lido por `Range`, com um bloco em cache. É o que permite abrir um `.zip` de 900 MB
+/// pagando só o diretório central (listar) e o trecho do capítulo escolhido (extrair).
+struct RemoteZip<'a> {
+    client: &'a anitsu::Client,
+    remote: String,
+    len: u64,
+    pos: u64,
+    block: Vec<u8>,
+    block_start: u64,
+}
+
+const REMOTE_BLOCK: u64 = 256 * 1024;
+
+impl<'a> RemoteZip<'a> {
+    fn open(client: &'a anitsu::Client, remote: String) -> Result<Self, String> {
+        let probe = client.probe(&remote).map_err(|e| e.to_string())?;
+        if !probe.partial || probe.total == 0 {
+            return Err("servidor não aceita Range".to_owned());
+        }
+        Ok(Self { client, remote, len: probe.total, pos: 0, block: Vec::new(), block_start: 0 })
+    }
+
+    /// Busca o bloco que cobre `pos` (e pelo menos `want` bytes), sem passar do fim do arquivo.
+    fn fill(&mut self, want: usize) -> std::io::Result<()> {
+        let start = self.pos - self.pos % REMOTE_BLOCK;
+        let span = REMOTE_BLOCK.max(want as u64);
+        let end = (start + span - 1).min(self.len.saturating_sub(1));
+        self.block = self
+            .client
+            .range(&self.remote, start, end)
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        self.block_start = start;
+        Ok(())
+    }
+}
+
+impl std::io::Read for RemoteZip<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.len || buf.is_empty() {
+            return Ok(0);
+        }
+        let inside = self.pos >= self.block_start && (self.pos - self.block_start) < self.block.len() as u64;
+        if !inside {
+            self.fill(buf.len())?;
+        }
+        let rel = (self.pos - self.block_start) as usize;
+        let n = buf.len().min(self.block.len() - rel);
+        buf[..n].copy_from_slice(&self.block[rel..rel + n]);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl std::io::Seek for RemoteZip<'_> {
+    fn seek(&mut self, from: std::io::SeekFrom) -> std::io::Result<u64> {
+        use std::io::SeekFrom;
+        let pos = match from {
+            SeekFrom::Start(n) => n as i64,
+            SeekFrom::End(n) => self.len as i64 + n,
+            SeekFrom::Current(n) => self.pos as i64 + n,
+        };
+        if pos < 0 {
+            return Err(std::io::Error::other("seek negativo"));
+        }
+        self.pos = pos as u64;
+        Ok(self.pos)
+    }
+}
+
+/// Capítulos do zip remoto, sem baixar o arquivo. `Ok(None)` quando não é contêiner (ou quando o
+/// servidor não aceita `Range`): aí o caminho continua sendo baixar e abrir como sempre.
+fn remote_container(client: &anitsu::Client, remote: &str) -> Option<Vec<String>> {
+    let mut source = RemoteZip::open(client, remote.to_owned()).ok()?;
+    match chapter::contents_from(&mut source) {
+        Ok(chapter::Contents::Chapters(chapters)) => Some(chapters),
+        _ => None,
+    }
 }
 
 /// Quantas páginas vizinhas ficam decodificadas em memória (a atual não conta: ela é `texture`).
@@ -6430,6 +6685,7 @@ impl ReaderView {
 struct Reader {
     id: u64,
     title: String,
+    remote: String,
     file: std::path::PathBuf,
     pages: Vec<String>,
     index: usize,
@@ -6460,13 +6716,27 @@ struct Reader {
     cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// Abre um arquivo local e devolve o que ele tem: páginas decodificadas ou lista de capítulos.
+fn open_contents(id: u64, file: &std::path::Path) -> Result<ReaderMsg, String> {
+    match chapter::contents(file)? {
+        chapter::Contents::Pages(pages) => {
+            let image = chapter::decode(&chapter::page(file, &pages[0])?)?;
+            Ok(ReaderMsg::Opened { id, pages, image })
+        }
+        chapter::Contents::Chapters(chapters) => Ok(ReaderMsg::Chapters { id, chapters }),
+    }
+}
+
 fn apply_reader_msg(
     reader: &mut Reader,
     msg: ReaderMsg,
     load_tex: impl FnOnce(&str, &image::RgbaImage) -> Option<egui::TextureHandle>,
 ) -> bool {
     let id = match &msg {
-        ReaderMsg::Opened { id, .. } | ReaderMsg::Page { id, .. } | ReaderMsg::Failed { id, .. } => *id,
+        ReaderMsg::Opened { id, .. }
+        | ReaderMsg::Chapters { id, .. }
+        | ReaderMsg::Page { id, .. }
+        | ReaderMsg::Failed { id, .. } => *id,
     };
     if id != reader.id {
         return false;
@@ -6489,6 +6759,8 @@ fn apply_reader_msg(
             reader.cache.clear();
             reader.pending.clear();
         }
+        // Tratada por `poll_reader`, que fecha o leitor e lista no acervo.
+        ReaderMsg::Chapters { .. } => {}
         ReaderMsg::Page { index, image, .. } => {
             reader.pending.remove(&index);
             reader.ratios.insert(index, image.height() as f32 / image.width() as f32);
@@ -7876,6 +8148,101 @@ mod tests {
         assert!(!reader.cache.contains_key(&5));
     }
 
+    /// Servidor mínimo que honra `Range`, para exercitar o leitor remoto sem acervo. Devolve a base
+    /// e quantos bytes entregou, que é o que prova que o arquivo inteiro não desceu.
+    fn serve_ranges(body: Vec<u8>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let served = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let counter = served.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { return };
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                }
+                let text = String::from_utf8_lossy(&req).to_lowercase();
+                let range = text.lines().find_map(|l| l.strip_prefix("range:")).map(|v| v.trim().to_owned());
+                let total = body.len() as u64;
+                let (start, end) = match range.as_deref().and_then(|r| r.strip_prefix("bytes=")) {
+                    Some(spec) => {
+                        let (a, b) = spec.split_once('-').unwrap_or((spec, ""));
+                        let start: u64 = a.parse().unwrap_or(0);
+                        let end = if b.is_empty() { total - 1 } else { b.parse().unwrap_or(total - 1) };
+                        (start.min(total - 1), end.min(total - 1))
+                    }
+                    None => (0, total - 1),
+                };
+                let slice = &body[start as usize..=end as usize];
+                counter.lock().unwrap().push((start, end));
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{total}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                    slice.len()
+                );
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(slice);
+            }
+        });
+        (format!("http://{addr}"), served)
+    }
+
+    #[test]
+    fn remote_zip_lists_and_extracts_without_downloading_the_whole_file() {
+        use std::io::Write as _;
+        // Contêiner grande o bastante para os blocos de 256 KB valerem: 1.000 capítulos de ~4 KB.
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for cap in 1..=1000 {
+            zip.start_file(format!("Cap. {cap}.zip"), opts).unwrap();
+            let mut inner = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            inner.start_file(format!("{cap}.png"), opts).unwrap();
+            // Ruído: bytes repetidos o deflate encolheria a quase nada e o teste não valeria.
+            let mut noise = vec![0u8; 4096];
+            let mut seed = cap as u32 * 2_654_435_761 + 1;
+            for byte in noise.iter_mut() {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *byte = (seed >> 16) as u8;
+            }
+            inner.write_all(&noise).unwrap();
+            zip.write_all(&inner.finish().unwrap().into_inner()).unwrap();
+        }
+        let body = zip.finish().unwrap().into_inner();
+        let total = body.len();
+        assert!(total > 4_000_000, "contêiner pequeno demais para o teste valer: {total}");
+
+        let (base, served) = serve_ranges(body);
+        let client = anitsu::Client::new(&base, "a=1").unwrap();
+        let mut source = RemoteZip::open(&client, "Mangás/Serie/Caps. 1-1000.zip".to_owned()).unwrap();
+        match chapter::contents_from(&mut source).unwrap() {
+            chapter::Contents::Chapters(chapters) => {
+                assert_eq!(chapters.len(), 1000);
+                assert_eq!(chapters[0], "Cap. 1.zip");
+                assert_eq!(chapters[999], "Cap. 1000.zip", "ordem natural, não alfabética");
+            }
+            other => panic!("esperava capítulos, veio {other:?}"),
+        }
+
+        let dir = std::env::temp_dir().join(format!("anigui-range-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("Cap. 999.zip");
+        chapter::extract_from(&mut source, "Cap. 999.zip", &out).unwrap();
+        assert_eq!(chapter::pages(&out).unwrap(), vec!["999.png".to_owned()]);
+
+        // O ponto do exercício: listar e extrair custa uma fração do arquivo.
+        let ranges = served.lock().unwrap().clone();
+        let baixado: usize = ranges.iter().map(|(a, b)| (b - a + 1) as usize).sum();
+        assert!(baixado < total / 6, "baixou {baixado} de {total} bytes em {} pedidos: {:?}", ranges.len(), &ranges[..ranges.len().min(24)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn reader_cache_separates_same_title_from_different_folders() {
         let a = reader_cache_file("Mangás/Mangá A/Capítulo 01.cbz", "Capítulo 01.cbz");
@@ -7890,6 +8257,7 @@ mod tests {
         Reader {
             id,
             title: "teste".into(),
+            remote: "Mangás/teste.cbz".into(),
             file: "teste.cbz".into(),
             pages: (0..pages).map(|i| format!("{i}.png")).collect(),
             index: 0,

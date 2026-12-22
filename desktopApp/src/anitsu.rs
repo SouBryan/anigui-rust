@@ -188,6 +188,27 @@ impl Client {
         Ok(Probe { total, partial })
     }
 
+    /// Bytes de `start..=end` do arquivo remoto. É o que permite listar e extrair um capítulo de
+    /// dentro de um contêiner de centenas de MB sem baixar o arquivo inteiro.
+    pub fn range(&self, path: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
+        let url = format!("{}/api/download", self.base);
+        let resp = self
+            .http
+            .get(url)
+            .query(&[("path", path)])
+            .header(reqwest::header::COOKIE, &self.cookie)
+            .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+            .send()?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(status_error(resp));
+        }
+        if status.as_u16() != 206 {
+            return Err(Error::RangeIgnored);
+        }
+        Ok(resp.bytes()?.to_vec())
+    }
+
     /// Baixa para `dest` com `.part` e retomada sequencial. Sem hash: só tamanho.
     pub fn download(
         &self,
