@@ -1733,19 +1733,14 @@ impl App {
 
     /// Volumes que a pasta aberta tem de fato, quando o catálogo de mangá diz que faltam. Fica fora das
     /// telas de catálogo, da busca e do contêiner de capítulos, onde `self.path` não é a pasta do título.
+    /// Conta só [`is_volume`]: pasta guardada em contêiner fica sem selo, porque o número mentiria.
     fn manga_volume_gap(&self) -> Option<(usize, usize)> {
         if self.catalog_mode || self.mangas_mode || self.search_page || self.container.is_some() {
             return None;
         }
         let entries = self.mangas.as_deref()?;
         let listing = self.listing.as_ref()?;
-        // Só arquivo de capítulo (zip/rar): `cover.jpg` e outras imagens soltas não são volume, e contá-las
-        // esconderia um volume faltando.
-        let chapters = listing
-            .files
-            .iter()
-            .filter(|f| !f.is_directory && matches!(chapter::kind_of(&f.name), chapter::Kind::Zip | chapter::Kind::Rar))
-            .count();
+        let chapters = listing.files.iter().filter(|f| !f.is_directory && is_volume(&f.name)).count();
         manga::volume_gap(entries, &self.path, chapters)
     }
 
@@ -6992,6 +6987,16 @@ fn sibling_chapter(
     Ok(None)
 }
 
+/// Arquivo que é um volume, e não um contêiner de capítulos: `.cbz`, `.cbr` ou `.rar`.
+///
+/// O `.zip` fica de fora de propósito: neste acervo ele é o formato do contêiner (`Caps. 1-100.zip`
+/// guarda 100 capítulos), e contá-lo como um volume fazia a pasta parecer incompleta — `5-toubun no
+/// Hanayome (2017)` mostrava `2/14 volumes` com os capítulos 1–123 dentro de dois `.zip`. Pasta
+/// guardada assim fica sem selo: silêncio é melhor que um número errado. Contêiner `.rar` escapa.
+fn is_volume(name: &str) -> bool {
+    matches!(ext_of(name).as_str(), "cbz" | "cbr" | "rar")
+}
+
 /// Link do MyAnimeList do botão do cabeçalho. `manga` separa as duas seções do site.
 fn mal_url(manga: bool, id: i64) -> String {
     let kind = if manga { "manga" } else { "anime" };
@@ -8908,6 +8913,19 @@ mod tests {
 
         // Sem nada de nome, nem o e-mail vazio viram um cartão em branco.
         assert_eq!(display_name(&serde_json::json!({})), "Conta");
+    }
+
+    #[test]
+    fn so_volume_de_verdade_conta_para_o_selo_de_incompleto() {
+        // Pasta `5-toubun no Hanayome (2017)` real: dois contêineres com os capítulos 1–123.
+        assert!(!is_volume("Caps. 1-100.zip"));
+        assert!(!is_volume("Caps 101-123.zip"));
+        // `cover.jpg` nunca foi volume, e as imagens soltas continuam de fora.
+        assert!(!is_volume("cover.jpg"));
+        // Volume mesmo: os três formatos que o leitor abre como capítulo único.
+        assert!(is_volume("Sabaku no Harem Vol 01.rar"));
+        assert!(is_volume("Abara v01 (2009).CBZ"), "extensão em maiúsculas conta");
+        assert!(is_volume("Cardcaptor Sakura Vol 01.cbr"));
     }
 
     #[test]
