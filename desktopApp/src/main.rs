@@ -3737,6 +3737,7 @@ impl App {
     }
 
     fn update_presence(&mut self) {
+        self.presence.set_generic(self.settings.discord_presence_style == "generico");
         if !self.settings.discord_presence {
             self.presence.update(presence::State::Disabled);
             return;
@@ -6108,7 +6109,26 @@ impl App {
                         self.settings.discord_presence = value;
                     }
                 }
-                y += 66.0;
+                y += 46.0;
+
+                // Estilo do cartão: com a marca do AniGUI ou só o que está tocando.
+                for (i, (label, value)) in [("AniGUI", "app"), ("Genérico", "generico")].into_iter().enumerate() {
+                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (theme_w + 12.0), y + 14.0), vec2(theme_w, 34.0));
+                    let active = self.settings.discord_presence_style == value;
+                    let resp = ui.interact(r, ui.scope_id().with(("discord-style", value)), Sense::click());
+                    if active {
+                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
+                    } else {
+                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+                        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+                    }
+                    let tw = text_width_p(p, label, font(13.0, 500));
+                    text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
+                    if resp.clicked() {
+                        self.settings.discord_presence_style = value.to_owned();
+                    }
+                }
+                y += 60.0;
 
                 // Player: embutido (libmpv) ou executáveis externos.
                 text(p, pos2(card.left() + 24.0, y), "Player", font(13.0, 500), FOREGROUND());

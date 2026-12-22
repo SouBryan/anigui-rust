@@ -3,7 +3,9 @@
 use discordipc::activity::{Activity, ActivityType, Assets, Timestamps};
 use discordipc::packet::Packet;
 use discordipc::Client;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Key do asset em Rich Presence > Art Assets no Developer Portal.
@@ -58,13 +60,25 @@ pub struct MediaInfo {
 pub struct Presence {
     tx: Sender<State>,
     last: Option<State>,
+    /// Estilo "genérico": o cartão não leva o ícone do AniGUI e a leitura usa o layout de `Watching`
+    /// (que o Discord desenha sem o nome da Application).
+    generic: Arc<AtomicBool>,
 }
 
 impl Presence {
     pub fn start() -> Self {
+        let generic = Arc::new(AtomicBool::new(false));
+        let flag = generic.clone();
         let (tx, rx) = mpsc::channel();
-        let _ = std::thread::Builder::new().name("discord-rpc".into()).spawn(move || run(rx));
-        Self { tx, last: None }
+        let _ = std::thread::Builder::new().name("discord-rpc".into()).spawn(move || run(rx, flag));
+        Self { tx, last: None, generic }
+    }
+
+    /// Troca o estilo; quando muda, o próximo `update` reenvia mesmo que o estado seja o mesmo.
+    pub fn set_generic(&mut self, on: bool) {
+        if self.generic.swap(on, Ordering::Relaxed) != on {
+            self.last = None;
+        }
     }
 
     /// Chamado todo frame; só envia quando muda (`start`/`end` toleram 3 s de deriva).
@@ -321,7 +335,17 @@ fn reading_lines(title: &str, series: Option<&str>, page: usize, pages: usize) -
     (details, state)
 }
 
-fn activity(state: &State, idle_since: i64) -> Activity {
+/// Cartão com a capa e, no estilo do AniGUI, o logo como selo (`small_image`). No estilo genérico o
+/// selo sai: o cartão fica igual ao de um serviço de streaming.
+fn cover_assets(cover: Option<&str>, text: &str, generic: bool) -> Assets {
+    match cover {
+        Some(url) if generic => Assets::new().large_image(url, Some(text)),
+        Some(url) => Assets::new().large_image(url, Some(text)).small_image(LARGE_IMAGE, Some("AniGUI")),
+        None => Assets::new().large_image(LARGE_IMAGE, Some("AniGUI")),
+    }
+}
+
+fn activity(state: &State, idle_since: i64, generic: bool) -> Activity {
     let default_assets = Assets::new().large_image(LARGE_IMAGE, Some("AniGUI"));
     match state {
         State::Disabled => Activity::new(),
@@ -339,12 +363,7 @@ fn activity(state: &State, idle_since: i64) -> Activity {
                 .assets(default_assets)
         }
         State::Watching { title, episode, cover, start, end, audio } => {
-            let assets = match cover {
-                Some(url) => Assets::new()
-                    .large_image(url, Some(&clip(title)))
-                    .small_image(LARGE_IMAGE, Some("AniGUI")),
-                None => default_assets,
-            };
+            let assets = cover_assets(cover.as_deref(), &clip(title), generic);
             let action = match (start, audio) {
                 (None, _) => "Pausado",
                 (_, true) => "Ouvindo",
@@ -370,13 +389,12 @@ fn activity(state: &State, idle_since: i64) -> Activity {
         }
         State::Reading { title, series, page, pages, start, cover } => {
             let (details, state) = reading_lines(title, series.as_deref(), *page, *pages);
-            let assets = match cover {
-                Some(url) => Assets::new()
-                    .large_image(url, Some(&details))
-                    .small_image(LARGE_IMAGE, Some("AniGUI")),
-                None => default_assets,
-            };
+            let assets = cover_assets(cover.as_deref(), &details, generic);
+            // `Watching` é o tipo que o Discord desenha como "Assistindo", sem o nome da Application no
+            // cartão. O padrão do estilo do AniGUI (`Playing`) mostra "Jogando / AniGUI".
+            let kind = if generic { ActivityType::Watching } else { ActivityType::Playing };
             Activity::new()
+                .kind(kind)
                 .details(details)
                 .state(state)
                 .assets(assets)
@@ -385,7 +403,7 @@ fn activity(state: &State, idle_since: i64) -> Activity {
     }
 }
 
-fn run(rx: Receiver<State>) {
+fn run(rx: Receiver<State>, generic: Arc<AtomicBool>) {
     // Sem ID no client.config.json: presence desligado (só esvazia a fila).
     let id = crate::config::discord_client_id().to_string();
     if id.is_empty() {
@@ -434,7 +452,8 @@ fn run(rx: Receiver<State>) {
         if matches!(state, State::Idle(_)) && last_sent.as_ref().is_some_and(|l| !matches!(l, State::Idle(_))) {
             idle_since = now();
         }
-        let packet = Packet::new_activity(Some(&activity(&state, idle_since)), None);
+        let style = generic.load(Ordering::Relaxed);
+        let packet = Packet::new_activity(Some(&activity(&state, idle_since, style)), None);
         match c.send_and_wait(packet) {
             Ok(_) => {
                 pending = None;
