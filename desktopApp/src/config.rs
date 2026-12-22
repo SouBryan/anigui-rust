@@ -14,10 +14,14 @@ pub struct ClientConfig {
     /// Application ID do Discord Developer Portal (Rich Presence); vazio desliga.
     #[serde(default)]
     pub discord_client_id: String,
-    /// Application usada no estilo genérico do presence (nome e ícone próprios, ex.: MyAnimeList).
-    /// Vazio cai na `discord_client_id`.
+    /// Application usada no estilo genérico do presence para anime (nome e ícone próprios, ex.:
+    /// "Animes"). Vazio cai na `discord_client_id`.
     #[serde(default, rename = "discordClientIdGenerico")]
     pub discord_client_id_generic: String,
+    /// Application do estilo genérico para mangá ("Mangas"): ler quadrinho não é assistir anime.
+    /// Vazio cai na `discordClientIdGenerico`.
+    #[serde(default, rename = "discordClientIdGenericoManga")]
+    pub discord_client_id_generic_manga: String,
 }
 
 static CONFIG: OnceLock<ClientConfig> = OnceLock::new();
@@ -54,6 +58,12 @@ pub fn discord_client_id() -> &'static str {
 pub fn discord_client_id_generic() -> &'static str {
     let generic = get().discord_client_id_generic.trim();
     if generic.is_empty() { discord_client_id() } else { generic }
+}
+
+/// Id do estilo genérico para mangá; sem um configurado, usa a de anime.
+pub fn discord_client_id_generic_manga() -> &'static str {
+    let manga = get().discord_client_id_generic_manga.trim();
+    if manga.is_empty() { discord_client_id_generic() } else { manga }
 }
 
 #[cfg(test)]
