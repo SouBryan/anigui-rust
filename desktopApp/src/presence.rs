@@ -436,9 +436,12 @@ fn app_id(state: &State, generic: bool) -> &'static str {
 }
 
 fn run(rx: Receiver<State>, generic: Arc<AtomicBool>) {
-    // Sem ID no client.config.json: presence desligado (só esvazia a fila).
-    let id = crate::config::discord_client_id().to_string();
-    if id.is_empty() {
+    // Sem nenhuma ID no client.config.json: presence desligado (só esvazia a fila). Uma id só no
+    // estilo genérico já basta, então as três vazias é que desligam.
+    let none_configured = crate::config::discord_client_id().is_empty()
+        && crate::config::discord_client_id_generic().is_empty()
+        && crate::config::discord_client_id_generic_manga().is_empty();
+    if none_configured {
         while rx.recv().is_ok() {}
         return;
     }
