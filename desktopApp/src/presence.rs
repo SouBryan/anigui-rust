@@ -1,6 +1,6 @@
 //! Discord Rich Presence: thread própria, sem travar a UI. Discord fechado = tenta de novo depois.
 
-use discordipc::activity::{Activity, ActivityType, Assets, Timestamps};
+use discordipc::activity::{Activity, ActivityType, Assets, Button, Timestamps};
 use discordipc::packet::Packet;
 use discordipc::Client;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const LARGE_IMAGE: &str = "anigui_512x512";
 /// Asset do MyAnimeList subido no mesmo Developer Portal, usado no estilo `generico`.
 const MAL_IMAGE: &str = "myanimelist_3840x3840";
+/// Rótulo do botão do cartão (o Discord aceita até 32 caracteres).
+const MAL_BUTTON: &str = "Ver no MyAnimeList";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IdleArea {
@@ -35,6 +37,8 @@ pub enum State {
         start: Option<i64>,
         end: Option<i64>,
         audio: bool,
+        /// Link do MyAnimeList: vira o botão do cartão ("Ver no MyAnimeList").
+        link: Option<String>,
     },
     Reading {
         /// Nome do arquivo aberto (`Capitulo 32.cbz`): o "capítulo" na segunda linha.
@@ -49,6 +53,8 @@ pub enum State {
         start: i64,
         /// Capa da série, vinda do catálogo de mangá. `None` quando o título não está no catálogo.
         cover: Option<String>,
+        /// Link do MyAnimeList do mangá: vira o botão do cartão.
+        link: Option<String>,
     },
 }
 
@@ -90,15 +96,15 @@ impl Presence {
         if let Some(last) = &self.last {
             let same = match (last, &state) {
                 (
-                    State::Watching { title: ta, episode: ea, cover: ca, start: Some(sa), end: enda, audio: xa },
-                    State::Watching { title: tb, episode: eb, cover: cb, start: Some(sb), end: endb, audio: yb },
+                    State::Watching { title: ta, episode: ea, cover: ca, start: Some(sa), end: enda, audio: xa, link: la },
+                    State::Watching { title: tb, episode: eb, cover: cb, start: Some(sb), end: endb, audio: yb, link: lb },
                 ) => {
                     let end_ok = match (enda, endb) {
                         (Some(a), Some(b)) => (a - b).abs() <= 3,
                         (None, None) => true,
                         _ => false,
                     };
-                    ta == tb && ea == eb && ca == cb && xa == yb && (sa - sb).abs() <= 3 && end_ok
+                    ta == tb && ea == eb && ca == cb && xa == yb && la == lb && (sa - sb).abs() <= 3 && end_ok
                 }
                 _ => last == &state,
             };
@@ -368,7 +374,7 @@ fn activity(state: &State, idle_since: i64, generic: bool) -> Activity {
                 .timestamps(Timestamps::new().start(idle_since))
                 .assets(default_assets)
         }
-        State::Watching { title, episode, cover, start, end, audio } => {
+        State::Watching { title, episode, cover, start, end, audio, link } => {
             let assets = cover_assets(cover.as_deref(), &clip(title), generic);
             let action = match (start, audio) {
                 (None, _) => "Pausado",
@@ -391,20 +397,27 @@ fn activity(state: &State, idle_since: i64, generic: bool) -> Activity {
                 }
                 a = a.timestamps(ts);
             }
+            if let Some(url) = link {
+                a = a.button(Button::new(MAL_BUTTON, url));
+            }
             a
         }
-        State::Reading { title, series, page, pages, start, cover } => {
+        State::Reading { title, series, page, pages, start, cover, link } => {
             let (details, state) = reading_lines(title, series.as_deref(), *page, *pages);
             let assets = cover_assets(cover.as_deref(), &details, generic);
             // `Watching` é o tipo que o Discord desenha como "Assistindo", sem o nome da Application no
             // cartão. O padrão do estilo do AniGUI (`Playing`) mostra "Jogando / AniGUI".
             let kind = if generic { ActivityType::Watching } else { ActivityType::Playing };
-            Activity::new()
+            let mut a = Activity::new()
                 .kind(kind)
                 .details(details)
                 .state(state)
                 .assets(assets)
-                .timestamps(Timestamps::new().start(*start))
+                .timestamps(Timestamps::new().start(*start));
+            if let Some(url) = link {
+                a = a.button(Button::new(MAL_BUTTON, url));
+            }
+            a
         }
     }
 }
@@ -580,6 +593,55 @@ mod tests {
         assert_eq!(extract_episode("Anime Ep 15.mp4").as_deref(), Some("Episódio 15"));
         assert_eq!(extract_episode("Anime S02E03v2.mkv").as_deref(), Some("Episódio 03"));
         assert_eq!(extract_episode("Kimi no Na wa [BD 1080p].mkv"), None);
+    }
+
+    #[test]
+    fn cartao_leva_o_botao_do_myanimelist_quando_a_serie_tem_id() {
+        let lendo = State::Reading {
+            title: "Capitulo 32.cbz".into(),
+            series: Some("5-toubun no Hanayome".into()),
+            page: 7,
+            pages: 20,
+            start: 1_700_000_000,
+            cover: None,
+            link: Some("https://myanimelist.net/manga/103851".into()),
+        };
+        let cartao = activity(&lendo, 0, true);
+        // É o que vai no pacote: o Discord desenha a partir daqui.
+        let json = serde_json::to_string(&cartao).unwrap();
+        let botao = cartao.buttons.expect("cartão de leitura devia ter botão").remove(0);
+        assert_eq!(botao.label, "Ver no MyAnimeList");
+        assert_eq!(botao.url, "https://myanimelist.net/manga/103851");
+
+        assert!(json.contains("\"buttons\""), "pacote sem buttons: {json}");
+        assert!(json.contains("myanimelist.net/manga/103851"), "url fora do pacote: {json}");
+
+        // Assistindo também leva, junto da barra de progresso.
+        let vendo = State::Watching {
+            title: "Bad Girl".into(),
+            episode: Some("Episódio 01".into()),
+            cover: None,
+            start: Some(1_700_000_000),
+            end: Some(1_700_001_400),
+            audio: false,
+            link: Some("https://myanimelist.net/anime/47917".into()),
+        };
+        assert_eq!(
+            activity(&vendo, 0, false).buttons.expect("devia ter botão")[0].url,
+            "https://myanimelist.net/anime/47917"
+        );
+
+        // Sem par no MAL, nenhum botão é inventado.
+        let sem_id = State::Reading {
+            title: "Capitulo 32.cbz".into(),
+            series: None,
+            page: 0,
+            pages: 20,
+            start: 1_700_000_000,
+            cover: None,
+            link: None,
+        };
+        assert!(activity(&sem_id, 0, true).buttons.is_none());
     }
 
     #[test]

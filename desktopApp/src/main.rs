@@ -3757,7 +3757,16 @@ impl App {
             let series = self.mangas.as_deref().and_then(|entries| manga::series_for(entries, &r.remote));
             let cover = series.map(|entry| entry.image.clone()).filter(|image| !image.is_empty());
             let series = series.map(|entry| entry.title.clone());
-            presence::State::Reading { title: r.title.clone(), series, page: r.index, pages: r.pages.len(), start: r.started, cover }
+            let link = self.reader_mal_id().map(|id| mal_url(true, id));
+            presence::State::Reading {
+                title: r.title.clone(),
+                series,
+                page: r.index,
+                pages: r.pages.len(),
+                start: r.started,
+                cover,
+                link,
+            }
         } else if let Some(player) = self.player.as_ref().filter(|_| !self.player_hidden)
             && let Ok(p) = player.lock()
             && !p.eof()
@@ -3778,6 +3787,7 @@ impl App {
                 start,
                 end,
                 audio: self.player_audio,
+                link: info.mal_id.map(|id| mal_url(false, id)),
             }
         } else if let Some(ext) = &self.external_proc {
             let info = presence::resolve_media(ext.remote.as_deref(), &ext.title, catalog);
@@ -3788,6 +3798,7 @@ impl App {
                 start: Some(ext.started_at),
                 end: None,
                 audio: is_audio(&ext.title),
+                link: info.mal_id.map(|id| mal_url(false, id)),
             }
         } else {
             let area = if self.active_playlist.is_some() {
