@@ -27,6 +27,10 @@ pub struct Settings {
     /// Exibe atividade atual no Discord Rich Presence. Padrão ligado.
     #[serde(default = "default_discord_presence")]
     pub discord_presence: bool,
+    /// Estilo do presence: `app` mostra o cartão do AniGUI (nome e ícone da Application) e `generico`
+    /// mostra só o que está tocando, sem a marca do AniGUI no cartão.
+    #[serde(default = "default_presence_style")]
+    pub discord_presence_style: String,
     /// Modo de leitura do mangá: `ltr` (ocidental), `rtl` (mangá japonês) ou `webtoon` (coluna
     /// contínua, sem virada de página).
     #[serde(default = "default_reader_mode")]
@@ -42,6 +46,10 @@ fn default_reader_mode() -> String {
 
 fn default_discord_presence() -> bool {
     true
+}
+
+fn default_presence_style() -> String {
+    "app".to_owned()
 }
 
 fn default_volume() -> u32 {
@@ -70,6 +78,7 @@ impl Default for Settings {
             volume_video: default_volume(),
             volume_audio: default_volume(),
             discord_presence: default_discord_presence(),
+            discord_presence_style: default_presence_style(),
             reader_mode: default_reader_mode(),
             reader_fit_width: false,
         }
@@ -91,6 +100,9 @@ impl Settings {
         }
         if !matches!(self.reader_mode.as_str(), "ltr" | "rtl" | "webtoon") {
             self.reader_mode = default_reader_mode();
+        }
+        if !matches!(self.discord_presence_style.as_str(), "app" | "generico") {
+            self.discord_presence_style = default_presence_style();
         }
         self.mpv_path = self.mpv_path.trim().to_owned();
         self.vlc_path = self.vlc_path.trim().to_owned();
