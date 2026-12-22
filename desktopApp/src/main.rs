@@ -3643,6 +3643,7 @@ impl App {
             webtoon_step: 0.0,
             webtoon_anchor: None,
             ratios: std::collections::HashMap::new(),
+            started: presence::now(),
             cancel: cancel.clone(),
         });
         prune_reader_cache(self.reader.as_ref().map(|reader| reader.file.as_path()));
@@ -3710,6 +3711,7 @@ impl App {
             webtoon_step: 0.0,
             webtoon_anchor: None,
             ratios: std::collections::HashMap::new(),
+            started: presence::now(),
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
         prune_reader_cache(self.reader.as_ref().map(|reader| reader.file.as_path()));
@@ -3746,8 +3748,10 @@ impl App {
         }
         let catalog = self.catalog.as_deref();
         let state = if let Some(r) = &self.reader {
-            let cover = self.mangas.as_deref().and_then(|entries| manga::cover_for(entries, &r.remote));
-            presence::State::Reading { title: r.title.clone(), page: r.index, pages: r.pages.len(), cover }
+            let series = self.mangas.as_deref().and_then(|entries| manga::series_for(entries, &r.remote));
+            let cover = series.map(|entry| entry.image.clone()).filter(|image| !image.is_empty());
+            let series = series.map(|entry| entry.title.clone());
+            presence::State::Reading { title: r.title.clone(), series, page: r.index, pages: r.pages.len(), start: r.started, cover }
         } else if let Some(player) = self.player.as_ref().filter(|_| !self.player_hidden)
             && let Ok(p) = player.lock()
             && !p.eof()
@@ -7193,6 +7197,8 @@ struct Reader {
     /// Proporção (altura / largura) de cada página já decodificada: a coluna precisa dela para
     /// empilhar páginas que ainda não chegaram.
     ratios: std::collections::HashMap<usize, f32>,
+    /// Quando o capítulo abriu (epoch): é o "há quanto tempo" do Rich Presence.
+    started: i64,
     cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -9016,6 +9022,7 @@ mod tests {
             webtoon_step: 0.0,
             webtoon_anchor: None,
             ratios: std::collections::HashMap::new(),
+            started: 1_700_000_000,
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
