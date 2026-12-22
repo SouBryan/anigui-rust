@@ -221,6 +221,8 @@ struct App {
     track_menu: Option<String>,
     pending_play: Option<String>,
     pending_read: Option<String>,
+    /// Pasta pedida por `--folder`, aberta assim que a sessão carregar.
+    pending_folder: Option<String>,
     reader: Option<Reader>,
     reader_seq: u64,
     presence: presence::Presence,
@@ -344,6 +346,7 @@ impl App {
             track_menu: None,
             pending_play: None,
             pending_read: None,
+            pending_folder: None,
             reader: None,
             reader_seq: 0,
             presence: presence::Presence::start(),
@@ -379,6 +382,9 @@ impl App {
         }
         if let Some(path) = arg_value(&args, "--cbz") {
             app.pending_read = Some(path);
+        }
+        if let Some(path) = arg_value(&args, "--folder") {
+            app.pending_folder = Some(path);
         }
         // Captura das imagens do README: estado inicial forçado por ANIGUI_SHOT_STATE.
         match std::env::var("ANIGUI_SHOT_STATE").as_deref() {
@@ -1393,6 +1399,7 @@ impl App {
                 self.active_playlist = None;
                 self.search_page = false;
                 self.catalog_mode = false;
+                self.mangas_mode = false;
                 // A listagem da pasta ainda está na tela: voltar da playlist/catálogo não recarrega.
                 if path == self.path && self.listing.is_some() && matches!(self.phase, Phase::Ready) {
                     return true;
@@ -1408,6 +1415,7 @@ impl App {
                 self.pl_target = Some(id);
                 self.pl_picker = false;
                 self.catalog_mode = false;
+                self.mangas_mode = false;
                 self.search_page = false;
                 self.scroll = 0.0;
                 true
@@ -1441,6 +1449,7 @@ impl App {
                 self.search_page = true;
                 self.active_playlist = None;
                 self.catalog_mode = false;
+                self.mangas_mode = false;
                 self.scroll = 0.0;
                 self.run_search(ctx);
                 true
@@ -1460,8 +1469,14 @@ impl App {
         self.container = None;
         self.search_page = false;
         self.catalog_mode = false;
+        self.mangas_mode = false;
         self.search = None;
         self.selected.clear();
+        // Pasta do acervo de mangá: o catálogo de volumes faz falta aqui (selo de incompleto), então
+        // carrega na primeira visita em vez de esperar a tela Mangás.
+        if path.starts_with("Mangás") && self.mangas.is_none() {
+            self.load_mangas(ctx);
+        }
         let target = path.clone();
         self.spawn(ctx, move || match session_client(session) {
             Ok((session, client)) => match client.list(&target) {
@@ -1595,6 +1610,10 @@ impl App {
                     let title = remote.rsplit('/').next().unwrap_or("Player").to_owned();
                     self.open_player(ctx, remote, title);
                 }
+                if let Some(path) = self.pending_folder.take() {
+                    self.go(ctx, path);
+                    return;
+                }
                 if let Some(remote) = self.pending_read.take() {
                     let title = remote.rsplit('/').next().unwrap_or("Mangá").to_owned();
                     self.open_reader(ctx, remote, title);
@@ -1710,6 +1729,24 @@ impl App {
             }
             None => (0, 0, 0),
         }
+    }
+
+    /// Volumes que a pasta aberta tem de fato, quando o catálogo de mangá diz que faltam. Fica fora das
+    /// telas de catálogo, da busca e do contêiner de capítulos, onde `self.path` não é a pasta do título.
+    fn manga_volume_gap(&self) -> Option<(usize, usize)> {
+        if self.catalog_mode || self.mangas_mode || self.search_page || self.container.is_some() {
+            return None;
+        }
+        let entries = self.mangas.as_deref()?;
+        let listing = self.listing.as_ref()?;
+        // Só arquivo de capítulo (zip/rar): `cover.jpg` e outras imagens soltas não são volume, e contá-las
+        // esconderia um volume faltando.
+        let chapters = listing
+            .files
+            .iter()
+            .filter(|f| !f.is_directory && matches!(chapter::kind_of(&f.name), chapter::Kind::Zip | chapter::Kind::Rar))
+            .count();
+        manga::volume_gap(entries, &self.path, chapters)
     }
 
     fn show_connect_modal(&self) -> bool {
@@ -3709,7 +3746,8 @@ impl App {
         }
         let catalog = self.catalog.as_deref();
         let state = if let Some(r) = &self.reader {
-            presence::State::Reading { title: r.title.clone(), page: r.index, pages: r.pages.len() }
+            let cover = self.mangas.as_deref().and_then(|entries| manga::cover_for(entries, &r.remote));
+            presence::State::Reading { title: r.title.clone(), page: r.index, pages: r.pages.len(), cover }
         } else if let Some(player) = self.player.as_ref().filter(|_| !self.player_hidden)
             && let Ok(p) = player.lock()
             && !p.eof()
@@ -4692,6 +4730,12 @@ impl App {
             let bw = text_width_p(p, &format_size(bytes), font(12.0, 500));
             text(p, pos2(x, cy - 8.0), &format_size(bytes), font(12.0, 500), MUTED());
             x += bw + 12.0;
+        }
+
+        // Selo de incompleto: o catálogo de mangá diz quantos volumes a série tem; a pasta aberta mostra
+        // menos capítulos que isso.
+        if let Some((have, want)) = self.manga_volume_gap() {
+            x += draw_badge(p, pos2(x, cy - 15.0), &format!("{have}/{want}"), "volumes", Icon::Info) + 12.0;
         }
 
         // Pasta inteira para a playlist ou streaming direto em sequência.

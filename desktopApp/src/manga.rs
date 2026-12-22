@@ -124,6 +124,34 @@ pub fn fetch(report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String>
     Ok(out)
 }
 
+/// Capa da série a que um arquivo remoto pertence. Serve ao Rich Presence: lendo
+/// `Mangás/Séries Mangás/Letra A/Abara (2005)/Abara Vol 01.rar`, a capa é a da pasta `Abara (2005)`.
+/// Escolhe a pasta mais funda que casa, para não pegar a capa de um título cujo nome é prefixo de outro.
+pub fn cover_for(entries: &[Entry], remote: &str) -> Option<String> {
+    let mut best: Option<&Entry> = None;
+    for entry in entries {
+        let folder = entry.folder();
+        if folder.is_empty() || !remote.starts_with(&folder) {
+            continue;
+        }
+        if best.map(|b| folder.len() > b.folder().len()).unwrap_or(true) {
+            best = Some(entry);
+        }
+    }
+    best.map(|e| e.image.clone()).filter(|image| !image.is_empty())
+}
+
+/// Quantos volumes a pasta aberta tem de fato, quando ela fica devendo ao catálogo:
+/// `Some((tem, esperado))` só quando há capítulo na pasta e faltam volumes.
+///
+/// Pasta que só tem subpastas (`Versão Chrono`, `Versão Panini`) devolve `None`: ali não dá para saber
+/// quantos volumes existem sem descer um nível, e marcar como incompleto seria mentira.
+pub fn volume_gap(entries: &[Entry], folder: &str, chapters: usize) -> Option<(usize, usize)> {
+    let entry = entries.iter().find(|e| e.folder() == folder)?;
+    let want = entry.episodes.filter(|volumes| *volumes > 0)? as usize;
+    (chapters > 0 && chapters < want).then_some((chapters, want))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +207,46 @@ mod tests {
         assert!(parse_page(&sem_id).is_empty());
         let sem_nome = serde_json::json!({ "mangas": [{ "id": 5, "name": "  " }] });
         assert!(parse_page(&sem_nome).is_empty());
+    }
+
+    fn entradas() -> Vec<Entry> {
+        parse_page(&body())
+    }
+
+    #[test]
+    fn capa_do_arquivo_aberto_vem_da_pasta_de_titulo() {
+        let entries = entradas();
+        let remote = "Mangás/Séries Mangás/Letra S/Sabaku no Harem (2014)/Sabaku no Harem Vol 01.rar";
+        assert_eq!(cover_for(&entries, remote), Some("https://s4.anilist.co/x.jpg".to_owned()));
+        // Arquivo fora de qualquer pasta do catálogo não tem capa.
+        assert_eq!(cover_for(&entries, "Mangás/Séries Mangás/Letra Z/Outro (2001)/a.rar"), None);
+        // Série sem capa no catálogo também não inventa uma.
+        let sem_capa = "Mangás/Séries Mangás/Letra O/One Piece (1997)/One Piece Vol 01.cbz";
+        assert_eq!(cover_for(&entries, sem_capa), None);
+    }
+
+    #[test]
+    fn capa_pega_a_pasta_mais_funda() {
+        let curta = Entry { id: -1, name: "Abara (2005)".into(), path: "Mangás/A".into(), image: "curta".into(), ..Entry::default() };
+        let funda = Entry { id: -2, name: "Chrono".into(), path: "Mangás/A/Abara (2005)".into(), image: "funda".into(), ..Entry::default() };
+        let entries = vec![curta, funda];
+        assert_eq!(cover_for(&entries, "Mangás/A/Abara (2005)/Chrono/01.rar"), Some("funda".to_owned()));
+    }
+
+    #[test]
+    fn selo_de_incompleto_so_quando_faltam_volumes() {
+        let entries = entradas();
+        let pasta = "Mangás/Séries Mangás/Letra S/Sabaku no Harem (2014)";
+        assert_eq!(volume_gap(&entries, pasta, 4), Some((4, 10)));
+        assert_eq!(volume_gap(&entries, pasta, 10), None, "completo não ganha selo");
+        assert_eq!(volume_gap(&entries, pasta, 12), None, "sobra não ganha selo");
+        assert_eq!(volume_gap(&entries, pasta, 0), None, "pasta só com subpastas não ganha selo");
+
+        // Série em andamento (volumes nulos) nunca é marcada.
+        let em_andamento = "Mangás/Séries Mangás/Letra O/One Piece (1997)";
+        assert_eq!(volume_gap(&entries, em_andamento, 3), None);
+        // Pasta fora do catálogo também não.
+        assert_eq!(volume_gap(&entries, "Mangás/Outra (2001)", 3), None);
     }
 
     #[test]
