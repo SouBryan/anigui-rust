@@ -38,6 +38,9 @@ pub struct Settings {
     /// Leitor de mangá ajustado pela largura em vez de caber inteiro na janela.
     #[serde(default)]
     pub reader_fit_width: bool,
+    /// O aviso de estrela no GitHub já foi dispensado (qualquer um dos dois botões) e não volta.
+    #[serde(default)]
+    pub star_notice_hidden: bool,
 }
 
 fn default_reader_mode() -> String {
@@ -81,6 +84,7 @@ impl Default for Settings {
             discord_presence_style: default_presence_style(),
             reader_mode: default_reader_mode(),
             reader_fit_width: false,
+            star_notice_hidden: false,
         }
     }
 }
@@ -155,6 +159,7 @@ mod tests {
         assert!(s.discord_presence);
         assert_eq!(s.reader_mode, "ltr");
         assert!(!s.reader_fit_width);
+        assert!(!s.star_notice_hidden);
     }
 
     #[test]

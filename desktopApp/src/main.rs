@@ -1883,6 +1883,10 @@ impl App {
             self.transfer_panel(ui, &painter, transfer_rect);
         });
 
+        if !has_overlay && !self.settings.star_notice_hidden {
+            self.star_notice(ui, &painter, browser_rect);
+        }
+
         if self.show_connect_modal() {
             self.connect_modal(ui, &painter, full);
         } else if let Some(modal) = self.modal {
@@ -1903,6 +1907,51 @@ impl App {
             if ui.interact(r, ui.scope_id().with("player-toast"), Sense::click()).clicked() {
                 self.player_error = None;
             }
+        }
+    }
+
+    /// Aviso para dar estrela no GitHub: um card no canto de cima do explorador, com um botão que
+    /// abre o repositório e outro que só fecha. Qualquer um dos dois desliga o aviso para sempre.
+    fn star_notice(&mut self, ui: &mut egui::Ui, p: &egui::Painter, panel: Rect) {
+        let card = star_notice_rect(panel);
+        draw_panel(p, card, RADIUS_CARD);
+        let font_title = font(13.0, if theme::is_twice() { 700 } else { 600 });
+        let font_body = font(12.0, 400);
+        let inner = card.width() - 28.0;
+        let title = truncate_w(p, STAR_NOTICE_TITLE, font_title.clone(), inner);
+        text(p, pos2(card.left() + 14.0, card.top() + 12.0), &title, font_title, FOREGROUND());
+        let body = truncate_w(p, STAR_NOTICE_BODY, font_body.clone(), inner);
+        text(p, pos2(card.left() + 14.0, card.top() + 34.0), &body, font_body, MUTED());
+
+        let (close, star) = star_notice_buttons(card);
+        let closed = notice_button(
+            ui,
+            p,
+            close,
+            ui.scope_id().with("star-notice-close"),
+            Icon::Heart,
+            "Já dei",
+            false,
+            "Fechar, já dei uma estrela",
+        )
+        .clicked();
+        let starred = notice_button(
+            ui,
+            p,
+            star,
+            ui.scope_id().with("star-notice-star"),
+            Icon::Star,
+            "Dar estrela",
+            true,
+            "Abrir o repositório no GitHub",
+        )
+        .clicked();
+        if starred && let Err(e) = auth::open_url(STAR_NOTICE_URL) {
+            self.player_error = Some(format!("abrir o GitHub: {e}"));
+        }
+        if closed || starred {
+            self.settings.star_notice_hidden = true;
+            let _ = settings::save(&self.settings);
         }
     }
 
@@ -6783,6 +6832,61 @@ fn secondary_button(
     resp
 }
 
+/// Texto e medidas do aviso de estrela: card estreito no canto de cima do explorador.
+const STAR_NOTICE_URL: &str = "https://github.com/SouBryan/anigui-rust";
+const STAR_NOTICE_TITLE: &str = "Deixe uma estrela no GitHub";
+const STAR_NOTICE_BODY: &str = "Mostre seu apoio para o AniGUI continuar.";
+const STAR_NOTICE_W: f32 = 300.0;
+const STAR_NOTICE_H: f32 = 100.0;
+
+/// Card do aviso, logo abaixo do cabeçalho do explorador (que dobra de altura em janela estreita).
+fn star_notice_rect(panel: Rect) -> Rect {
+    let w = STAR_NOTICE_W.min((panel.width() - 32.0).max(220.0));
+    let header_h = if panel.width() < 910.0 { 100.0 } else { 60.0 };
+    Rect::from_min_size(
+        pos2(panel.right() - 16.0 - w, panel.top() + header_h + 12.0),
+        vec2(w, STAR_NOTICE_H),
+    )
+}
+
+/// Os dois botões na fileira de baixo do card: fechar à esquerda, dar estrela à direita.
+fn star_notice_buttons(card: Rect) -> (Rect, Rect) {
+    let h = 30.0;
+    let w = (card.width() - 28.0 - 8.0) / 2.0;
+    let y = card.bottom() - 12.0 - h;
+    let close = Rect::from_min_size(pos2(card.left() + 14.0, y), vec2(w, h));
+    let star = Rect::from_min_size(pos2(close.right() + 8.0, y), vec2(w, h));
+    (close, star)
+}
+
+/// Botão do aviso: fundo, hover e foco vêm dos botões padrão, para o visual valer igual nos quatro
+/// temas. O ícone e o rótulo entram por cima porque os botões do app não têm ícone.
+fn notice_button(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id: egui::Id,
+    icon: Icon,
+    label: &str,
+    primary: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let resp = if primary {
+        primary_button(ui, p, rect, id, "", true, tooltip)
+    } else {
+        secondary_button(ui, p, rect, id, "", true, tooltip)
+    };
+    let twice = theme::is_twice();
+    let f = font(12.0, if twice { 700 } else { 500 });
+    let fg = if primary { WHITE() } else { FOREGROUND() };
+    let gap = 6.0;
+    let iw = 14.0;
+    let x = rect.center().x - (iw + gap + text_width_p(p, label, f.clone())) / 2.0;
+    icons::draw(p, Rect::from_center_size(pos2(x + iw / 2.0, rect.center().y), vec2(iw, iw)), icon, fg, 1.8);
+    text(p, pos2(x + iw + gap, rect.center().y - 8.0), label, f, fg);
+    resp
+}
+
 fn draw_badge(p: &egui::Painter, pos: Pos2, count: &str, label: &str, icon: Icon) -> f32 {
     let w = 12.0 + 12.0 + 6.0 + text_width_p(p, count, font(12.0, 600)) + 4.0 + text_width_p(p, label, font(12.0, 500)) + 12.0;
     let r = Rect::from_min_size(pos, vec2(w, 30.0));
@@ -8429,6 +8533,28 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aviso_de_estrela_cabe_no_canto_do_explorador() {
+        let panel = Rect::from_min_size(pos2(16.0, 16.0), vec2(1000.0, 560.0));
+        let card = star_notice_rect(panel);
+        assert_eq!(card.top(), panel.top() + 72.0, "começa abaixo do cabeçalho de 60");
+        assert_eq!(card.right(), panel.right() - 16.0);
+        assert_eq!(card.width(), STAR_NOTICE_W);
+
+        let (close, star) = star_notice_buttons(card);
+        assert!(close.left() >= card.left() && star.right() <= card.right());
+        assert!(star.left() >= close.right(), "os botões não se sobrepõem");
+        assert!(close.bottom() <= card.bottom(), "os botões ficam dentro do card");
+        assert!(close.top() > card.top() + 46.0, "abaixo do texto");
+
+        // Janela estreita: o cabeçalho dobra para 100 e o card acompanha, sem sair do painel.
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 400.0));
+        let card = star_notice_rect(narrow);
+        assert_eq!(card.top(), 112.0);
+        assert_eq!(card.right(), narrow.right() - 16.0);
+        assert!(card.width() >= 220.0 && card.width() < STAR_NOTICE_W);
+    }
 
     #[test]
     fn barra_do_player_segue_as_medidas_do_player_de_referencia() {
