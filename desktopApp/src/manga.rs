@@ -94,7 +94,8 @@ pub fn fetch(report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String>
         }
         out.extend(items);
         report(out.len(), total.max(out.len()));
-        if out.len() >= total || page >= 20 {
+        // `total` ausente (0) não pode encerrar a paginação: encerraria com uma página só, calado.
+        if (total > 0 && out.len() >= total) || page >= 20 {
             break;
         }
         page += 1;

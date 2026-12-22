@@ -133,6 +133,10 @@ struct App {
     mangas_error: Option<String>,
     mangas_rx: Option<Receiver<Msg>>,
     mangas_letter: Option<char>,
+    /// Lista já filtrada da tela de mangá e a chave (busca, letra, tamanho do catálogo) que a gerou.
+    /// Sem isso a grade refiltrava e clonava as 1.016 entradas a cada quadro.
+    mangas_filter: Vec<catalog::Entry>,
+    mangas_filter_for: Option<(String, Option<char>, usize)>,
     covers: CoverCache<egui::TextureHandle>,
     cover_failed: HashSet<i64>,
     cover_tx: std::sync::mpsc::Sender<(i64, Option<Vec<u8>>)>,
@@ -274,6 +278,8 @@ impl App {
             mangas_error: None,
             mangas_rx: None,
             mangas_letter: None,
+            mangas_filter: Vec::new(),
+            mangas_filter_for: None,
             covers: CoverCache::new(COVER_BUDGET),
             cover_failed: HashSet::new(),
             cover_tx,
@@ -677,6 +683,7 @@ impl App {
         match msg {
             Msg::MangaReady(entries) => {
                 self.mangas = Some(entries);
+                self.mangas_filter_for = None;
                 self.mangas_progress = None;
                 self.mangas_error = None;
             }
@@ -3475,11 +3482,11 @@ impl App {
             }
             return;
         }
-        let Some(entries) = self.mangas.clone() else {
+        if self.mangas.is_none() {
             centered(p, rect.center().x, rect.center().y - 10.0, "Carregando mangás…");
             self.load_mangas(ui.ctx());
             return;
-        };
+        }
 
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
         if let Some(value) = self.letter_bar(ui, p, bar, self.mangas_letter) {
@@ -3487,29 +3494,19 @@ impl App {
             self.scroll = 0.0;
         }
 
-        // Busca própria: a caixa do topo filtra este catálogo (não consulta o acervo) enquanto a tela
-        // de mangá está aberta. `catalog::search` já ordena exato > prefixo > contém.
-        let filtered: Vec<catalog::Entry> = if self.query.trim().is_empty() {
-            entries
-                .into_iter()
-                .filter(|e| match self.mangas_letter {
-                    None => true,
-                    Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
-                })
-                .collect()
-        } else {
-            catalog::search(&entries, self.query.trim())
-                .into_iter()
-                .filter(|e| match self.mangas_letter {
-                    None => true,
-                    Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
-                })
-                .cloned()
-                .collect()
-        };
-
+        // Busca própria: a caixa do topo filtra este catálogo (não consulta o acervo) e a barra de
+        // letras recorta por inicial. A lista é memoizada pela chave abaixo: refiltrar 1.016 entradas
+        // a cada quadro é desperdício num app que repinta enquanto o mouse anda.
+        let key = (self.query.trim().to_owned(), self.mangas_letter, self.mangas.as_ref().map_or(0, Vec::len));
+        if self.mangas_filter_for.as_ref() != Some(&key) {
+            self.mangas_filter = filter_mangas(self.mangas.as_deref().unwrap_or(&[]), &key.0, key.1);
+            self.mangas_filter_for = Some(key);
+        }
+        // `catalog_grid` precisa de `&mut self`: a lista sai e volta, sem clonar.
+        let filtered = std::mem::take(&mut self.mangas_filter);
         let grid = Rect::from_min_max(pos2(rect.left(), bar.bottom() + 10.0), rect.max);
         self.catalog_grid(ui, p, grid, &filtered, "vols");
+        self.mangas_filter = filtered;
     }
 
     fn search_results(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
@@ -5132,12 +5129,12 @@ impl App {
             vgradient(p, top, Color32::from_black_alpha(170), Color32::TRANSPARENT);
             let title = truncate(&self.player_title, 80);
             text(p, pos2(video.left() + 20.0, video.top() + 16.0), &title, font(16.0, 600), WHITE());
-            // Botão do MyAnimeList ao lado do título: sem par no MAL, não aparece.
+            // Botão do MyAnimeList ao lado do título: sem par no MAL, não aparece. A posição é presa
+            // dentro do vídeo, senão um título longo em janela estreita joga a etiqueta para fora.
             let mal_id = self.player_mal_id();
-            let mal_rect = Rect::from_min_size(
-                pos2(video.left() + 32.0 + text_width_p(p, &title, font(16.0, 600)), video.top() + 12.0),
-                vec2(44.0, 24.0),
-            );
+            let mal_x = (32.0 + text_width_p(p, &title, font(16.0, 600))).clamp(0.0, (video.width() - 60.0).max(0.0));
+            let mal_rect =
+                Rect::from_min_size(pos2(video.left() + mal_x, video.top() + 12.0), vec2(44.0, 24.0));
             let mal_clicked = mal_id.is_some()
                 && reader_pill(ui, p, mal_rect, ui.scope_id().with("player-mal"), "MAL", false, "Abrir no MyAnimeList")
                     .clicked();
@@ -6980,7 +6977,8 @@ fn sibling_chapter(
     let (dirs, _) = list(parent)?;
     for next in next_folders(dirs.iter().map(String::as_str), folder) {
         let dir = join_path(parent, &next);
-        let (_, files) = list(&dir)?;
+        // Pasta que não lista (sumiu do acervo, 404) não impede a seguinte: seguir é melhor que parar.
+        let Ok((_, files)) = list(&dir) else { continue };
         if let Some(chapter) = first_chapter(files.iter().map(String::as_str)) {
             return Ok(Some((join_path(&dir, &chapter), chapter)));
         }
@@ -6996,6 +6994,20 @@ fn sibling_chapter(
 /// guardada assim fica sem selo: silêncio é melhor que um número errado. Contêiner `.rar` escapa.
 fn is_volume(name: &str) -> bool {
     matches!(ext_of(name).as_str(), "cbz" | "cbr" | "rar")
+}
+
+/// Lista da tela de mangá: recorte pela inicial escolhida e, se há busca, o resultado dela (que
+/// `catalog::search` já ordena exato > prefixo > contém).
+fn filter_mangas(entries: &[catalog::Entry], query: &str, letter: Option<char>) -> Vec<catalog::Entry> {
+    let by_letter = |e: &&catalog::Entry| match letter {
+        None => true,
+        Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
+    };
+    if query.is_empty() {
+        entries.iter().filter(by_letter).cloned().collect()
+    } else {
+        catalog::search(entries, query).into_iter().filter(by_letter).cloned().collect()
+    }
 }
 
 /// Link do MyAnimeList do botão do cabeçalho. `manga` separa as duas seções do site.
@@ -8914,6 +8926,23 @@ mod tests {
 
         // Sem nada de nome, nem o e-mail vazio viram um cartão em branco.
         assert_eq!(display_name(&serde_json::json!({})), "Conta");
+    }
+
+    #[test]
+    fn lista_de_manga_filtra_por_letra_e_por_busca() {
+        let e = |name: &str| catalog::Entry { name: name.to_owned(), title: name.to_owned(), ..catalog::Entry::default() };
+        let entries = vec![e("Berserk (1989)"), e("Blue Lock (2018)"), e("Abara (2005)")];
+
+        // Sem letra e sem busca: tudo.
+        assert_eq!(filter_mangas(&entries, "", None).len(), 3);
+        // Letra recorta pela inicial do nome da pasta.
+        let b: Vec<String> = filter_mangas(&entries, "", Some('B')).into_iter().map(|e| e.name).collect();
+        assert_eq!(b, vec!["Berserk (1989)", "Blue Lock (2018)"]);
+        // Busca do topo e letra se combinam.
+        let hits: Vec<String> = filter_mangas(&entries, "blue", Some('B')).into_iter().map(|e| e.name).collect();
+        assert_eq!(hits, vec!["Blue Lock (2018)"]);
+        // Busca que só casa fora da letra escolhida não volta.
+        assert!(filter_mangas(&entries, "abara", Some('B')).is_empty());
     }
 
     #[test]
