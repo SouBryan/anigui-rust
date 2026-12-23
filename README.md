@@ -22,6 +22,10 @@ Projeto independente, reconhecido oficialmente pelo Anitsu e mantido em colabora
 
 ![Catálogo](docs/catalogo.png)
 
+![Mangás](docs/mangas.png)
+
+![Leitor de mangá](docs/leitor.png)
+
 ![Playlist](docs/playlist.png)
 
 ## Baixar
@@ -77,6 +81,22 @@ Sem a biblioteca o app abre, mas só os players externos funcionam.
 Clique em **Entrar com Discord** e autorize a conta que você já usa no Anitsu. A sessão fica guardada cifrada, com a chave no cofre do sistema (Credential Manager no Windows, Keychain no macOS, Secret Service no Linux); para sair, use **Logout** no menu do perfil.
 
 ![Player](docs/player.png)
+
+## Controles do leitor de mangá
+
+| Tecla | Ação |
+| --- | --- |
+| ← / → | página anterior ou próxima (espelhado no RTL; no modo contínuo, rola uma tela) |
+| ↑ / ↓ | no modo contínuo, rola uma tela |
+| espaço / PgUp / PgDn | página anterior ou próxima |
+| Home / End | primeira ou última página |
+| + / − / 0 | zoom de 50% a 400% e volta a 100% |
+| F | ajusta a página pela largura |
+| arrastar | move a página ampliada |
+| clique na metade esquerda/direita | página anterior ou próxima |
+| Esc | fecha o leitor |
+
+Na última página, avançar abre o próximo capítulo da pasta (ou o próximo da lista, quando o capítulo veio de um contêiner `.zip`). O botão do cabeçalho alterna LTR → RTL → WEB, e o progresso de cada capítulo fica salvo.
 
 ## Controles do player
 
