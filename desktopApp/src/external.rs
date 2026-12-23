@@ -3,7 +3,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -43,6 +43,21 @@ impl Drop for Stream {
     }
 }
 
+/// Cookie da sessão, compartilhado com o app: o proxy relê o valor a cada pedido, então
+/// renovar a sessão no meio de um filme já vale para o próximo Range do player.
+pub type CookieCell = Arc<Mutex<String>>;
+
+/// Proxy vivo. `denied` avisa o app que o servidor recusou o Cookie (`401`) e que a sessão
+/// precisa ser renovada; a resposta ao player fica esperando o Cookie novo.
+pub struct ProxyHandle {
+    pub cookie: CookieCell,
+    pub denied: Arc<AtomicBool>,
+    pub stream: Stream,
+}
+
+/// Quantas vezes o pedido é repetido enquanto o app troca o Cookie recusado.
+const UNAUTHORIZED_RETRIES: u32 = 4;
+
 fn exe_path(kind: &Kind, configured: &str) -> String {
     if !configured.is_empty() {
         return configured.to_owned();
@@ -80,7 +95,7 @@ pub fn launch(
         file.to_owned()
     } else if let Some((path, cookie)) = remote {
         let (url, handle) = start_proxy(path, cookie)?;
-        stream = Some(handle);
+        stream = Some(handle.stream);
         url
     } else {
         return Err("sem mídia para abrir".to_owned());
@@ -119,7 +134,7 @@ pub fn launch_queue(
 
     let start = start.min(items.len() - 1);
     let remotes: Vec<String> = items.iter().map(|(_, remote)| (*remote).to_owned()).collect();
-    let (urls, stream) = start_multi_proxy(&remotes, cookie)?;
+    let (urls, handle) = start_multi_proxy(&remotes, cookie)?;
     let titles: Vec<&str> = items.iter().map(|(title, _)| *title).collect();
     let m3u = build_m3u8(kind, &titles, &urls, start);
     let playlist_path = std::env::temp_dir().join(format!("anigui-playlist-{}.m3u8", std::process::id()));
@@ -138,7 +153,7 @@ pub fn launch_queue(
         }
     }
     let child = cmd.spawn().map_err(|e| format!("não abriu {exe}: {e}"))?;
-    Ok(Launch { stream: Some(stream), child })
+    Ok(Launch { stream: Some(handle.stream), child })
 }
 
 fn build_m3u8(kind: Kind, titles: &[&str], urls: &[String], start: usize) -> String {
@@ -157,17 +172,17 @@ fn build_m3u8(kind: Kind, titles: &[&str], urls: &[String], start: usize) -> Str
 }
 
 /// Sobe um HTTP local que repassa GET/HEAD com Cookie e Range para a nuvem.
-pub fn start_proxy(remote: &str, cookie: &str) -> Result<(String, Stream), String> {
+pub fn start_proxy(remote: &str, cookie: &str) -> Result<(String, ProxyHandle), String> {
     start_proxy_with(remote, cookie, &format!("{}/api/download", crate::config::nuvem_url()))
 }
 
 /// Sobe um proxy local para múltiplos itens (`/<token>/<indice>`).
-pub fn start_multi_proxy(remotes: &[String], cookie: &str) -> Result<(Vec<String>, Stream), String> {
+pub fn start_multi_proxy(remotes: &[String], cookie: &str) -> Result<(Vec<String>, ProxyHandle), String> {
     let upstream = format!("{}/api/download", crate::config::nuvem_url());
     start_multi_proxy_with(remotes, cookie, &upstream)
 }
 
-fn start_proxy_with(remote: &str, cookie: &str, upstream: &str) -> Result<(String, Stream), String> {
+fn start_proxy_with(remote: &str, cookie: &str, upstream: &str) -> Result<(String, ProxyHandle), String> {
     let (mut urls, stream) = start_multi_proxy_with(&[remote.to_owned()], cookie, upstream)?;
     let base = urls.pop().unwrap_or_default();
     let url = base.rsplit_once('/').map(|(prefix, _)| prefix.to_owned()).unwrap_or(base);
@@ -178,7 +193,7 @@ fn start_multi_proxy_with(
     remotes: &[String],
     cookie: &str,
     upstream: &str,
-) -> Result<(Vec<String>, Stream), String> {
+) -> Result<(Vec<String>, ProxyHandle), String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("proxy: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| format!("proxy: {e}"))?;
     let addr = listener.local_addr().map_err(|e| format!("proxy: {e}"))?;
@@ -189,7 +204,10 @@ fn start_multi_proxy_with(
         .map(|i| format!("http://127.0.0.1:{}/{}/{}", addr.port(), token, i))
         .collect();
     let stop_thread = stop.clone();
-    let cookie = cookie.to_owned();
+    let cookie: CookieCell = Arc::new(Mutex::new(cookie.to_owned()));
+    let denied = Arc::new(AtomicBool::new(false));
+    let accept_cookie = cookie.clone();
+    let accept_denied = denied.clone();
     let inner_token = token.clone();
     let remotes = Arc::new(remotes.to_vec());
     let upstream = upstream.to_owned();
@@ -197,12 +215,13 @@ fn start_multi_proxy_with(
         while !stop_thread.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((socket, _)) => {
-                    let cookie = cookie.clone();
+                    let cookie = accept_cookie.clone();
+                    let denied = accept_denied.clone();
                     let token = inner_token.clone();
                     let remotes = remotes.clone();
                     let upstream = upstream.clone();
                     std::thread::spawn(move || {
-                        let _ = serve(socket, &token, &remotes, &cookie, &upstream);
+                        let _ = serve(socket, &token, &remotes, &cookie, &upstream, &denied);
                     });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -213,7 +232,7 @@ fn start_multi_proxy_with(
         }
     });
 
-    Ok((urls, Stream { stop, addr }))
+    Ok((urls, ProxyHandle { cookie, denied, stream: Stream { stop, addr } }))
 }
 
 struct Request {
@@ -267,7 +286,43 @@ fn parse_route(req_path: &str, token: &str, count: usize) -> Option<usize> {
     Some(0)
 }
 
-fn serve(mut socket: TcpStream, token: &str, remotes: &[String], cookie: &str, upstream: &str) -> Result<(), String> {
+/// Pede o arquivo à nuvem. Se o servidor recusar o Cookie (`401`), avisa o app e espera ele
+/// renovar a sessão antes de repetir: um token vencendo não pode matar o filme no meio.
+fn fetch_upstream(
+    client: &reqwest::blocking::Client,
+    upstream: &str,
+    path: &str,
+    range: Option<&str>,
+    cookie: &CookieCell,
+    denied: &AtomicBool,
+) -> Result<reqwest::blocking::Response, String> {
+    for tentativa in 1..=UNAUTHORIZED_RETRIES {
+        let value = cookie.lock().map(|c| c.clone()).unwrap_or_default();
+        let mut request = client
+            .get(upstream)
+            .query(&[("path", path)])
+            .header(reqwest::header::COOKIE, value);
+        if let Some(range) = range {
+            request = request.header(reqwest::header::RANGE, range);
+        }
+        let resp = request.send().map_err(|e| e.to_string())?;
+        if resp.status().as_u16() != 401 || tentativa == UNAUTHORIZED_RETRIES {
+            return Ok(resp);
+        }
+        denied.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Err("proxy: sem resposta da nuvem".to_owned())
+}
+
+fn serve(
+    mut socket: TcpStream,
+    token: &str,
+    remotes: &[String],
+    cookie: &CookieCell,
+    upstream: &str,
+    denied: &AtomicBool,
+) -> Result<(), String> {
     let Some(req) = read_request(&mut socket) else { return Ok(()) };
     let Some(idx) = parse_route(&req.path, token, remotes.len()) else {
         let _ = socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -279,14 +334,7 @@ fn serve(mut socket: TcpStream, token: &str, remotes: &[String], cookie: &str, u
         .user_agent("AniGUI/0.3")
         .build()
         .map_err(|e| e.to_string())?;
-    let mut upstream = client
-        .get(upstream)
-        .query(&[("path", path)])
-        .header(reqwest::header::COOKIE, cookie);
-    if let Some(range) = &req.range {
-        upstream = upstream.header(reqwest::header::RANGE, range);
-    }
-    let mut resp = upstream.send().map_err(|e| e.to_string())?;
+    let mut resp = fetch_upstream(&client, upstream, path, req.range.as_deref(), cookie, denied)?;
     let status = resp.status();
     let code = format!("{} {}", status.as_u16(), status.canonical_reason().unwrap_or("OK"));
     let length = resp
@@ -395,6 +443,59 @@ mod tests {
         let text = String::from_utf8_lossy(&resp);
         assert!(text.contains("206 Partial Content"), "{text}");
         assert!(resp.ends_with(&body[10..20]));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn proxy_repete_com_o_cookie_novo_quando_a_nuvem_recusa() {
+        use std::io::{Read, Write};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            // Enquanto o Cookie for o velho, a nuvem recusa; com o novo, manda o pedaço.
+            for _ in 0..4 {
+                let Ok((mut s, _)) = listener.accept() else { return };
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                if req.contains("cookie: sessao=velha") {
+                    let _ = s.write_all(
+                        b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    continue;
+                }
+                let body = b"quadro";
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Type: video/mp4\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(body);
+                return;
+            }
+        });
+
+        let upstream = format!("http://{addr}/api/download");
+        let (url, handle) = start_proxy_with("Mangas/Ep 1.mkv", "sessao=velha", &upstream).unwrap();
+        // É o que o app faz ao ver `denied`: renova a sessão e troca o Cookie do proxy.
+        let cell = handle.cookie.clone();
+        let renew = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            *cell.lock().unwrap() = "sessao=nova".to_owned();
+        });
+
+        let token = url.rsplit('/').next().unwrap();
+        let host = url.trim_start_matches("http://").split('/').next().unwrap();
+        let mut client = TcpStream::connect(host).unwrap();
+        write!(client, "GET /{token}/stream HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n").unwrap();
+        let mut resp = Vec::new();
+        client.read_to_end(&mut resp).unwrap();
+        let text = String::from_utf8_lossy(&resp);
+        assert!(text.contains("206 Partial Content"), "{text}");
+        assert!(resp.ends_with(b"quadro"));
+        assert!(handle.denied.load(Ordering::Relaxed), "o proxy avisa o app para renovar");
+        renew.join().unwrap();
         server.join().unwrap();
     }
 
