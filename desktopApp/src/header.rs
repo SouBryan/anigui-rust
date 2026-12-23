@@ -1,0 +1,465 @@
+//! Cabeçalho do explorador: navegação (voltar, avançar, subir, recarregar), busca com
+//! sugestões, abas de catálogo/mangás e o chip do perfil com o menu.
+
+use super::*;
+
+impl App {
+    pub(crate) fn browser_header(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> Option<Rect> {
+        p.hline(rect.left()..=rect.right(), rect.bottom(), Stroke::new(1.0, BORDER_HALF()));
+
+        let neon = is_twice_dark();
+        let stacked = rect.height() > 60.0;
+        let cy = rect.top() + 30.0;
+        let mut x = rect.left() + 16.0;
+
+        // Marca AniGUI (ou twice stans + tag galeria no tema TWICE).
+        if theme::is_twice() {
+            if self.twice_logo.is_none() {
+                if let Ok(img) = image::load_from_memory(include_bytes!("../assets/twice.png")) {
+                    let rgba = img.to_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                    self.twice_logo = Some(ui.ctx().load_texture("twice-logo", color, egui::TextureOptions::LINEAR));
+                }
+            }
+            if let Some(tex) = &self.twice_logo {
+                let logo_r = Rect::from_min_size(pos2(x, cy - 15.0), vec2(34.0, 30.0));
+                p.image(tex.id(), logo_r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), WHITE());
+                x += 34.0 + 8.0;
+            }
+            x += text(p, pos2(x, cy - 11.0), "anigui", font(20.0, if neon { 800 } else { 700 }), FOREGROUND());
+            x += 8.0;
+            let tag_w = text_width_p(p, "galeria", font(11.0, 700)) + 16.0;
+            let tag_r = Rect::from_min_size(pos2(x, cy - 10.0), vec2(tag_w, 20.0));
+            if neon {
+                twice_glow(p, tag_r.shrink(1.0), CornerRadius::same(10), APRICOT, 16);
+            }
+            p.rect_filled(tag_r, CornerRadius::same(10), Color32::from_rgb(0xfc, 0xc8, 0x9b));
+            p.rect_stroke(tag_r, CornerRadius::same(10), Stroke::new(1.5, BORDER()), StrokeKind::Inside);
+            text(p, pos2(tag_r.left() + 8.0, tag_r.center().y - 6.5), "galeria", font(11.0, 700), INK);
+            x += tag_w + 12.0;
+        } else {
+            let logo = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+            gradient_rect(p, logo, 10, PRIMARY(), PRIMARY_70());
+            icons::draw(p, Rect::from_center_size(logo.center(), vec2(18.0, 18.0)), Icon::Cloud, WHITE(), 2.0);
+            x += 32.0 + 10.0;
+            x += text(p, pos2(x, cy - 10.0), "Ani", font(18.0, 700), FOREGROUND());
+            x += text(p, pos2(x, cy - 10.0), "GUI", font(18.0, 700), PRIMARY());
+            x += 14.0;
+        }
+
+        let header_y = cy;
+        let cy = if stacked {
+            x = rect.left() + 12.0;
+            rect.bottom() - 24.0
+        } else {
+            p.vline(x, (cy - 12.0)..=(cy + 12.0), Stroke::new(1.0, BORDER_HALF()));
+            x += 12.0;
+            cy
+        };
+
+        // Controles de navegação (Voltar, Avançar, Subir, Atualizar).
+        // O histórico guarda a tela inteira (pasta, playlist, catálogo, busca).
+        let can_back = self.history.can_back();
+        let can_fwd = self.history.can_forward();
+        let can_up = !self.path.is_empty();
+
+        let back_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+        if icon_button(ui, p, back_r, ui.scope_id().with("nav-back"), Icon::ArrowLeft, FOREGROUND(), can_back, "Voltar").clicked() {
+            self.go_back(ui.ctx());
+        }
+        x += 36.0;
+
+        let fwd_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+        if icon_button(ui, p, fwd_r, ui.scope_id().with("nav-fwd"), Icon::ArrowRight, FOREGROUND(), can_fwd, "Avançar").clicked() {
+            self.go_forward(ui.ctx());
+        }
+        x += 36.0;
+
+        let up_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+        if icon_button(ui, p, up_r, ui.scope_id().with("nav-up"), Icon::ArrowUp, FOREGROUND(), can_up, "Subir um nível").clicked() {
+            self.go_up(ui.ctx());
+        }
+        x += 36.0;
+
+        let ref_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+        if icon_button(ui, p, ref_r, ui.scope_id().with("nav-refresh"), Icon::RefreshCw, FOREGROUND(), !self.demo && self.session.is_some(), "Atualizar").clicked() {
+            self.refresh(ui.ctx());
+        }
+        x += 44.0;
+
+        let nav_y = cy;
+        let cy = header_y;
+        // Controles da direita: utilitários, view toggle e busca compacta.
+        let mut rx = rect.right() - 16.0;
+
+        let profile_name = self
+            .discord_name
+            .clone()
+            .or_else(|| self.session.as_ref().map(display_name));
+        let avatar_tex = self.avatar.as_ref().map(|t| t.id());
+        if let Some(name) = profile_name {
+            let short = truncate_w(p, &name, font(12.0, 500), 110.0);
+            let nw = text_width_p(p, &short, font(12.0, 500)).min(110.0);
+            let pill_w = 44.0 + nw;
+            rx -= pill_w;
+            let pill = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(pill_w, 32.0));
+            let resp = ui
+                .interact(pill, ui.scope_id().with("profile"), Sense::click())
+                .on_hover_text("Conta: configurações, sobre e sair");
+            p.rect_filled(pill, CornerRadius::same(16), SURFACE_ELEVATED());
+            if resp.hovered() || self.profile_menu {
+                p.rect_stroke(pill, CornerRadius::same(16), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
+            }
+            draw_focus_ring(p, pill, 16, resp.has_focus());
+            let av = Rect::from_center_size(pos2(pill.left() + 16.0, cy), vec2(24.0, 24.0));
+            if let Some(id) = avatar_tex {
+                p.image(id, av, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), WHITE());
+            } else {
+                p.circle_filled(av.center(), 12.0, SECONDARY_HALF());
+                let initial = short.chars().next().unwrap_or('?').to_uppercase().to_string();
+                let iw = text_width_p(p, &initial, font(12.0, 600));
+                text(p, pos2(av.center().x - iw / 2.0, av.center().y - 8.0), &initial, font(12.0, 600), FOREGROUND());
+            }
+            text(p, pos2(pill.left() + 32.0, cy - 8.0), &short, font(12.0, 500), FOREGROUND());
+            if resp.clicked() {
+                self.profile_menu = !self.profile_menu;
+            }
+            self.profile_anchor = Some(pill);
+            rx -= 4.0;
+        } else {
+            self.profile_anchor = None;
+            self.profile_menu = false;
+        }
+
+        rx -= 12.0;
+
+        // Em playlist o header esconde visão e catálogo: não são ações da playlist.
+        if self.active_playlist.is_none() {
+            // Mangás: catálogo de mangá, servido pela API própria.
+            rx -= 84.0;
+            let mag_btn = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(80.0, 32.0));
+            let mag_resp = ui
+                .interact(mag_btn, ui.scope_id().with("btn-mangas"), Sense::click())
+                .on_hover_text("Catálogo de mangá");
+            if self.mangas_mode {
+                p.rect_filled(mag_btn, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
+                p.rect_stroke(mag_btn, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
+            } else if mag_resp.hovered() {
+                p.rect_filled(mag_btn, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+            }
+            draw_focus_ring(p, mag_btn, RADIUS_CONTROL, mag_resp.has_focus());
+            let mlabel = "Mangás";
+            let mw = text_width_p(p, mlabel, font(12.0, 600));
+            text(
+                p,
+                pos2(mag_btn.center().x - mw / 2.0, cy - 8.0),
+                mlabel,
+                font(12.0, 600),
+                if self.mangas_mode { PRIMARY() } else { FOREGROUND() },
+            );
+            if mag_resp.clicked() {
+                self.toggle_mangas(ui.ctx());
+            }
+            rx -= 8.0;
+
+            // Catálogo: troca a navegação por pastas pela visão de catálogo.
+            rx -= 96.0;
+            let cat_btn = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(92.0, 32.0));
+            let cat_resp = ui
+                .interact(cat_btn, ui.scope_id().with("btn-catalog"), Sense::click())
+                .on_hover_text("Modo catálogo");
+            if self.catalog_mode {
+                p.rect_filled(cat_btn, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
+                p.rect_stroke(cat_btn, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
+            } else if cat_resp.hovered() {
+                p.rect_filled(cat_btn, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+            }
+            draw_focus_ring(p, cat_btn, RADIUS_CONTROL, cat_resp.has_focus());
+            let clabel = "Catálogo";
+            let cw = text_width_p(p, clabel, font(12.0, 600));
+            text(
+                p,
+                pos2(cat_btn.center().x - cw / 2.0, cy - 8.0),
+                clabel,
+                font(12.0, 600),
+                if self.catalog_mode { PRIMARY() } else { FOREGROUND() },
+            );
+            if cat_resp.clicked() {
+                self.toggle_catalog(ui.ctx());
+            }
+            rx -= 12.0;
+
+            // Toggle grade / lista (32x32 dentro de container 76x40).
+            rx -= 76.0;
+            let toggle_box = Rect::from_min_size(pos2(rx, cy - 20.0), vec2(76.0, 40.0));
+            let twice = theme::is_twice();
+            let box_rad = if twice { 20 } else { RADIUS_CONTROL };
+            let btn_rad = if twice { 16 } else { RADIUS_CONTROL };
+            p.rect_filled(toggle_box, CornerRadius::same(box_rad), if twice { SURFACE() } else { SURFACE_ELEVATED() });
+            if twice {
+                p.rect_stroke(toggle_box, CornerRadius::same(box_rad), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+            }
+            let grid_btn = Rect::from_min_size(toggle_box.min + vec2(4.0, 4.0), vec2(32.0, 32.0));
+            let list_btn = grid_btn.translate(vec2(36.0, 0.0));
+            let locked = self.catalog_mode || self.mangas_mode;
+            let grid_resp = ui
+                .interact(grid_btn, ui.scope_id().with("view-grid"), Sense::click())
+                .on_hover_text(if locked { "Grade travada no modo catálogo" } else { "Modo Grade" });
+            let list_resp = ui
+                .interact(list_btn, ui.scope_id().with("view-list"), Sense::click())
+                .on_hover_text(if locked { "Lista indisponível no modo catálogo" } else { "Modo Lista" });
+            if !locked && grid_resp.clicked() {
+                self.view = View::Grid;
+            }
+            if !locked && list_resp.clicked() {
+                self.view = View::List;
+            }
+            let shown_view = if locked { View::Grid } else { self.view };
+            for (btn_rect, active, icon, resp) in [
+                (grid_btn, shown_view == View::Grid, Icon::Grid, &grid_resp),
+                (list_btn, shown_view == View::List, Icon::List, &list_resp),
+            ] {
+                if active {
+                    if neon {
+                        twice_glow(p, btn_rect.shrink(1.0), CornerRadius::same(btn_rad), PRIMARY(), 18);
+                    }
+                    p.rect_filled(btn_rect, CornerRadius::same(btn_rad), PRIMARY());
+                } else if resp.hovered() {
+                    p.rect_filled(btn_rect, CornerRadius::same(btn_rad), SECONDARY_HALF());
+                }
+                draw_focus_ring(p, btn_rect, btn_rad, resp.has_focus());
+                icons::draw(
+                    p,
+                    Rect::from_center_size(btn_rect.center(), vec2(16.0, 16.0)),
+                    icon,
+                    if active { WHITE() } else if twice { MUTED() } else { FOREGROUND() },
+                    2.0,
+                );
+            }
+            rx -= 12.0;
+        }
+
+        let cy = nav_y;
+        if stacked {
+            rx = rect.right() - 16.0;
+        }
+        // Busca compacta.
+        let search_w = (rx - x - 140.0).clamp(150.0, 250.0);
+        rx -= search_w;
+        let search_rect = Rect::from_min_size(pos2(rx, cy - 18.0), vec2(search_w, 36.0));
+        let twice_s = theme::is_twice();
+        let s_rad = if twice_s { 18 } else { RADIUS_CONTROL };
+        if neon {
+            twice_glow(p, search_rect.shrink(4.0), CornerRadius::same(s_rad), PRIMARY(), 32);
+        }
+        if twice_s {
+            p.rect_filled(search_rect.translate(vec2(3.0, 3.0)), CornerRadius::same(s_rad), SHADOW());
+        }
+        p.rect_filled(search_rect, CornerRadius::same(s_rad), if twice_s { SURFACE() } else { SECONDARY_HALF() });
+        p.rect_stroke(search_rect, CornerRadius::same(s_rad), Stroke::new(if twice_s { 2.0 } else { 1.0 }, if twice_s { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
+        icons::draw(
+            p,
+            Rect::from_min_size(pos2(search_rect.left() + 10.0, search_rect.center().y - 8.0), vec2(16.0, 16.0)),
+            Icon::Search,
+            MUTED(),
+            2.0,
+        );
+        let clear_space = if self.query.is_empty() { 8.0 } else { 32.0 };
+        let edit_rect = Rect::from_min_size(
+            pos2(search_rect.left() + 32.0, search_rect.top() + 7.0),
+            vec2((search_rect.width() - 32.0 - clear_space).max(40.0), 22.0),
+        );
+        let edit_resp = ui.put(
+            edit_rect,
+            egui::TextEdit::singleline(&mut self.query)
+                .hint_text("Buscar pastas…")
+                .frame(egui::Frame::NONE)
+                .font(font(14.0, 400))
+                .text_color(FOREGROUND())
+                .align(egui::Align2::LEFT_CENTER),
+        );
+        if edit_resp.has_focus() {
+            p.rect_stroke(search_rect, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY()), StrokeKind::Inside);
+        }
+        if edit_resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.mangas_mode {
+            self.open_search_page(ui.ctx());
+        }
+        if edit_resp.changed() {
+            let now = ui.input(|i| i.time);
+            self.search_at = now + 0.35;
+            if self.query.trim().is_empty() {
+                self.search = None;
+                self.last_query.clear();
+            }
+        }
+        if !self.query.is_empty() {
+            let clear_r = Rect::from_min_size(pos2(search_rect.right() - 30.0, cy - 15.0), vec2(28.0, 30.0));
+            let clr = ui.interact(clear_r, ui.scope_id().with("search-clear"), Sense::click()).on_hover_text("Limpar busca");
+            icons::draw(
+                p,
+                Rect::from_center_size(clear_r.center(), vec2(14.0, 14.0)),
+                Icon::X,
+                if clr.hovered() { FOREGROUND() } else { MUTED() },
+                2.0,
+            );
+            if clr.clicked() {
+                self.query.clear();
+                self.last_query.clear();
+                self.search = None;
+                self.search_hits.clear();
+                self.search_page = false;
+            }
+        }
+
+        // Caminho atual / Breadcrumb no espaço restante entre nav e busca.
+        let crumb_max_x = search_rect.left() - 12.0;
+        if crumb_max_x > x + 40.0 {
+            let crumb_clip = p.with_clip_rect(p.clip_rect().intersect(Rect::from_min_max(
+                pos2(x, rect.top()),
+                pos2(crumb_max_x, rect.bottom()),
+            )));
+            let cp = &crumb_clip;
+            let in_playlist = self.active_playlist.is_some();
+            let root_label = if in_playlist { "Playlists" } else { "Acervo" };
+            let root_w = text_width_p(cp, root_label, font(14.0, 500));
+            let root_hit = Rect::from_min_size(pos2(x, cy - 16.0), vec2(root_w + 12.0, 32.0));
+            let root_resp = ui.interact(root_hit.intersect(cp.clip_rect()), ui.scope_id().with("crumb-root"), Sense::click());
+            let root_color = if !in_playlist && self.path.is_empty() {
+                FOREGROUND()
+            } else if root_resp.hovered() {
+                PRIMARY()
+            } else {
+                MUTED()
+            };
+            text(cp, pos2(x + 6.0, cy - 9.0), root_label, font(14.0, 500), root_color);
+            draw_focus_ring(cp, root_hit, RADIUS_CONTROL, root_resp.has_focus());
+            if root_resp.clicked() && (in_playlist || !self.path.is_empty()) {
+                self.active_playlist = None;
+                self.go(ui.ctx(), String::new());
+            }
+            let mut cx = root_hit.right() + 2.0;
+            if in_playlist {
+                let name = self
+                    .active_playlist
+                    .and_then(|id| self.playlists.get(id))
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default();
+                text(cp, pos2(cx, cy - 9.0), "/", font(14.0, 400), BORDER());
+                cx += text_width_p(cp, "/", font(14.0, 400)) + 6.0;
+                text(cp, pos2(cx, cy - 9.0), &truncate(&name, 28), font(14.0, 500), FOREGROUND());
+            }
+            let mut acc = String::new();
+            let mut navigate = None;
+            for seg in self.path.split('/').filter(|s| !s.is_empty()).filter(|_| !in_playlist) {
+                if !acc.is_empty() {
+                    acc.push('/');
+                }
+                acc.push_str(seg);
+                if cx + 20.0 > crumb_max_x {
+                    break;
+                }
+                let sep_w = text(cp, pos2(cx, cy - 9.0), "/", font(14.0, 400), BORDER());
+                cx += sep_w + 6.0;
+                let tw = text_width_p(cp, seg, font(14.0, 500));
+                let hit = Rect::from_min_size(pos2(cx, cy - 16.0), vec2(tw + 8.0, 32.0));
+                // O texto é recortado no crumb_max_x, mas o retângulo de clique não: sem este
+                // intersect o último segmento come o clique da caixa de busca ao lado.
+                let hit = hit.intersect(cp.clip_rect());
+                let resp = ui.interact(hit, ui.scope_id().with(("hdr-crumb", acc.clone())), Sense::click());
+                let is_last = acc == self.path;
+                let col = if is_last {
+                    FOREGROUND()
+                } else if resp.hovered() {
+                    PRIMARY()
+                } else {
+                    MUTED()
+                };
+                text(cp, pos2(cx + 4.0, cy - 9.0), seg, font(14.0, 500), col);
+                draw_focus_ring(cp, hit, RADIUS_CONTROL, resp.has_focus());
+                if resp.clicked() && !is_last {
+                    navigate = Some(acc.clone());
+                }
+                cx += tw + 10.0;
+            }
+            if let Some(target) = navigate {
+                self.go(ui.ctx(), target);
+            }
+        }
+
+        Some(search_rect)
+    }
+
+
+    pub(crate) fn search_popover(&mut self, ui: &mut egui::Ui, p: &egui::Painter, anchor: Rect) {
+        if self.query.trim().is_empty() || self.search_page {
+            return;
+        }
+        // Servidor primeiro (o nome da pasta é o que existe); o catálogo local só no fallback.
+        let rows: Vec<(String, String, String)> = if !self.search_hits.is_empty() {
+            self.search_hits
+                .iter()
+                .take(6)
+                .map(|e| (e.name.clone(), e.folder(), "catálogo".to_owned()))
+                .collect()
+        } else if let Some(results) = &self.search {
+            let (matched, others) = split_hits(&results.results, self.query.trim());
+            matched
+                .iter()
+                .chain(others.iter())
+                .take(6)
+                .map(|r| (r.name.clone(), r.path.clone(), r.kind.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let pw = anchor.width().max(320.0);
+        let px = (anchor.right() - pw).max(16.0);
+        let py = anchor.bottom() + 6.0;
+
+        if rows.is_empty() {
+            // Sem resultado e sem busca em andamento: ainda no debounce, não abre painel.
+            if !self.search_loading && self.search.is_none() {
+                return;
+            }
+            let panel = Rect::from_min_size(pos2(px, py), vec2(pw, 48.0));
+            p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
+            p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
+            let msg = if self.search_loading {
+                "Buscando…"
+            } else {
+                "Nenhum resultado. Enter abre a busca completa."
+            };
+            text(p, pos2(panel.left() + 14.0, panel.center().y - 9.0), msg, font(13.0, 400), MUTED());
+            return;
+        }
+
+        let panel = Rect::from_min_size(pos2(px, py), vec2(pw, 16.0 + rows.len() as f32 * 44.0));
+        p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
+        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
+        p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
+        let mut navigate = None;
+        for (i, (name, path, kind)) in rows.iter().enumerate() {
+            let row = Rect::from_min_size(
+                pos2(panel.left() + 8.0, panel.top() + 8.0 + i as f32 * 44.0),
+                vec2(panel.width() - 16.0, 40.0),
+            );
+            let resp = ui.interact(row, ui.scope_id().with(("sr", i)), Sense::click());
+            if resp.hovered() {
+                p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
+            }
+            text(p, pos2(row.left() + 10.0, row.top() + 4.0), &truncate(name, 34), font(13.0, 500), FOREGROUND());
+            text(p, pos2(row.left() + 10.0, row.top() + 21.0), &truncate(path, 38), font(11.0, 400), MUTED());
+            let kw = text_width_p(p, kind, font(11.0, 500));
+            text(p, pos2(row.right() - kw - 10.0, row.top() + 12.0), kind, font(11.0, 500), MUTED());
+            if resp.clicked() {
+                navigate = Some(path.clone());
+            }
+        }
+        if let Some(target) = navigate {
+            self.go(ui.ctx(), target);
+        }
+    }
+
+}
