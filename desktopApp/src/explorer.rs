@@ -131,15 +131,8 @@ impl App {
 
 
     pub(crate) fn grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
-        let cols = columns_for_width(clip.width());
-        let twice_grid = theme::is_twice();
-        let gap = 18.0;
-        let row_gap = if twice_grid { 26.0 } else { 16.0 };
-        let top_pad = if twice_grid { 16.0 } else { 4.0 };
-        let card_w = (clip.width() - gap * (cols as f32 - 1.0)) / cols as f32;
-        let total_rows = (files.len() + cols - 1) / cols;
-        let total_h = top_pad + total_rows as f32 * (82.0 + row_gap);
-        self.content_h = total_h + 8.0;
+        let grid = grid_metrics(clip.width());
+        self.content_h = grid_total_h(files.len(), grid) + 8.0;
         self.handle_scroll(ui, clip, (self.content_h - clip.height()).max(0.0));
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
@@ -150,26 +143,13 @@ impl App {
         let now = ui.input(|i| i.time);
 
         for (i, entry) in files.iter().enumerate() {
-            let row = i / cols;
-            let col = i % cols;
-            let x = clip.left() + col as f32 * (card_w + gap);
-            let mut card = Rect::from_min_size(
-                pos2(x, clip.top() + top_pad + row as f32 * (82.0 + row_gap) - self.scroll),
-                vec2(card_w, 82.0),
-            );
+            let card = grid_card_rect(clip, i, grid, self.scroll);
             if !clip.intersects(card) {
                 continue;
             }
             let is_selected = self.selected.contains(&entry.name);
-            let check_hit = Rect::from_min_size(pos2(card.right() - 36.0, card.top() + 10.0), vec2(32.0, 32.0));
-            let check_visual = Rect::from_center_size(check_hit.center(), vec2(20.0, 20.0));
-
             let hovered = ui.rect_contains_pointer(card.intersect(clip));
-            if hovered {
-                card = card.translate(vec2(0.0, -4.0));
-            }
-            let check_hit = if hovered { check_hit.translate(vec2(0.0, -4.0)) } else { check_hit };
-            let check_visual = if hovered { check_visual.translate(vec2(0.0, -4.0)) } else { check_visual };
+            let (card, check_hit, check_visual) = grid_hover_lift(card, hovered);
 
             let check_clicked = if hovered || is_selected {
                 draw_checkbox(ui, p, check_hit, check_visual, ui.scope_id().with(("card-chk", i)), is_selected)
@@ -217,151 +197,11 @@ impl App {
                 ));
             }
 
-            let twice = theme::is_twice();
-            if twice && hovered {
-                card = card.translate(vec2(-2.0, -2.0));
-            }
-            if twice {
-                let off = if hovered { vec2(6.0, 6.0) } else { vec2(4.0, 4.0) };
-                let (card_bg, title_fg, meta_fg, tile_bg) = if entry.is_directory {
-                    theme::twice_folder_palette(i)
-                } else {
-                    (SURFACE(), FOREGROUND(), MUTED(), SURFACE_ELEVATED())
-                };
-                let card_rad = if entry.is_directory {
-                    CornerRadius { nw: 0, ne: 18, sw: 18, se: 18 }
-                } else {
-                    CornerRadius::same(18)
-                };
-                let neon = theme::is_twice_dark();
-                let outline = if is_selected {
-                    PRIMARY_THIRTY()
-                } else if neon && hovered {
-                    theme::NEON_HOVER
-                } else if neon && entry.is_directory && i % 3 != 1 {
-                    theme::APRICOT
-                } else {
-                    BORDER()
-                };
-                if neon && (hovered || is_selected || card_bg == theme::APRICOT) {
-                    twice_glow(p, card, card_rad, if hovered { PRIMARY() } else { outline }, 34);
-                } else {
-                    p.rect_filled(card.translate(off), card_rad, SHADOW());
-                }
-                if entry.is_directory {
-                    let tab = Rect::from_min_size(pos2(card.left(), card.top() - 10.0), vec2(card.width() * 0.42, 12.0));
-                    let tab_rad = CornerRadius { nw: 8, ne: 12, sw: 0, se: 0 };
-                    p.rect_filled(tab, tab_rad, card_bg);
-                    // Contorno apenas em volta da aba (esquerda, topo, direita) para unir com o corpo da pasta.
-                    p.rect_stroke(tab, tab_rad, Stroke::new(2.0, outline), StrokeKind::Inside);
-                }
-                p.rect_filled(card, card_rad, card_bg);
-                p.rect_stroke(
-                    card,
-                    card_rad,
-                    Stroke::new(if is_selected { 3.0 } else { 2.0 }, outline),
-                    StrokeKind::Inside,
-                );
-                if entry.is_directory {
-                    // Cobre a linha interna entre a aba e o topo esquerdo do card.
-                    p.line_segment(
-                        [pos2(card.left() + 2.0, card.top() + 1.0), pos2(card.left() + card.width() * 0.42 - 2.0, card.top() + 1.0)],
-                        Stroke::new(4.0, card_bg),
-                    );
-                }
-                draw_focus_ring(p, card, 18, resp.has_focus());
-
-                let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
-                p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), tile_bg);
-                p.rect_stroke(tile, CornerRadius::same(RADIUS_TILE), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
-                let icon_color = if neon && !entry.is_directory {
-                    FOREGROUND()
-                } else if entry.is_directory && i % 3 == 2 {
-                    WHITE()
-                } else {
-                    Color32::from_rgb(0x2a, 0x0f, 0x22)
-                };
-                icons::draw(
-                    p,
-                    Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
-                    if entry.is_directory { Icon::Folder } else { Icon::File },
-                    icon_color,
-                    2.0,
-                );
-                if hovered || is_selected {
-                    paint_checkbox(p, check_visual, is_selected);
-                }
-                explorer_entry_name(
-                    p,
-                    pos2(card.left() + 81.0, card.top() + 19.0),
-                    card.width() - 115.0,
-                    entry,
-                    font(16.0, 700),
-                    title_fg,
-                );
-                let meta = if entry.is_directory {
-                    format!("pasta • {}", format_date(&entry.modified))
-                } else {
-                    format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
-                };
-                text(p, pos2(card.left() + 81.0, card.top() + 43.0), &meta, font(12.0, 600), meta_fg);
+            let state = CardState { hovered, selected: is_selected, focused: resp.has_focus() };
+            if theme::is_twice() {
+                grid_card_twice(p, card, check_visual, entry, i, state);
             } else {
-                p.rect_filled(card.translate(vec2(0.0, 1.0)), CornerRadius::same(RADIUS_CARD), SHADOW());
-                p.rect_filled(
-                    card,
-                    CornerRadius::same(RADIUS_CARD),
-                    if hovered || is_selected { SECONDARY_HALF() } else { SURFACE() },
-                );
-                p.rect_stroke(
-                    card,
-                    CornerRadius::same(RADIUS_CARD),
-                    Stroke::new(
-                        1.0,
-                        if is_selected {
-                            PRIMARY()
-                        } else if hovered {
-                            PRIMARY_THIRTY()
-                        } else {
-                            BORDER_HALF()
-                        },
-                    ),
-                    StrokeKind::Inside,
-                );
-                draw_focus_ring(p, card, RADIUS_CARD, resp.has_focus());
-
-                let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
-                if entry.is_directory {
-                    gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
-                } else {
-                    p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), SURFACE_ELEVATED());
-                }
-                icons::draw(
-                    p,
-                    Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
-                    if entry.is_directory { Icon::Folder } else { Icon::File },
-                    if entry.is_directory { WHITE() } else { MUTED() },
-                    2.0,
-                );
-
-                // Redesenha o checkbox por cima do fundo do card quando visível.
-                if hovered || is_selected {
-                    paint_checkbox(p, check_visual, is_selected);
-                }
-
-                explorer_entry_name(
-                    p,
-                    pos2(card.left() + 81.0, card.top() + 19.0),
-                    card.width() - 115.0,
-                    entry,
-                    font(16.0, 600),
-                    if hovered { PRIMARY() } else { FOREGROUND() },
-                );
-                let meta = if entry.is_directory {
-                    format!("Folder • {}", format_date(&entry.modified))
-                } else {
-                    format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
-                };
-                text(p, pos2(card.left() + 81.0, card.top() + 43.0), &meta, font(12.0, 400), MUTED());
+                grid_card_plain(p, card, check_visual, entry, state);
             }
         }
 
@@ -556,6 +396,220 @@ impl App {
 
 }
 
+/// Altura fixa de um cartão da grade.
+const ROW_H: f32 = 82.0;
+
+/// Divisão do acervo em grade, calculada uma vez por quadro.
+#[derive(Clone, Copy)]
+struct GridMetrics {
+    cols: usize,
+    gap: f32,
+    row_gap: f32,
+    top_pad: f32,
+    card_w: f32,
+}
+
+/// Estado visual de um cartão num quadro.
+#[derive(Clone, Copy)]
+struct CardState {
+    hovered: bool,
+    selected: bool,
+    focused: bool,
+}
+
+/// Colunas, respiros e largura do cartão para a largura disponível.
+fn grid_metrics(width: f32) -> GridMetrics {
+    let cols = columns_for_width(width);
+    let twice = theme::is_twice();
+    let gap = 18.0;
+    let row_gap = if twice { 26.0 } else { 16.0 };
+    let top_pad = if twice { 16.0 } else { 4.0 };
+    let card_w = (width - gap * (cols as f32 - 1.0)) / cols as f32;
+    GridMetrics { cols, gap, row_gap, top_pad, card_w }
+}
+
+/// Altura que a grade ocupa, contando os respiros entre as linhas.
+fn grid_total_h(n: usize, grid: GridMetrics) -> f32 {
+    let rows = (n + grid.cols - 1) / grid.cols;
+    grid.top_pad + rows as f32 * (ROW_H + grid.row_gap)
+}
+
+/// Retângulo do cartão `i`, deslocado pela rolagem.
+fn grid_card_rect(clip: Rect, i: usize, grid: GridMetrics, scroll: f32) -> Rect {
+    let row = i / grid.cols;
+    let col = i % grid.cols;
+    let x = clip.left() + col as f32 * (grid.card_w + grid.gap);
+    let y = clip.top() + grid.top_pad + row as f32 * (ROW_H + grid.row_gap) - scroll;
+    Rect::from_min_size(pos2(x, y), vec2(grid.card_w, ROW_H))
+}
+
+/// Com o rato em cima, o cartão e o checkbox sobem 4 pixels. Devolve o cartão, a área clicável do
+/// checkbox e o desenho dele.
+fn grid_hover_lift(card: Rect, hovered: bool) -> (Rect, Rect, Rect) {
+    let check_hit = Rect::from_min_size(pos2(card.right() - 36.0, card.top() + 10.0), vec2(32.0, 32.0));
+    let check_visual = Rect::from_center_size(check_hit.center(), vec2(20.0, 20.0));
+    if hovered {
+        let up = vec2(0.0, -4.0);
+        (card.translate(up), check_hit.translate(up), check_visual.translate(up))
+    } else {
+        (card, check_hit, check_visual)
+    }
+}
+
+/// Linha de apoio do cartão: pasta ou tamanho, e a data.
+fn card_meta(entry: &FileInfo, twice: bool) -> String {
+    if entry.is_directory {
+        format!("{} • {}", if twice { "pasta" } else { "Folder" }, format_date(&entry.modified))
+    } else {
+        format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
+    }
+}
+
+/// Cartão do tema TWICE: pasta com aba colorida ou arquivo com tile neutro.
+fn grid_card_twice(
+    p: &egui::Painter,
+    card: Rect,
+    check_visual: Rect,
+    entry: &FileInfo,
+    i: usize,
+    state: CardState,
+) {
+    let CardState { hovered, selected, focused } = state;
+    let card = if hovered { card.translate(vec2(-2.0, -2.0)) } else { card };
+    let off = if hovered { vec2(6.0, 6.0) } else { vec2(4.0, 4.0) };
+    let (card_bg, title_fg, meta_fg, tile_bg) = if entry.is_directory {
+        theme::twice_folder_palette(i)
+    } else {
+        (SURFACE(), FOREGROUND(), MUTED(), SURFACE_ELEVATED())
+    };
+    let card_rad = if entry.is_directory {
+        CornerRadius { nw: 0, ne: 18, sw: 18, se: 18 }
+    } else {
+        CornerRadius::same(18)
+    };
+    let neon = theme::is_twice_dark();
+    let outline = if selected {
+        PRIMARY_THIRTY()
+    } else if neon && hovered {
+        theme::NEON_HOVER
+    } else if neon && entry.is_directory && i % 3 != 1 {
+        theme::APRICOT
+    } else {
+        BORDER()
+    };
+    if neon && (hovered || selected || card_bg == theme::APRICOT) {
+        twice_glow(p, card, card_rad, if hovered { PRIMARY() } else { outline }, 34);
+    } else {
+        p.rect_filled(card.translate(off), card_rad, SHADOW());
+    }
+    if entry.is_directory {
+        let tab = Rect::from_min_size(pos2(card.left(), card.top() - 10.0), vec2(card.width() * 0.42, 12.0));
+        let tab_rad = CornerRadius { nw: 8, ne: 12, sw: 0, se: 0 };
+        p.rect_filled(tab, tab_rad, card_bg);
+        // Contorno apenas em volta da aba (esquerda, topo, direita) para unir com o corpo da pasta.
+        p.rect_stroke(tab, tab_rad, Stroke::new(2.0, outline), StrokeKind::Inside);
+    }
+    p.rect_filled(card, card_rad, card_bg);
+    p.rect_stroke(card, card_rad, Stroke::new(if selected { 3.0 } else { 2.0 }, outline), StrokeKind::Inside);
+    if entry.is_directory {
+        // Cobre a linha interna entre a aba e o topo esquerdo do card.
+        p.line_segment(
+            [
+                pos2(card.left() + 2.0, card.top() + 1.0),
+                pos2(card.left() + card.width() * 0.42 - 2.0, card.top() + 1.0),
+            ],
+            Stroke::new(4.0, card_bg),
+        );
+    }
+    draw_focus_ring(p, card, 18, focused);
+
+    let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
+    p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), tile_bg);
+    p.rect_stroke(tile, CornerRadius::same(RADIUS_TILE), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+    let icon_color = if neon && !entry.is_directory {
+        FOREGROUND()
+    } else if entry.is_directory && i % 3 == 2 {
+        WHITE()
+    } else {
+        Color32::from_rgb(0x2a, 0x0f, 0x22)
+    };
+    icons::draw(
+        p,
+        Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
+        if entry.is_directory { Icon::Folder } else { Icon::File },
+        icon_color,
+        2.0,
+    );
+    if hovered || selected {
+        paint_checkbox(p, check_visual, selected);
+    }
+    explorer_entry_name(
+        p,
+        pos2(card.left() + 81.0, card.top() + 19.0),
+        card.width() - 115.0,
+        entry,
+        font(16.0, 700),
+        title_fg,
+    );
+    text(p, pos2(card.left() + 81.0, card.top() + 43.0), &card_meta(entry, true), font(12.0, 600), meta_fg);
+}
+
+/// Cartão do tema padrão: pasta com tile em gradiente, arquivo com tile elevado.
+fn grid_card_plain(p: &egui::Painter, card: Rect, check_visual: Rect, entry: &FileInfo, state: CardState) {
+    let CardState { hovered, selected, focused } = state;
+    p.rect_filled(card.translate(vec2(0.0, 1.0)), CornerRadius::same(RADIUS_CARD), SHADOW());
+    p.rect_filled(
+        card,
+        CornerRadius::same(RADIUS_CARD),
+        if hovered || selected { SECONDARY_HALF() } else { SURFACE() },
+    );
+    p.rect_stroke(
+        card,
+        CornerRadius::same(RADIUS_CARD),
+        Stroke::new(
+            1.0,
+            if selected {
+                PRIMARY()
+            } else if hovered {
+                PRIMARY_THIRTY()
+            } else {
+                BORDER_HALF()
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    draw_focus_ring(p, card, RADIUS_CARD, focused);
+
+    let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
+    if entry.is_directory {
+        gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
+    } else {
+        p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), SURFACE_ELEVATED());
+    }
+    icons::draw(
+        p,
+        Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
+        if entry.is_directory { Icon::Folder } else { Icon::File },
+        if entry.is_directory { WHITE() } else { MUTED() },
+        2.0,
+    );
+
+    // Redesenha o checkbox por cima do fundo do card quando visível.
+    if hovered || selected {
+        paint_checkbox(p, check_visual, selected);
+    }
+
+    explorer_entry_name(
+        p,
+        pos2(card.left() + 81.0, card.top() + 19.0),
+        card.width() - 115.0,
+        entry,
+        font(16.0, 600),
+        if hovered { PRIMARY() } else { FOREGROUND() },
+    );
+    text(p, pos2(card.left() + 81.0, card.top() + 43.0), &card_meta(entry, false), font(12.0, 400), MUTED());
+}
+
 fn explorer_entry_name(
     p: &egui::Painter,
     pos: Pos2,
@@ -582,3 +636,107 @@ fn explorer_entry_name(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arquivo(nome: &str, size: i64) -> FileInfo {
+        FileInfo {
+            name: nome.to_owned(),
+            is_directory: false,
+            size,
+            modified: "2026-12-16T03:00:00Z".to_owned(),
+            extension: Some("mkv".to_owned()),
+        }
+    }
+
+    fn pasta(nome: &str) -> FileInfo {
+        FileInfo {
+            name: nome.to_owned(),
+            is_directory: true,
+            size: 0,
+            modified: "2026-11-04T03:00:00Z".to_owned(),
+            extension: None,
+        }
+    }
+
+    #[test]
+    fn a_grade_divide_a_largura_entre_as_colunas() {
+        let larga = grid_metrics(1296.0);
+        assert_eq!(larga.cols, 3);
+        assert_eq!(larga.card_w, (1296.0 - larga.gap * 2.0) / 3.0);
+        // Três colunas mais dois respiros preenchem a largura toda.
+        assert_eq!(larga.card_w * 3.0 + larga.gap * 2.0, 1296.0);
+
+        let media = grid_metrics(700.0);
+        assert_eq!(media.cols, 2);
+
+        let estreita = grid_metrics(500.0);
+        assert_eq!(estreita.cols, 1);
+        assert_eq!(estreita.card_w, 500.0, "uma coluna ocupa tudo, sem respiro");
+    }
+
+    #[test]
+    fn a_altura_conta_as_linhas_cheias_e_a_ultima_pela_metade() {
+        let grid = grid_metrics(1296.0);
+        let linha = ROW_H + grid.row_gap;
+
+        assert_eq!(grid_total_h(0, grid), grid.top_pad, "sem itens, só o respiro do topo");
+        assert_eq!(grid_total_h(3, grid), grid.top_pad + linha, "três itens, uma linha");
+        assert_eq!(grid_total_h(4, grid), grid.top_pad + linha * 2.0, "o quarto abre a segunda linha");
+        assert_eq!(grid_total_h(9, grid), grid.top_pad + linha * 3.0);
+    }
+
+    #[test]
+    fn cada_cartao_cai_na_sua_coluna_e_linha() {
+        let clip = Rect::from_min_size(pos2(10.0, 100.0), vec2(1296.0, 600.0));
+        let grid = grid_metrics(clip.width());
+
+        let primeiro = grid_card_rect(clip, 0, grid, 0.0);
+        assert_eq!(primeiro.min, pos2(10.0, 100.0 + grid.top_pad));
+        assert_eq!(primeiro.size(), vec2(grid.card_w, ROW_H));
+
+        let segunda_coluna = grid_card_rect(clip, 1, grid, 0.0);
+        assert_eq!(segunda_coluna.left() - primeiro.left(), grid.card_w + grid.gap);
+
+        let segunda_linha = grid_card_rect(clip, grid.cols, grid, 0.0);
+        assert_eq!(segunda_linha.top() - primeiro.top(), ROW_H + grid.row_gap);
+
+        let rolado = grid_card_rect(clip, 0, grid, 40.0);
+        assert_eq!(rolado.top(), primeiro.top() - 40.0, "a rolagem sobe o cartão");
+    }
+
+    #[test]
+    fn o_cartao_sob_o_rato_sobe_e_leva_o_checkbox() {
+        let card = Rect::from_min_size(pos2(100.0, 200.0), vec2(400.0, ROW_H));
+
+        let (parado, check_hit, check_visual) = grid_hover_lift(card, false);
+        assert_eq!(parado, card);
+        assert_eq!(check_hit.min, pos2(card.right() - 36.0, card.top() + 10.0));
+        assert_eq!(check_hit.size(), vec2(32.0, 32.0));
+        assert_eq!(check_visual.size(), vec2(20.0, 20.0), "o desenho é menor que a área do clique");
+        assert_eq!(check_visual.center(), check_hit.center());
+
+        let (hover, check_hit_hover, check_visual_hover) = grid_hover_lift(card, true);
+        assert_eq!(hover.top(), card.top() - 4.0, "o cartão sobe 4 pixels");
+        assert_eq!(check_hit_hover.top(), check_hit.top() - 4.0, "o checkbox acompanha");
+        assert_eq!(check_visual_hover.center().y, check_visual.center().y - 4.0);
+        assert_eq!(hover.bottom(), card.bottom() - 4.0);
+    }
+
+    #[test]
+    fn a_linha_de_apoio_diz_pasta_ou_tamanho_e_a_data() {
+        let data_pasta = format_date("2026-11-04T03:00:00Z");
+        assert_eq!(card_meta(&pasta("Animes"), false), format!("Folder • {data_pasta}"));
+        assert_eq!(card_meta(&pasta("Animes"), true), format!("pasta • {data_pasta}"));
+
+        let data_arquivo = format_date("2026-12-16T03:00:00Z");
+        let tamanho = format_size(123456789);
+        assert_eq!(card_meta(&arquivo("a.mkv", 123456789), false), format!("{tamanho} • {data_arquivo}"));
+        assert_eq!(
+            card_meta(&arquivo("a.mkv", 123456789), true),
+            format!("{tamanho} • {data_arquivo}"),
+            "arquivo não muda o rótulo entre os temas"
+        );
+    }
+}
