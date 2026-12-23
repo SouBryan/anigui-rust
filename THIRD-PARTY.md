@@ -8,16 +8,16 @@ Linux e do repositório. Ele descreve o que é redistribuído e sob qual licenç
 O player embutido do Windows usa **libmpv** de um build **LGPL**:
 
 - Origem: https://github.com/zhongfly/mpv-winbuild
-- Release usado: `2026-11-22-c2a42f414f`
-- x64: `mpv-dev-lgpl-x86_64-20261122-git-c2a42f414f.7z`
-  - SHA-256: `47540E48AF9918F044688CB178D9E89D348F4C11868AD67BCED3BC074ABFF8A9`
-- ARM64: `mpv-dev-lgpl-aarch64-20261122-git-c2a42f414f.7z`
-  - SHA-256: `F57735BB1FE2E2F770803FD1C09015638D787765C3863967A2212039F9ED8ECB`
+- Release usado: o **mais recente** do repositório (`releases/latest`), que só guarda os últimos
+  builds do dia
+- Asset: `mpv-dev-lgpl-x86_64-<data>-git-<commit>.7z` no x64 e `mpv-dev-lgpl-aarch64-...` no ARM64
 - Licença do libmpv: LGPL-2.1-or-later (build `-Dgpl=false`)
 
-As versões e hashes acima são os pinos do pipeline (`.github/workflows/release.yml`), que confere o
-SHA-256 do arquivo baixado antes de empacotar. O `libmpv-2.dll` é distribuído junto do executável,
-sem modificações.
+O pipeline não fixa data nem hash de arquivo: ele pega a release `latest`, escolhe o asset da
+arquitetura e confere o SHA-256 baixado contra o `digest` que o próprio GitHub informa no asset
+(`.github/workflows/release.yml`), falhando o job se não bater. O nome exato do build que acompanha
+uma release aparece no log do job **libmpv (LGPL)** daquela release. O `libmpv-2.dll` é distribuído
+junto do executável, sem modificações.
 
 ## libmpv — macOS (Homebrew, GPL)
 
@@ -30,6 +30,12 @@ glib, rubberband, zimg, entre outras — 50 dylibs no arm64 e 48 no x64):
 - Cada dependência mantém a própria licença (ffmpeg, libass, harfbuzz, freetype, glib etc.)
 - Binários inalterados; fontes em https://github.com/mpv-player/mpv, https://ffmpeg.org e nos
   respectivos projetos
+
+No **arm64** a biblioteca vem de `brew install mpv` no runner. No **Intel** o Homebrew parou de
+publicar bottles x86_64 de `mpv`, `ffmpeg` e `openssl`, então o pipeline reaproveita os
+`Contents/Frameworks` do `.app` Intel da release **0.6.12** e só os copia já remapeados: mesmo
+libmpv do Homebrew, sem recompilar a árvore. Trocar essa origem significa trocar a versão do libmpv
+x64 junto.
 
 O player embutido desses pacotes exige **macOS 15 ou mais novo**, porque os bottles do Homebrew são
 compilados com `minos 15.0`. No macOS 11–14 o app abre normalmente, mas use MPV ou VLC externo.
