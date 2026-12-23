@@ -7,7 +7,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientConfig {
-    #[allow(dead_code)] // siteUrl fica carregado na config para uso futuro
+    /// Site do acervo: é o endereço que o aviso de inatividade abre no navegador.
     pub site_url: String,
     pub nuvem_url: String,
     pub supabase_url: String,
@@ -43,6 +43,11 @@ pub fn get() -> &'static ClientConfig {
 
 pub fn nuvem_url() -> &'static str {
     &get().nuvem_url
+}
+
+/// Endereço do acervo no navegador (o mesmo do app, então trocar o domínio na config troca aqui).
+pub fn site_url() -> &'static str {
+    &get().site_url
 }
 
 pub fn supabase_url() -> &'static str {

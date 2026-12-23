@@ -41,6 +41,16 @@ pub struct Settings {
     /// O aviso de estrela no GitHub já foi dispensado (qualquer um dos dois botões) e não volta.
     #[serde(default)]
     pub star_notice_hidden: bool,
+    /// De quanto em quanto tempo o aviso para abrir o acervo volta: `week`, `fortnight` ou `month`.
+    #[serde(default = "default_acervo_notice")]
+    pub acervo_notice_period: String,
+    /// Quando o aviso do acervo foi dispensado (segundos desde 1970). `0` = nunca dispensado.
+    #[serde(default)]
+    pub acervo_notice_last: i64,
+}
+
+fn default_acervo_notice() -> String {
+    "fortnight".to_owned()
 }
 
 fn default_reader_mode() -> String {
@@ -85,6 +95,8 @@ impl Default for Settings {
             reader_mode: default_reader_mode(),
             reader_fit_width: false,
             star_notice_hidden: false,
+            acervo_notice_period: default_acervo_notice(),
+            acervo_notice_last: 0,
         }
     }
 }
@@ -107,6 +119,9 @@ impl Settings {
         }
         if !matches!(self.discord_presence_style.as_str(), "app" | "generico") {
             self.discord_presence_style = default_presence_style();
+        }
+        if !matches!(self.acervo_notice_period.as_str(), "week" | "fortnight" | "month") {
+            self.acervo_notice_period = default_acervo_notice();
         }
         self.mpv_path = self.mpv_path.trim().to_owned();
         self.vlc_path = self.vlc_path.trim().to_owned();
@@ -160,6 +175,8 @@ mod tests {
         assert_eq!(s.reader_mode, "ltr");
         assert!(!s.reader_fit_width);
         assert!(!s.star_notice_hidden);
+        assert_eq!(s.acervo_notice_period, "fortnight");
+        assert_eq!(s.acervo_notice_last, 0);
     }
 
     #[test]

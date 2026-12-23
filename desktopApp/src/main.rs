@@ -1883,8 +1883,8 @@ impl App {
             self.transfer_panel(ui, &painter, transfer_rect);
         });
 
-        if !has_overlay && !self.settings.star_notice_hidden {
-            self.star_notice(ui, &painter, browser_rect);
+        if !has_overlay {
+            self.notices(ui, &painter, browser_rect);
         }
 
         if self.show_connect_modal() {
@@ -1910,10 +1910,27 @@ impl App {
         }
     }
 
+    /// Os avisos do canto do explorador, empilhados: primeiro o da estrela (uma vez só) e depois o
+    /// do acervo, que volta a cada período configurado.
+    fn notices(&mut self, ui: &mut egui::Ui, p: &egui::Painter, panel: Rect) {
+        let mut top = notice_top(panel);
+        if !self.settings.star_notice_hidden {
+            self.star_notice(ui, p, notice_rect(panel, top, STAR_NOTICE_H));
+            top += STAR_NOTICE_H + NOTICE_GAP;
+        }
+        let due = acervo_notice_due(
+            self.settings.acervo_notice_last,
+            &self.settings.acervo_notice_period,
+            cache::now(),
+        );
+        if due {
+            self.acervo_notice(ui, p, notice_rect(panel, top, ACERVO_NOTICE_H));
+        }
+    }
+
     /// Aviso para dar estrela no GitHub: um card no canto de cima do explorador, com um botão que
     /// abre o repositório e outro que só fecha. Qualquer um dos dois desliga o aviso para sempre.
-    fn star_notice(&mut self, ui: &mut egui::Ui, p: &egui::Painter, panel: Rect) {
-        let card = star_notice_rect(panel);
+    fn star_notice(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect) {
         draw_panel(p, card, RADIUS_CARD);
         let font_title = font(13.0, if theme::is_twice() { 700 } else { 600 });
         let font_body = font(12.0, 400);
@@ -1951,6 +1968,40 @@ impl App {
         }
         if closed || starred {
             self.settings.star_notice_hidden = true;
+            let _ = settings::save(&self.settings);
+        }
+    }
+
+    /// Aviso de inatividade do acervo: um botão abre o site no navegador e o aviso só volta depois
+    /// do período configurado.
+    fn acervo_notice(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect) {
+        draw_panel(p, card, RADIUS_CARD);
+        let font_title = font(13.0, if theme::is_twice() { 700 } else { 600 });
+        let font_body = font(11.0, 400);
+        let inner = card.width() - 28.0;
+        let title = truncate_w(p, ACERVO_NOTICE_TITLE, font_title.clone(), inner);
+        text(p, pos2(card.left() + 14.0, card.top() + 10.0), &title, font_title, FOREGROUND());
+        for (i, line) in [ACERVO_NOTICE_LINE_1, ACERVO_NOTICE_LINE_2].into_iter().enumerate() {
+            let line = truncate_w(p, line, font_body.clone(), inner);
+            let y = card.top() + 30.0 + i as f32 * 14.0;
+            text(p, pos2(card.left() + 14.0, y), &line, font_body.clone(), MUTED());
+        }
+        let open = notice_button(
+            ui,
+            p,
+            acervo_notice_button(card),
+            ui.scope_id().with("acervo-notice-open"),
+            Icon::Cloud,
+            "Abrir o acervo",
+            true,
+            "Abrir o acervo no navegador",
+        )
+        .clicked();
+        if open {
+            if let Err(e) = auth::open_url(config::site_url()) {
+                self.player_error = Some(format!("abrir o acervo: {e}"));
+            }
+            self.settings.acervo_notice_last = cache::now();
             let _ = settings::save(&self.settings);
         }
     }
@@ -6190,7 +6241,7 @@ impl App {
         p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
         let w = 520.0_f32.min(full.width() - 32.0);
         let h = match modal {
-            Modal::Settings => 626.0_f32.min(full.height() - 40.0),
+            Modal::Settings => 692.0_f32.min(full.height() - 40.0),
             Modal::About => 470.0_f32.min(full.height() - 40.0),
         };
         let card = Rect::from_center_size(full.center(), vec2(w, h));
@@ -6280,6 +6331,29 @@ impl App {
                     text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
                     if resp.clicked() {
                         self.select_theme(ui.ctx(), value, resp.interact_pointer_pos().unwrap_or(r.center()));
+                    }
+                }
+                y += 66.0;
+
+                // De quanto em quanto tempo o aviso para abrir o acervo volta.
+                text(p, pos2(card.left() + 24.0, y), "Aviso do acervo", font(13.0, 500), FOREGROUND());
+                let nw = (card.width() - 68.0) / 3.0;
+                for (i, (label, value)) in
+                    [("1 semana", "week"), ("2 semanas", "fortnight"), ("1 mês", "month")].into_iter().enumerate()
+                {
+                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (nw + 10.0), y + 22.0), vec2(nw, 34.0));
+                    let active = self.settings.acervo_notice_period == value;
+                    let resp = ui.interact(r, ui.scope_id().with(("acervo-notice", value)), Sense::click());
+                    if active {
+                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
+                    } else {
+                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+                        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+                    }
+                    let tw = text_width_p(p, label, font(12.0, 500));
+                    text(p, pos2(r.center().x - tw / 2.0, r.center().y - 8.0), label, font(12.0, 500), if active { WHITE() } else { FOREGROUND() });
+                    if resp.clicked() {
+                        self.settings.acervo_notice_period = value.to_owned();
                     }
                 }
                 y += 66.0;
@@ -6841,15 +6915,48 @@ const STAR_NOTICE_H: f32 = 100.0;
 /// Altura da primeira fileira do conteúdo (cabeçalho da tabela ou barra A–Z da grade).
 const STAR_NOTICE_CONTENT_ROW: f32 = 44.0;
 
-/// Card do aviso, abaixo do cabeçalho do explorador (que dobra de altura em janela estreita) e da
-/// primeira fileira do conteúdo, para não tapar os títulos das colunas nem a barra A–Z.
-fn star_notice_rect(panel: Rect) -> Rect {
-    let w = STAR_NOTICE_W.min((panel.width() - 32.0).max(220.0));
+/// Aviso de inatividade do acervo: mesmo card, com um botão só e duas linhas de explicação.
+const ACERVO_NOTICE_TITLE: &str = "Não fique inativo!";
+const ACERVO_NOTICE_LINE_1: &str = "O AniGUI não conta como acesso ao acervo.";
+const ACERVO_NOTICE_LINE_2: &str = "Abra no navegador com o Discord a cada 2 meses.";
+const ACERVO_NOTICE_H: f32 = 112.0;
+/// Espaço entre um aviso e o outro quando os dois aparecem juntos.
+const NOTICE_GAP: f32 = 10.0;
+
+/// Topo do primeiro aviso: abaixo do cabeçalho do explorador (que dobra de altura em janela
+/// estreita) e da primeira fileira do conteúdo, para não tapar os títulos nem a barra A–Z.
+fn notice_top(panel: Rect) -> f32 {
     let header_h = if panel.width() < 910.0 { 100.0 } else { 60.0 };
+    panel.top() + header_h + STAR_NOTICE_CONTENT_ROW + 12.0
+}
+
+/// Card de aviso: largura fixa, encostado na borda direita do explorador.
+fn notice_rect(panel: Rect, top: f32, height: f32) -> Rect {
+    let w = STAR_NOTICE_W.min((panel.width() - 32.0).max(220.0));
+    Rect::from_min_size(pos2(panel.right() - 16.0 - w, top), vec2(w, height))
+}
+
+/// Único botão do aviso do acervo, na largura do card.
+fn acervo_notice_button(card: Rect) -> Rect {
     Rect::from_min_size(
-        pos2(panel.right() - 16.0 - w, panel.top() + header_h + STAR_NOTICE_CONTENT_ROW + 12.0),
-        vec2(w, STAR_NOTICE_H),
+        pos2(card.left() + 14.0, card.bottom() - 12.0 - 30.0),
+        vec2(card.width() - 28.0, 30.0),
     )
+}
+
+/// Quanto tempo o aviso do acervo fica escondido depois do clique, em segundos.
+fn acervo_notice_period_secs(period: &str) -> i64 {
+    match period {
+        "week" => 7 * 86_400,
+        "month" => 30 * 86_400,
+        _ => 14 * 86_400,
+    }
+}
+
+/// O aviso do acervo já pode voltar? Compara o relógio do sistema com o último clique, então vale
+/// mesmo com o PC desligado ou o AniGUI fechado no meio do período.
+fn acervo_notice_due(last: i64, period: &str, now: i64) -> bool {
+    now - last >= acervo_notice_period_secs(period)
 }
 
 /// Os dois botões na fileira de baixo do card: fechar à esquerda, dar estrela à direita.
@@ -8540,7 +8647,7 @@ mod tests {
     #[test]
     fn aviso_de_estrela_cabe_no_canto_do_explorador() {
         let panel = Rect::from_min_size(pos2(16.0, 16.0), vec2(1000.0, 560.0));
-        let card = star_notice_rect(panel);
+        let card = notice_rect(panel, notice_top(panel), STAR_NOTICE_H);
         assert_eq!(card.top(), panel.top() + 60.0 + 44.0 + 12.0, "abaixo do cabeçalho e da fileira de títulos");
         assert_eq!(card.right(), panel.right() - 16.0);
         assert_eq!(card.width(), STAR_NOTICE_W);
@@ -8553,10 +8660,45 @@ mod tests {
 
         // Janela estreita: o cabeçalho dobra para 100 e o card acompanha, sem sair do painel.
         let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 400.0));
-        let card = star_notice_rect(narrow);
-        assert_eq!(card.top(), 100.0 + 44.0 + 12.0);
+        assert_eq!(notice_top(narrow), 100.0 + 44.0 + 12.0);
+        let card = notice_rect(narrow, notice_top(narrow), STAR_NOTICE_H);
         assert_eq!(card.right(), narrow.right() - 16.0);
         assert!(card.width() >= 220.0 && card.width() < STAR_NOTICE_W);
+    }
+
+    #[test]
+    fn aviso_do_acervo_cabe_abaixo_do_da_estrela() {
+        let panel = Rect::from_min_size(pos2(16.0, 16.0), vec2(1000.0, 560.0));
+        let star = notice_rect(panel, notice_top(panel), STAR_NOTICE_H);
+        let top = star.bottom() + NOTICE_GAP;
+        let card = notice_rect(panel, top, ACERVO_NOTICE_H);
+        assert_eq!(card.left(), star.left(), "mesma coluna");
+        assert!(card.top() >= star.bottom(), "um embaixo do outro, sem encostar");
+
+        let button = acervo_notice_button(card);
+        assert!(button.left() >= card.left() && button.right() <= card.right());
+        assert!(button.bottom() <= card.bottom());
+        // Duas linhas de texto com 14 px cada caem acima do botão.
+        assert!(card.top() + 30.0 + 14.0 + 14.0 <= button.top(), "texto não encosta no botão");
+    }
+
+    #[test]
+    fn aviso_do_acervo_volta_depois_do_periodo() {
+        let now = 1_000_000_000_i64; // data fixa: 14 dias em segundos é o que importa
+        let day = 86_400;
+        // Nunca dispensado: aparece na primeira abertura.
+        assert!(acervo_notice_due(0, "fortnight", now));
+        // Uma semana depois do clique, com o período de uma semana, volta; um segundo antes, não.
+        assert!(!acervo_notice_due(now - 7 * day + 1, "week", now));
+        assert!(acervo_notice_due(now - 7 * day, "week", now));
+        // Duas semanas (padrão).
+        assert!(!acervo_notice_due(now - 14 * day + 1, "fortnight", now));
+        assert!(acervo_notice_due(now - 14 * day, "fortnight", now));
+        // Um mês.
+        assert!(!acervo_notice_due(now - 30 * day + 1, "month", now));
+        assert!(acervo_notice_due(now - 30 * day, "month", now));
+        // Valor estranho cai no padrão de duas semanas.
+        assert_eq!(acervo_notice_period_secs("nada"), 14 * day);
     }
 
     #[test]
