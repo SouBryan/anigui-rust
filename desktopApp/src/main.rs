@@ -9550,7 +9550,7 @@ mod tests {
             inner.start_file(format!("{cap}.png"), opts).unwrap();
             // Ruído: bytes repetidos o deflate encolheria a quase nada e o teste não valeria.
             let mut noise = vec![0u8; 4096];
-            let mut seed = cap as u32 * 2_654_435_761 + 1;
+            let mut seed = (cap as u32).wrapping_mul(2_654_435_761).wrapping_add(1);
             for byte in noise.iter_mut() {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 *byte = (seed >> 16) as u8;
