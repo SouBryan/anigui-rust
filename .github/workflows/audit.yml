@@ -6,6 +6,12 @@ on:
     - cron: '0 12 */2 * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+  # A action publica o resultado como check run e abre issue quando acha algo.
+  checks: write
+  issues: write
+
 jobs:
   audit:
     runs-on: ubuntu-latest
