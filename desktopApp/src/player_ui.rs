@@ -79,26 +79,14 @@ impl App {
         }
 
         // O card mantém o tamanho de sempre; por dentro o vídeo é 16:9 e a barra cobre a base dele.
-        let card = if fullscreen {
-            full
-        } else {
-            Rect::from_center_size(
-                full.center(),
-                vec2((full.width() - 80.0).min(1100.0), (full.height() - 80.0).min(760.0)),
-            )
-        };
+        let card = player_card(full, fullscreen);
         if fullscreen {
             p.rect_filled(full, CornerRadius::ZERO, Color32::BLACK);
         } else {
             p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
             p.rect_filled(card, CornerRadius::same(RADIUS_CARD), Color32::BLACK);
         }
-        let (vw, vh) = if card.width() / card.height() > 16.0 / 9.0 {
-            (card.height() * 16.0 / 9.0, card.height())
-        } else {
-            (card.width(), card.width() * 9.0 / 16.0)
-        };
-        let video = Rect::from_center_size(card.center(), vec2(vw.max(1.0), vh.max(1.0)));
+        let video = letterbox_video(card);
         let bars = player_bar_geom(video);
 
         // Clique fora do card (fora do fullscreen) fecha o player. O fundo entra antes do vídeo
@@ -136,18 +124,7 @@ impl App {
         ui.painter().add(egui::PaintCallback { rect: video, callback: Arc::new(callback) });
 
 
-        let (pos, dur, paused, err, volume, muted, cache) = match player.lock() {
-            Ok(pl) => (
-                pl.time_pos(),
-                pl.duration(),
-                pl.paused(),
-                pl.error.clone(),
-                pl.volume(),
-                pl.muted(),
-                pl.cache_ahead(),
-            ),
-            Err(_) => (0.0, 0.0, false, Some("player travado".to_owned()), 100.0, false, 0.0),
-        };
+        let PlayerSnapshot { pos, dur, paused, err, volume, muted, cache } = player_snapshot(&player);
 
         // Legendas: o mpv desenha na base do vídeo, que a barra cobre. Sobem enquanto a barra está
         // visível e voltam ao padrão quando ela some.
@@ -918,4 +895,119 @@ pub(crate) fn volume_popup(
     p.rect_filled(rect, CornerRadius::same(6), Color32::from_black_alpha(215));
     p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, player_panel_border()), StrokeKind::Inside);
     text(p, pos2(rect.center().x - tw / 2.0, rect.center().y - 7.5), &label, font(12.0, 700), WHITE());
+}
+
+/// Margem entre a janela e o card do player fora da tela cheia.
+const PLAYER_CARD_MARGIN: f32 = 80.0;
+/// Teto do card: em monitor grande o vídeo não estica além das medidas de referência.
+const PLAYER_CARD_MAX_W: f32 = 1100.0;
+const PLAYER_CARD_MAX_H: f32 = 760.0;
+
+/// Área do player: em tela cheia é a tela inteira; fora dela, um card centrado com margem e teto.
+fn player_card(full: Rect, fullscreen: bool) -> Rect {
+    if fullscreen {
+        full
+    } else {
+        Rect::from_center_size(
+            full.center(),
+            vec2(
+                (full.width() - PLAYER_CARD_MARGIN).min(PLAYER_CARD_MAX_W),
+                (full.height() - PLAYER_CARD_MARGIN).min(PLAYER_CARD_MAX_H),
+            ),
+        )
+    }
+}
+
+/// O vídeo dentro do card: 16:9 centrado, sobrando barra preta em cima/embaixo ou nas laterais.
+fn letterbox_video(card: Rect) -> Rect {
+    let (vw, vh) = if card.width() / card.height() > 16.0 / 9.0 {
+        (card.height() * 16.0 / 9.0, card.height())
+    } else {
+        (card.width(), card.width() * 9.0 / 16.0)
+    };
+    Rect::from_center_size(card.center(), vec2(vw.max(1.0), vh.max(1.0)))
+}
+
+/// Foto do mpv num quadro: uma leitura só do cadeado, com o recado de erro quando ele não responde.
+struct PlayerSnapshot {
+    pos: f64,
+    dur: f64,
+    paused: bool,
+    err: Option<String>,
+    volume: f64,
+    muted: bool,
+    cache: f64,
+}
+
+fn player_snapshot(player: &player::SharedPlayer) -> PlayerSnapshot {
+    match player.lock() {
+        Ok(pl) => PlayerSnapshot {
+            pos: pl.time_pos(),
+            dur: pl.duration(),
+            paused: pl.paused(),
+            err: pl.error.clone(),
+            volume: pl.volume(),
+            muted: pl.muted(),
+            cache: pl.cache_ahead(),
+        },
+        Err(_) => PlayerSnapshot {
+            pos: 0.0,
+            dur: 0.0,
+            paused: false,
+            err: Some("player travado".to_owned()),
+            volume: 100.0,
+            muted: false,
+            cache: 0.0,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn em_tela_cheia_o_card_e_a_tela_toda() {
+        let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0));
+        assert_eq!(player_card(full, true), full);
+    }
+
+    #[test]
+    fn fora_da_tela_cheia_o_card_fica_centrado_com_margem_e_teto() {
+        let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0));
+        let card = player_card(full, false);
+        assert_eq!(card.size(), vec2(PLAYER_CARD_MAX_W, PLAYER_CARD_MAX_H), "o teto vale em monitor grande");
+        assert_eq!(card.center(), full.center(), "centrado na janela");
+
+        let pequena = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        let card = player_card(pequena, false);
+        assert_eq!(card.size(), vec2(720.0, 520.0), "janela pequena perde 80 px de cada lado");
+        assert_eq!(card.center(), pequena.center());
+    }
+
+    #[test]
+    fn o_video_e_16_por_9_dentro_do_card() {
+        let card = Rect::from_min_size(pos2(0.0, 0.0), vec2(1100.0, 760.0));
+        let video = letterbox_video(card);
+        assert_eq!(video.width(), 1100.0, "o card é mais alto que 16:9, então o vídeo usa a largura");
+        assert_eq!(video.height(), 1100.0 * 9.0 / 16.0);
+        assert_eq!(video.center(), card.center());
+
+        let quadrado = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+        let video = letterbox_video(quadrado);
+        assert_eq!(video.width(), 400.0);
+        assert_eq!(video.height(), 225.0);
+
+        let largo = Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 400.0));
+        let video = letterbox_video(largo);
+        assert_eq!(video.height(), 400.0, "card largo usa a altura e sobra barra nas laterais");
+        assert_eq!(video.width(), 400.0 * 16.0 / 9.0);
+    }
+
+    #[test]
+    fn card_sem_altura_nao_devolve_video_de_tamanho_zero() {
+        let card = Rect::from_min_size(pos2(0.0, 0.0), vec2(0.0, 0.0));
+        let video = letterbox_video(card);
+        assert!(video.width() >= 1.0 && video.height() >= 1.0);
+    }
 }
