@@ -642,7 +642,7 @@ impl App {
         self.session_rx = Some(rx);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let msg = match auth::refresh(&session) {
+            let msg = match refresh_shared(&session) {
                 Ok(fresh) => Msg::Refreshed(Ok(fresh)),
                 Err(e) => Msg::Refreshed(Err(e.to_string())),
             };
@@ -655,9 +655,6 @@ impl App {
         let Some(rx) = self.session_rx.take() else { return };
         match rx.try_recv() {
             Ok(Msg::Refreshed(Ok(fresh))) => {
-                if let Ok(text) = serde_json::to_string(&fresh) {
-                    let _ = vault::save(&text);
-                }
                 if let Some(proxy) = &self.player_proxy
                     && let Ok(cookie) = auth::cookie_from_session(&fresh)
                     && let Ok(mut value) = proxy.cookie.lock()
@@ -983,9 +980,7 @@ impl App {
                 Ok(s) => s,
                 Err(e) => return Msg::Failed(e.to_string()),
             };
-            if let Ok(text) = serde_json::to_string(&session) {
-                let _ = vault::save(&text);
-            }
+            save_session(&session);
             match session_client(session) {
                 Ok((session, client)) => match client.list("") {
                     Ok(listing) => {
@@ -1603,6 +1598,19 @@ impl App {
         self.go_internal(ctx, current);
     }
 
+    /// A sessão em uso foi recusada: se o cofre tem uma geração mais nova e viva, adota e recarrega
+    /// em vez de pedir login. Devolve se deu para resgatar.
+    fn adopt_fresher(&mut self, ctx: &egui::Context) -> bool {
+        let Some(saved) = self.session.as_ref().and_then(fresher_saved) else {
+            return false;
+        };
+        self.session = Some(saved);
+        self.login_note = None;
+        self.login_url = None;
+        self.refresh(ctx);
+        true
+    }
+
     fn toggle_favorite(&mut self, path: &str) {
         if let Some(pos) = self.favorites.iter().position(|f| f == path) {
             self.favorites.remove(pos);
@@ -1692,27 +1700,35 @@ impl App {
                 self.phase = Phase::LoggedOut;
                 self.rx = None;
             }
-            // Token recusado: jogar fora a sessão salva e cair no login, em vez de repetir o erro.
+            // Token recusado. Antes de jogar a sessão fora, confere o cofre: outra thread ou
+            // instância pode já ter renovado o token que falhou aqui. O cofre fica como está mesmo
+            // quando não dá para resgatar: apagar aqui transformava um 403 passageiro (host
+            // bloqueando, conta fora do ar) em login obrigatório.
             Msg::SessionExpired(e) => {
-                vault::clear();
-                self.session = None;
-                self.listing = None;
-                self.login_note = Some(e);
-                self.login_url = None;
-                self.phase = Phase::LoggedOut;
                 self.rx = None;
+                if !self.adopt_fresher(ctx) {
+                    self.session = None;
+                    self.listing = None;
+                    self.login_note = Some(e);
+                    self.login_url = None;
+                    self.phase = Phase::LoggedOut;
+                }
             }
             Msg::Failed(e) => {
                 self.login_url = None;
-                if e.contains("HTTP 401") {
-                    vault::clear();
+                self.rx = None;
+                // Mesmo caso do Token recusado: o 401 pode ser de um token que o cofre já trocou.
+                let vencida = e.contains("HTTP 401");
+                if vencida && self.adopt_fresher(ctx) {
+                    return;
+                }
+                if vencida {
                     self.session = None;
                     self.listing = None;
                     self.phase = Phase::LoggedOut;
                 } else {
                     self.phase = Phase::Error(e);
                 }
-                self.rx = None;
             }
             // Chega por `session_rx`, tratado em `poll_session`.
             Msg::Refreshed(_) => {}
@@ -3590,13 +3606,8 @@ fn load_msg() -> Msg {
                 LoadStep::Fail => return Msg::Failed(e.to_string()),
                 LoadStep::Retry => {
                     last = e.to_string();
-                    match auth::refresh(&current) {
-                        Ok(fresh) => {
-                            if let Ok(text) = serde_json::to_string(&fresh) {
-                                let _ = vault::save(&text);
-                            }
-                            session = fresh;
-                        }
+                    match refresh_shared(&current) {
+                        Ok(fresh) => session = fresh,
                         Err(err) => return Msg::SessionExpired(denied_note(&err.to_string())),
                     }
                 }
@@ -3607,22 +3618,78 @@ fn load_msg() -> Msg {
     Msg::SessionExpired(denied_note(&last))
 }
 
+/// Uma renovação por vez. A API gira o refresh token a cada renovação (ver API-ANITSU.md): duas
+/// threads gastando o mesmo token fazem a segunda ser recusada, e a recusa derrubava a sessão.
+/// `ja_renovada` diz se o cofre já tem uma sessão melhor, checado dentro do cadeado: quem chega
+/// depois não gasta o token de novo, só usa o resultado de quem renovou.
+fn refresh_once<F, G>(session: &Value, ja_renovada: G, fetch: F) -> Result<Value, auth::Error>
+where
+    G: Fn(&Value) -> Option<Value>,
+    F: FnOnce(&Value) -> Result<Value, auth::Error>,
+{
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(fresher) = ja_renovada(session) {
+        return Ok(fresher);
+    }
+    fetch(session)
+}
+
+fn refresh_shared(session: &Value) -> Result<Value, auth::Error> {
+    // As capturas do README rodam com uma cópia do cofre: renovar ali giraria o token de verdade e
+    // derrubaria a sessão de quem está logado.
+    if std::env::var_os("ANIGUI_NO_REFRESH").is_some() {
+        return Ok(session.clone());
+    }
+    let fresh = refresh_once(session, fresher_saved, |atual| match auth::refresh(atual) {
+        Ok(fresh) => Ok(fresh),
+        // A recusa pode ser o token girado por outra instância entre a checagem e a chamada.
+        Err(e) => match fresher_saved(atual) {
+            Some(fresher) => Ok(fresher),
+            None => Err(e),
+        },
+    })?;
+    save_session(&fresh);
+    Ok(fresh)
+}
+
+/// Sessão do cofre que já vale mais que esta: outra thread ou instância renovou enquanto esta
+/// esperava, e gastar o mesmo refresh token de novo só queimaria a sessão.
+fn fresher_saved(current: &Value) -> Option<Value> {
+    let saved = load_saved().ok().flatten()?;
+    is_fresher(current, &saved, auth::now()).then_some(saved)
+}
+
+/// O cofre guarda uma sessão de outra geração, e ela ainda vale?
+fn is_fresher(current: &Value, saved: &Value, now: i64) -> bool {
+    saved["access_token"].as_str().is_some()
+        && saved["access_token"] != current["access_token"]
+        && !auth::needs_refresh(saved, now)
+}
+
+/// Grava a sessão no cofre. Falhar em silêncio aqui perde o refresh token novo para sempre: o
+/// antigo já foi girado e não vale mais.
+fn save_session(session: &Value) {
+    let gravado = serde_json::to_string(session)
+        .map_err(|e| e.to_string())
+        .and_then(|text| vault::save(&text));
+    if let Err(e) = gravado {
+        eprintln!("sessão não gravada no cofre: {e}");
+    }
+}
+
 fn session_client(session: Value) -> Result<(Value, anitsu::Client), Failure> {
     let session = if auth::needs_refresh(&session, auth::now()) {
         if session["refresh_token"].as_str().is_none() {
             return Err(Failure::Session("sessão salva sem refresh_token".to_owned()));
         }
-        let refreshed = auth::refresh(&session).map_err(|e| {
+        refresh_shared(&session).map_err(|e| {
             if e.is_auth() {
                 Failure::Session(e.to_string())
             } else {
                 Failure::Other(e.to_string())
             }
-        })?;
-        if let Ok(text) = serde_json::to_string(&refreshed) {
-            let _ = vault::save(&text);
-        }
-        refreshed
+        })?
     } else {
         session
     };
@@ -4622,11 +4689,8 @@ fn refresh_cmd() -> eframe::Result<()> {
         eprintln!("FALHOU: sem sessão no cofre");
         std::process::exit(1);
     };
-    match auth::refresh(&session) {
+    match refresh_shared(&session) {
         Ok(new) => {
-            if let Ok(text) = serde_json::to_string(&new) {
-                let _ = vault::save(&text);
-            }
             match session_client(new) {
                 Ok((_, client)) => match client.list("") {
                     Ok(l) => println!("REFRESH_OK folders={} files={}", l.files.iter().filter(|f| f.is_directory).count(), l.files.iter().filter(|f| !f.is_directory).count()),
@@ -4958,6 +5022,69 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renovacoes_simultaneas_gastam_um_token_so_e_todas_saem_com_o_novo() {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        let agora = 1_900_000_000i64;
+        let inicial = serde_json::json!({
+            "access_token": "a1", "refresh_token": "r1", "expires_at": agora + 10
+        });
+        let renovado = serde_json::json!({
+            "access_token": "a2", "refresh_token": "r2", "expires_at": agora + 3600
+        });
+        let cofre: Mutex<Option<Value>> = Mutex::new(None);
+        let chamadas = AtomicU32::new(0);
+
+        std::thread::scope(|escopo| {
+            for _ in 0..4 {
+                escopo.spawn(|| {
+                    let fresh = refresh_once(
+                        &inicial,
+                        |atual| {
+                            let guardado = cofre.lock().unwrap().clone()?;
+                            is_fresher(atual, &guardado, agora).then_some(guardado)
+                        },
+                        |_| {
+                            chamadas.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                            *cofre.lock().unwrap() = Some(renovado.clone());
+                            Ok(renovado.clone())
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(fresh["access_token"], "a2", "quem esperou sai com o token novo");
+                });
+            }
+        });
+
+        assert_eq!(chamadas.load(Ordering::SeqCst), 1, "um POST para o mesmo refresh token");
+    }
+
+    #[test]
+    fn o_cofre_so_vale_mais_que_a_sessao_atual_se_for_de_outra_geracao_e_estiver_viva() {
+        let agora = 1_900_000_000i64;
+        let atual = serde_json::json!({
+            "access_token": "a1", "refresh_token": "r1", "expires_at": agora + 10
+        });
+
+        assert!(!is_fresher(&atual, &atual.clone(), agora), "mesmo token não é sessão nova");
+
+        let girado = serde_json::json!({
+            "access_token": "a2", "refresh_token": "r2", "expires_at": agora + 3600
+        });
+        assert!(is_fresher(&atual, &girado, agora), "outra geração e viva vale mais");
+
+        let vencido = serde_json::json!({
+            "access_token": "a2", "refresh_token": "r2", "expires_at": agora - 1
+        });
+        assert!(!is_fresher(&atual, &vencido, agora), "sessão vencida não salva ninguém");
+
+        let sem_token = serde_json::json!({ "refresh_token": "r2" });
+        assert!(!is_fresher(&atual, &sem_token, agora), "cofre sem access_token não serve");
+    }
 
     #[test]
     fn conta_sem_acesso_sai_do_loop_em_tres_tentativas() {

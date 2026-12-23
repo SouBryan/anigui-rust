@@ -1,6 +1,7 @@
 //! Cofre da sessão: AES-256-GCM em arquivo, chave no cofre do SO (Credential Manager/Keychain/Secret Service).
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -11,14 +12,21 @@ use rand::RngCore;
 const SERVICE: &str = "AniGUI";
 const USER: &str = "session-key";
 
+/// Uma gravação por vez: o cofre é escrito pelo login, pela navegação e pelo proxy, cada um na
+/// sua thread, e dois temporários iguais poderiam se misturar no arquivo final.
+static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn save(json: &str) -> Result<(), String> {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let key = key()?;
     let blob = seal(&key, json.as_bytes());
     let path = file();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("criar {dir:?}: {e}"))?;
     }
-    let tmp = path.with_extension("tmp");
+    // Temporário com o pid: duas instâncias do app (o cadeado é só deste processo) não
+    // escrevem no mesmo arquivo, e o rename de cada uma publica um conteúdo inteiro.
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
     std::fs::write(&tmp, blob).map_err(|e| format!("gravar cofre: {e}"))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("publicar cofre: {e}"))?;
     Ok(())
