@@ -243,6 +243,12 @@ jobs:
           - runner: macos-15
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    env:
+      # O runner ja vem com o Homebrew atualizado; a auto-atualizacao so gasta tempo e ja
+      # pendurou a release 0.7.0 por mais de 20 min antes de instalar o mpv.
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -254,7 +260,12 @@ jobs:
       - name: Build
         run: cargo build --release --manifest-path desktopApp/Cargo.toml
       - name: libmpv (Homebrew)
-        run: brew install mpv
+        # Teto de tempo: se o brew pendurar de novo, o job falha em 20 min em vez de segurar a
+        # release ate o limite de 6 h.
+        timeout-minutes: 20
+        run: |
+          brew install --quiet mpv
+          brew --prefix mpv
       - name: Bundle .app
         run: |
           chmod +x packaging/macos/bundle-macos.sh
