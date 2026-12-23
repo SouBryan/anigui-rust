@@ -40,8 +40,32 @@ impl App {
         let tp = &tree_clip;
         text(tp, pos2(tree_rect.left() + 14.0, tree_rect.top() + 12.0 - tree_offset), "DIRETÓRIOS", font(11.0, 600), MUTED());
 
-        let mut nav_target = None;
-        let mut fav_toggle = None;
+        let mut action = self.sidebar_tree(ui, tp, tree_rect, tree_offset, &nodes);
+        self.sidebar_playlists(ui, p, pl_rect, visible);
+        // Os favoritos pintam depois da árvore, então o clique deles é o que vale.
+        let favorites = self.sidebar_favorites(ui, p, fav_rect, visible);
+        action.nav = favorites.nav.or(action.nav);
+        action.favorite = favorites.favorite.or(action.favorite);
+
+        if let Some(path) = action.favorite {
+            self.toggle_favorite(&path);
+        }
+        if let Some(target) = action.nav {
+            self.go(ui.ctx(), target);
+        }
+    }
+
+    /// Árvore de diretórios: uma linha por pasta, com a estrela de favorito e o item ativo marcado.
+    /// Os cliques saem como ação para aplicar depois de desenhar.
+    fn sidebar_tree(
+        &self,
+        ui: &mut egui::Ui,
+        tp: &egui::Painter,
+        tree_rect: Rect,
+        tree_offset: f32,
+        nodes: &[TreeRow],
+    ) -> SidebarAction {
+        let mut action = SidebarAction::default();
 
         for (i, node) in nodes.iter().enumerate() {
             let y = tree_rect.top() + 34.0 + i as f32 * 34.0 - tree_offset;
@@ -53,7 +77,7 @@ impl App {
             let star_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
             let item_hit = Rect::from_min_max(row.min, pos2(star_rect.left() - 2.0, row.bottom()));
 
-            let resp = ui.interact(item_hit.intersect(tree_clip.clip_rect()), ui.scope_id().with(("tree", i)), Sense::click());
+            let resp = ui.interact(item_hit.intersect(tp.clip_rect()), ui.scope_id().with(("tree", i)), Sense::click());
             let hovered = resp.hovered();
 
             if node.active {
@@ -87,7 +111,7 @@ impl App {
             if !node.path.is_empty() {
                 let is_fav = self.is_favorite(&node.path);
                 let star_resp = ui
-                    .interact(star_rect.intersect(tree_clip.clip_rect()), ui.scope_id().with(("tree-fav", i)), Sense::click())
+                    .interact(star_rect.intersect(tp.clip_rect()), ui.scope_id().with(("tree-fav", i)), Sense::click())
                     .on_hover_text(if is_fav { "Remover dos favoritos" } else { "Adicionar aos favoritos" });
                 if is_fav || hovered || star_resp.hovered() {
                     icons::draw(
@@ -99,15 +123,20 @@ impl App {
                     );
                 }
                 if star_resp.clicked() {
-                    fav_toggle = Some(node.path.clone());
+                    action.favorite = Some(node.path.clone());
                 }
             }
 
             if resp.clicked() && !node.active {
-                nav_target = Some(node.path.clone());
+                action.nav = Some(node.path.clone());
             }
         }
 
+        action
+    }
+
+    /// Playlists: criar no "+", abrir no clique, excluir no X (que pede confirmação).
+    fn sidebar_playlists(&mut self, ui: &mut egui::Ui, p: &egui::Painter, pl_rect: Rect, visible: Rect) {
         // Playlists: criar no "+", abrir no clique.
         p.hline(pl_rect.left()..=pl_rect.right(), pl_rect.top(), Stroke::new(1.0, BORDER_HALF()));
         text(p, pos2(pl_rect.left() + 14.0, pl_rect.top() + 12.0), "PLAYLISTS", font(11.0, 600), MUTED());
@@ -200,6 +229,17 @@ impl App {
                 self.open_playlist(ui.ctx(), id);
             }
         }
+    }
+
+    /// Favoritos: cabeçalho que recolhe a seção e as pastas marcadas com a estrela.
+    fn sidebar_favorites(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        fav_rect: Rect,
+        visible: Rect,
+    ) -> SidebarAction {
+        let mut action = SidebarAction::default();
 
         // Seção colapsável de Favoritos.
         p.hline(fav_rect.left()..=fav_rect.right(), fav_rect.top(), Stroke::new(1.0, BORDER_HALF()));
@@ -282,22 +322,16 @@ impl App {
                         );
                     }
                     if rm_resp.clicked() {
-                        fav_toggle = Some(fav.clone());
+                        action.favorite = Some(fav.clone());
                     } else if resp.clicked() && !active {
-                        nav_target = Some(fav.clone());
+                        action.nav = Some(fav.clone());
                     }
                 }
             }
         }
 
-        if let Some(p_fav) = fav_toggle {
-            self.toggle_favorite(&p_fav);
-        }
-        if let Some(target) = nav_target {
-            self.go(ui.ctx(), target);
-        }
+        action
     }
-
 }
 
 /// Altura de cada linha das três listas da barra lateral.
@@ -310,6 +344,14 @@ const SIDEBAR_TREE_PAD: f32 = 44.0;
 const SIDEBAR_EMPTY_H: f32 = 40.0;
 /// Respiro embaixo da última linha de playlists e favoritos.
 const SIDEBAR_LIST_PAD: f32 = 8.0;
+
+/// O que os cliques da barra pedem, guardado para aplicar depois de desenhar: mexer nas listas no
+/// meio do laço que as percorre não compila.
+#[derive(Default)]
+struct SidebarAction {
+    nav: Option<String>,
+    favorite: Option<String>,
+}
 
 /// Uma linha da árvore de diretórios: recuo, rótulo, caminho e se é a pasta aberta.
 struct TreeRow {
