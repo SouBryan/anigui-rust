@@ -533,6 +533,14 @@ impl Player {
         self.get_double("demuxer-cache-time").unwrap_or(0.0).max(0.0)
     }
 
+    /// Formato do vídeo em exibição: o mpv já aplica SAR e rotação em `dwidth`/`dheight`.
+    /// `None` até o arquivo carregar, que é quando a interface usa 16:9.
+    pub fn video_aspect(&self) -> Option<f64> {
+        let w = self.get_double("dwidth")?;
+        let h = self.get_double("dheight")?;
+        (w > 1.0 && h > 1.0 && w / h < 8.0).then_some(w / h)
+    }
+
     pub fn volume(&self) -> f64 {
         self.get_double("volume").unwrap_or(100.0)
     }
