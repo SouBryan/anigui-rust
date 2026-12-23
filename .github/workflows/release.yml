@@ -18,16 +18,14 @@ jobs:
         include:
           - target: x86_64-pc-windows-msvc
             arch: x64
-            mpv: mpv-dev-lgpl-x86_64-20261122-git-c2a42f414f.7z
-            mpv_sha: 47540E48AF9918F044688CB178D9E89D348F4C11868AD67BCED3BC074ABFF8A9
+            mpv_arch: x86_64
             inno_arch: x64
             wix_platform: x64
             wix_upgrade: 3C6C64B0-9E2F-4F0B-8A16-4E1D7B2A55C9
             wix_component: B2D4E7F1-5C3A-4E8B-9F62-7A1C0D3B4E18
           - target: aarch64-pc-windows-msvc
             arch: arm64
-            mpv: mpv-dev-lgpl-aarch64-20261122-git-c2a42f414f.7z
-            mpv_sha: F57735BB1FE2E2F770803FD1C09015638D787765C3863967A2212039F9ED8ECB
+            mpv_arch: aarch64
             inno_arch: arm64
             wix_platform: arm64
             wix_upgrade: 5E7A2B93-4C1D-4F68-A0B7-2D9C8E14F3C2
@@ -59,11 +57,21 @@ jobs:
         run: cargo build --release --target ${{ matrix.target }} --manifest-path desktopApp/Cargo.toml
       - name: libmpv (LGPL)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MPV_ARCH: ${{ matrix.mpv_arch }}
         run: |
-          $url = "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-11-22-c2a42f414f/${{ matrix.mpv }}"
-          Invoke-WebRequest -Uri $url -OutFile mpv.7z
-          $hash = (Get-FileHash mpv.7z -Algorithm SHA256).Hash
-          if ($hash -ne "${{ matrix.mpv_sha }}") { throw "hash do libmpv nao confere: $hash" }
+          # O zhongfly/mpv-winbuild guarda so os ultimos builds do dia, entao pin por data apodrece
+          # (a build de 2026-11-22 saiu do ar e derrubou a 0.7.0). Pega o mais recente e confere o
+          # sha256 que o GitHub informa no proprio asset.
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/zhongfly/mpv-winbuild/releases/latest" -Headers @{ "User-Agent" = "anigui-release"; "Authorization" = "Bearer $env:GH_TOKEN" }
+          $pattern = "^mpv-dev-lgpl-$($env:MPV_ARCH)-\d{8}-git-"
+          $asset = $rel.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+          if (-not $asset) { throw "libmpv $($env:MPV_ARCH) nao encontrado em $($rel.tag_name)" }
+          Write-Host "libmpv: $($asset.name)"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile mpv.7z
+          $hash = (Get-FileHash mpv.7z -Algorithm SHA256).Hash.ToLower()
+          if ($asset.digest -and $asset.digest.ToLower() -ne "sha256:$hash") { throw "hash do libmpv nao confere: $hash" }
           7z x mpv.7z -ompv -y | Out-Null
           Copy-Item "desktopApp\target\${{ matrix.target }}\release\anigui-desktop.exe" AniGUI-rust.exe
           Copy-Item mpv\libmpv-2.dll libmpv-2.dll
