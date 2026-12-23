@@ -1,0 +1,584 @@
+//! Desenho do explorador: o painel do acervo, a grade de cards, a tabela em lista e o
+//! contêiner de capítulos. Estado, navegação e seleção continuam em `main.rs`.
+
+use super::*;
+
+impl App {
+    pub(crate) fn browser_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+        draw_panel(p, rect, RADIUS_CARD);
+
+        // Reserve a borda antes de pintar os fundos e registrar os cliques dos filhos.
+        let rect = rect.shrink(if theme::is_twice() { 2.0 } else { 1.0 });
+        let header_h = if rect.width() < 910.0 { 100.0 } else { 60.0 };
+        let stacked = self.active_playlist.is_none()
+            && rect.width() < if self.selected.is_empty() { 820.0 } else { 1080.0 };
+        let footer_h = if stacked { 84.0 } else { 44.0 };
+        let header_rect = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
+        let footer_rect = Rect::from_min_size(pos2(rect.left(), rect.bottom() - footer_h), vec2(rect.width(), footer_h));
+        let body_rect = Rect::from_min_max(
+            pos2(rect.left(), header_rect.bottom()),
+            pos2(rect.right(), footer_rect.top()),
+        );
+
+        let search_anchor = self.browser_header(ui, p, header_rect);
+
+        let show_sidebar = body_rect.width() >= 680.0;
+        let explorer_rect = if show_sidebar {
+            let sidebar_rect = Rect::from_min_size(body_rect.min, vec2(SIDEBAR_WIDTH, body_rect.height()));
+            self.sidebar(ui, p, sidebar_rect);
+            p.vline(
+                sidebar_rect.right(),
+                body_rect.top()..=body_rect.bottom(),
+                Stroke::new(1.0, BORDER_HALF()),
+            );
+            Rect::from_min_max(pos2(sidebar_rect.right() + 1.0, body_rect.top()), body_rect.max)
+        } else {
+            body_rect
+        };
+
+        if theme::is_twice() {
+            paint_twice_background(p, explorer_rect);
+        }
+        self.explorer_content(ui, p, explorer_rect);
+        self.explorer_footer(ui, p, footer_rect);
+
+        // Popover de sugestões de busca por cima do conteúdo do explorador.
+        if let Some(anchor) = search_anchor {
+            self.search_popover(ui, p, anchor);
+        }
+        self.profile_menu_ui(ui, p);
+        self.playlist_picker_ui(ui, p);
+    }
+
+    /// Menu da conta (Configurações, Sobre, Sair), no estilo do legado.
+
+    pub(crate) fn explorer_scrollbar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+        let view = rect.height();
+        if self.content_h <= view + 1.0 || view <= 4.0 {
+            return;
+        }
+        let max_scroll = self.content_h - view;
+        // A faixa de arraste cabe na margem de 16 px do explorador.
+        let rect = rect.translate(vec2(14.0, 0.0));
+        let track = Rect::from_min_max(
+            pos2(rect.right() - 8.0, rect.top() + 2.0),
+            pos2(rect.right() - 2.0, rect.bottom() - 2.0),
+        );
+        let thumb_h = (view / self.content_h * track.height()).clamp(30.0_f32.min(track.height()), track.height());
+        let ratio = (self.scroll / max_scroll).clamp(0.0, 1.0);
+        let thumb = Rect::from_min_size(
+            pos2(track.left(), track.top() + ratio * (track.height() - thumb_h)),
+            vec2(track.width(), thumb_h),
+        );
+        let hit = Rect::from_min_max(pos2(rect.right() - 14.0, rect.top()), rect.max);
+        let resp = ui.interact(hit, ui.scope_id().with("explorer-scrollbar"), Sense::click_and_drag());
+        if (resp.dragged() || resp.clicked()) && track.height() > thumb_h {
+            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                let rel = ((pos.y - track.top() - thumb_h * 0.5) / (track.height() - thumb_h)).clamp(0.0, 1.0);
+                self.scroll = rel * max_scroll;
+            }
+        }
+        let active = resp.hovered() || resp.dragged();
+        p.rect_filled(track, CornerRadius::same(3), if active { SURFACE_ELEVATED() } else { SECONDARY_HALF() });
+        p.rect_filled(thumb, CornerRadius::same(3), if active { FOREGROUND() } else { MUTED() });
+    }
+
+
+    pub(crate) fn container_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+        let Some(container) = self.container.clone() else { return };
+        let header_h = 58.0;
+        let row_h = 44.0;
+        let height = header_h + container.chapters.len() as f32 * row_h + 8.0;
+        self.content_h = height;
+        self.handle_scroll(ui, rect, (height - rect.height()).max(0.0));
+        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - self.scroll), vec2(rect.width(), height));
+
+        text(p, pos2(outer.left(), outer.top()), &container.title, font(15.0, 600), FOREGROUND());
+        let count = container.chapters.len();
+        let hint = format!("{count} capítulos dentro deste arquivo — clique para abrir");
+        text(p, pos2(outer.left(), outer.top() + 22.0), &hint, font(12.0, 400), MUTED());
+        p.hline(outer.left()..=outer.right(), outer.top() + header_h - 8.0, Stroke::new(1.0, BORDER_HALF()));
+
+        let mut open: Option<String> = None;
+        for (index, name) in container.chapters.iter().enumerate() {
+            let row = Rect::from_min_size(
+                pos2(outer.left(), outer.top() + header_h + index as f32 * row_h),
+                vec2(outer.width(), row_h - 2.0),
+            );
+            if !rect.intersects(row) {
+                continue;
+            }
+            let resp = ui.interact(row.intersect(rect), ui.scope_id().with(("container-row", index)), Sense::click());
+            if resp.hovered() {
+                p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+            }
+            icons::draw(
+                p,
+                Rect::from_min_size(pos2(row.left() + 6.0, row.center().y - 9.0), vec2(18.0, 18.0)),
+                Icon::File,
+                MUTED(),
+                2.0,
+            );
+            text(p, pos2(row.left() + 34.0, row.center().y - 9.0), name, font(14.5, 500), FOREGROUND());
+            if resp.clicked() {
+                open = Some(name.clone());
+            }
+        }
+        if let Some(name) = open {
+            self.reader_open_inner(ui.ctx(), container.source.clone(), name);
+        }
+    }
+
+
+    pub(crate) fn grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
+        let cols = columns_for_width(clip.width());
+        let twice_grid = theme::is_twice();
+        let gap = 18.0;
+        let row_gap = if twice_grid { 26.0 } else { 16.0 };
+        let top_pad = if twice_grid { 16.0 } else { 4.0 };
+        let card_w = (clip.width() - gap * (cols as f32 - 1.0)) / cols as f32;
+        let total_rows = (files.len() + cols - 1) / cols;
+        let total_h = top_pad + total_rows as f32 * (82.0 + row_gap);
+        self.content_h = total_h + 8.0;
+        self.handle_scroll(ui, clip, (self.content_h - clip.height()).max(0.0));
+
+        let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
+        let p = &clipped;
+        let mut navigate = None;
+        let mut download = None;
+        let mut menu: Option<(Pos2, CtxTarget)> = None;
+        let now = ui.input(|i| i.time);
+
+        for (i, entry) in files.iter().enumerate() {
+            let row = i / cols;
+            let col = i % cols;
+            let x = clip.left() + col as f32 * (card_w + gap);
+            let mut card = Rect::from_min_size(
+                pos2(x, clip.top() + top_pad + row as f32 * (82.0 + row_gap) - self.scroll),
+                vec2(card_w, 82.0),
+            );
+            if !clip.intersects(card) {
+                continue;
+            }
+            let is_selected = self.selected.contains(&entry.name);
+            let check_hit = Rect::from_min_size(pos2(card.right() - 36.0, card.top() + 10.0), vec2(32.0, 32.0));
+            let check_visual = Rect::from_center_size(check_hit.center(), vec2(20.0, 20.0));
+
+            let hovered = ui.rect_contains_pointer(card.intersect(clip));
+            if hovered {
+                card = card.translate(vec2(0.0, -4.0));
+            }
+            let check_hit = if hovered { check_hit.translate(vec2(0.0, -4.0)) } else { check_hit };
+            let check_visual = if hovered { check_visual.translate(vec2(0.0, -4.0)) } else { check_visual };
+
+            let check_clicked = if hovered || is_selected {
+                draw_checkbox(ui, p, check_hit, check_visual, ui.scope_id().with(("card-chk", i)), is_selected)
+            } else {
+                false
+            };
+
+            let card_hit = if hovered || is_selected {
+                Rect::from_min_max(card.min, pos2(check_hit.left(), card.bottom()))
+            } else {
+                card
+            };
+            // Recorte no `clip`: card fora da área visível não pode roubar o clique do cabeçalho.
+            let resp = ui.interact(card_hit.intersect(clip), ui.scope_id().with(("card", i)), Sense::click());
+
+            if check_clicked {
+                if is_selected {
+                    self.selected.remove(&entry.name);
+                } else {
+                    self.selected.insert(entry.name.clone());
+                }
+            } else if resp.double_clicked() && !entry.is_directory {
+                // Duplo clique em episódio: baixar (e cancela o play do primeiro clique).
+                self.play_click = None;
+                download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size));
+            } else if resp.clicked() {
+                let remote = join_path(&self.path, &entry.name);
+                if entry.is_directory {
+                    self.folder_click = Some((now, remote.clone(), entry.name.clone()));
+                    navigate = Some(remote);
+                } else {
+                    self.play_click = Some((now + PLAY_CLICK_DELAY, remote, entry.name.clone()));
+                }
+            }
+            if resp.secondary_clicked() {
+                let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(card.center());
+                let path = join_path(&self.path, &entry.name);
+                menu = Some((
+                    pos,
+                    if entry.is_directory {
+                        CtxTarget::Folder { path, name: entry.name.clone() }
+                    } else {
+                        CtxTarget::File { remote: path, name: entry.name.clone(), size: entry.size }
+                    },
+                ));
+            }
+
+            let twice = theme::is_twice();
+            if twice && hovered {
+                card = card.translate(vec2(-2.0, -2.0));
+            }
+            if twice {
+                let off = if hovered { vec2(6.0, 6.0) } else { vec2(4.0, 4.0) };
+                let (card_bg, title_fg, meta_fg, tile_bg) = if entry.is_directory {
+                    theme::twice_folder_palette(i)
+                } else {
+                    (SURFACE(), FOREGROUND(), MUTED(), SURFACE_ELEVATED())
+                };
+                let card_rad = if entry.is_directory {
+                    CornerRadius { nw: 0, ne: 18, sw: 18, se: 18 }
+                } else {
+                    CornerRadius::same(18)
+                };
+                let neon = theme::is_twice_dark();
+                let outline = if is_selected {
+                    PRIMARY_THIRTY()
+                } else if neon && hovered {
+                    theme::NEON_HOVER
+                } else if neon && entry.is_directory && i % 3 != 1 {
+                    theme::APRICOT
+                } else {
+                    BORDER()
+                };
+                if neon && (hovered || is_selected || card_bg == theme::APRICOT) {
+                    twice_glow(p, card, card_rad, if hovered { PRIMARY() } else { outline }, 34);
+                } else {
+                    p.rect_filled(card.translate(off), card_rad, SHADOW());
+                }
+                if entry.is_directory {
+                    let tab = Rect::from_min_size(pos2(card.left(), card.top() - 10.0), vec2(card.width() * 0.42, 12.0));
+                    let tab_rad = CornerRadius { nw: 8, ne: 12, sw: 0, se: 0 };
+                    p.rect_filled(tab, tab_rad, card_bg);
+                    // Contorno apenas em volta da aba (esquerda, topo, direita) para unir com o corpo da pasta.
+                    p.rect_stroke(tab, tab_rad, Stroke::new(2.0, outline), StrokeKind::Inside);
+                }
+                p.rect_filled(card, card_rad, card_bg);
+                p.rect_stroke(
+                    card,
+                    card_rad,
+                    Stroke::new(if is_selected { 3.0 } else { 2.0 }, outline),
+                    StrokeKind::Inside,
+                );
+                if entry.is_directory {
+                    // Cobre a linha interna entre a aba e o topo esquerdo do card.
+                    p.line_segment(
+                        [pos2(card.left() + 2.0, card.top() + 1.0), pos2(card.left() + card.width() * 0.42 - 2.0, card.top() + 1.0)],
+                        Stroke::new(4.0, card_bg),
+                    );
+                }
+                draw_focus_ring(p, card, 18, resp.has_focus());
+
+                let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
+                p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), tile_bg);
+                p.rect_stroke(tile, CornerRadius::same(RADIUS_TILE), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+                let icon_color = if neon && !entry.is_directory {
+                    FOREGROUND()
+                } else if entry.is_directory && i % 3 == 2 {
+                    WHITE()
+                } else {
+                    Color32::from_rgb(0x2a, 0x0f, 0x22)
+                };
+                icons::draw(
+                    p,
+                    Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
+                    if entry.is_directory { Icon::Folder } else { Icon::File },
+                    icon_color,
+                    2.0,
+                );
+                if hovered || is_selected {
+                    paint_checkbox(p, check_visual, is_selected);
+                }
+                explorer_entry_name(
+                    p,
+                    pos2(card.left() + 81.0, card.top() + 19.0),
+                    card.width() - 115.0,
+                    entry,
+                    font(16.0, 700),
+                    title_fg,
+                );
+                let meta = if entry.is_directory {
+                    format!("pasta • {}", format_date(&entry.modified))
+                } else {
+                    format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
+                };
+                text(p, pos2(card.left() + 81.0, card.top() + 43.0), &meta, font(12.0, 600), meta_fg);
+            } else {
+                p.rect_filled(card.translate(vec2(0.0, 1.0)), CornerRadius::same(RADIUS_CARD), SHADOW());
+                p.rect_filled(
+                    card,
+                    CornerRadius::same(RADIUS_CARD),
+                    if hovered || is_selected { SECONDARY_HALF() } else { SURFACE() },
+                );
+                p.rect_stroke(
+                    card,
+                    CornerRadius::same(RADIUS_CARD),
+                    Stroke::new(
+                        1.0,
+                        if is_selected {
+                            PRIMARY()
+                        } else if hovered {
+                            PRIMARY_THIRTY()
+                        } else {
+                            BORDER_HALF()
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+                draw_focus_ring(p, card, RADIUS_CARD, resp.has_focus());
+
+                let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
+                if entry.is_directory {
+                    gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
+                } else {
+                    p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), SURFACE_ELEVATED());
+                }
+                icons::draw(
+                    p,
+                    Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
+                    if entry.is_directory { Icon::Folder } else { Icon::File },
+                    if entry.is_directory { WHITE() } else { MUTED() },
+                    2.0,
+                );
+
+                // Redesenha o checkbox por cima do fundo do card quando visível.
+                if hovered || is_selected {
+                    paint_checkbox(p, check_visual, is_selected);
+                }
+
+                explorer_entry_name(
+                    p,
+                    pos2(card.left() + 81.0, card.top() + 19.0),
+                    card.width() - 115.0,
+                    entry,
+                    font(16.0, 600),
+                    if hovered { PRIMARY() } else { FOREGROUND() },
+                );
+                let meta = if entry.is_directory {
+                    format!("Folder • {}", format_date(&entry.modified))
+                } else {
+                    format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
+                };
+                text(p, pos2(card.left() + 81.0, card.top() + 43.0), &meta, font(12.0, 400), MUTED());
+            }
+        }
+
+        if let Some(path) = navigate {
+            self.go(ui.ctx(), path);
+        }
+        if let Some((remote, name, size)) = download {
+            self.start_download(ui.ctx(), remote, name, size);
+        }
+        if let Some((pos, target)) = menu {
+            self.ctx_menu = Some((pos, target, now));
+        }
+    }
+
+
+    pub(crate) fn table(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
+        let height = 44.5 + 49.0 * files.len() as f32;
+        self.content_h = height;
+        self.handle_scroll(ui, clip, (height - clip.height()).max(0.0));
+        let outer = Rect::from_min_size(pos2(clip.left(), clip.top() - self.scroll), vec2(clip.width(), height));
+        let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
+        let p = &clipped;
+
+        let radius = CornerRadius::same(RADIUS_TABLE);
+        let outline = if is_twice_dark() {
+            p.rect_filled(outer, radius, SURFACE());
+            BORDER()
+        } else {
+            BORDER_HALF()
+        };
+        p.rect_stroke(outer, radius, Stroke::new(1.0, outline), StrokeKind::Inside);
+
+        let inner_left = outer.left() + 1.0;
+        let inner_right = outer.right() - 1.0;
+        let inner_w = inner_right - inner_left;
+        let check_w = 48.0;
+        let action_w = 72.0;
+        let [name_w, size_w, date_w] = fit_table_cols(self.table_cols, inner_w, check_w, action_w);
+
+        let head = Rect::from_min_size(pos2(inner_left, outer.top()), vec2(inner_w, 44.5));
+        let all_selected = !files.is_empty() && files.iter().all(|f| self.selected.contains(&f.name));
+        let hdr_chk_hit = Rect::from_min_size(pos2(inner_left + 8.0, head.center().y - 16.0), vec2(32.0, 32.0));
+        let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(20.0, 20.0));
+        if draw_checkbox(ui, p, hdr_chk_hit, hdr_chk_vis, ui.scope_id().with("tbl-chk-all"), all_selected) {
+            if all_selected {
+                self.selected.clear();
+            } else {
+                for f in files {
+                    self.selected.insert(f.name.clone());
+                }
+            }
+        }
+        paint_checkbox(p, hdr_chk_vis, all_selected);
+
+        let headers = [("Nome", name_w), ("Tamanho", size_w), ("Modificado", date_w), ("Ações", action_w)];
+        let mut hx = inner_left + check_w;
+        for (label, cw) in headers {
+            text(p, pos2(hx + 8.0, head.center().y - 9.0), label, font(14.0, 500), MUTED());
+            hx += cw;
+        }
+        p.hline(inner_left..=inner_right, head.bottom(), Stroke::new(1.0, BORDER_THIRD()));
+
+        // Divisórias arrastáveis (estilo Explorer): 8 px sobre a borda, cursor de resize.
+        // A última (Modificado|Ações) fica fixa: a largura de Ações vem da direita.
+        let cols = [name_w, size_w, date_w];
+        let mut bx = inner_left + check_w;
+        for i in 0..2 {
+            bx += cols[i];
+            let hit = Rect::from_min_size(pos2(bx - 4.0, head.top()), vec2(8.0, head.height())).intersect(clip);
+            let resp = ui.interact(hit, ui.scope_id().with(("col-resize", i)), Sense::drag());
+            if resp.hovered() || resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            let dx = resp.drag_delta().x;
+            if resp.dragged() && dx != 0.0 {
+                self.table_cols = Some(drag_col(cols, i, dx));
+            }
+        }
+
+        let mut navigate = None;
+        let mut download = None;
+        let mut menu: Option<(Pos2, CtxTarget)> = None;
+        let now = ui.input(|i| i.time);
+
+        for (i, entry) in files.iter().enumerate() {
+            let y = head.bottom() + i as f32 * 49.0;
+            let row = Rect::from_min_size(pos2(inner_left, y), vec2(inner_w, 49.0));
+            if !clip.intersects(row) {
+                continue;
+            }
+            let is_selected = self.selected.contains(&entry.name);
+            let chk_hit = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 16.0), vec2(32.0, 32.0));
+            let chk_vis = Rect::from_center_size(chk_hit.center(), vec2(20.0, 20.0));
+            let act_btn = Rect::from_min_size(pos2(row.right() - action_w + 16.0, row.center().y - 16.0), vec2(32.0, 32.0));
+            let row_hit = Rect::from_min_max(pos2(chk_hit.right(), row.top()), pos2(act_btn.left(), row.bottom()));
+
+            // Recorte no `clip`: linha fora da área visível não pode roubar o clique do cabeçalho.
+            let resp = ui.interact(row_hit.intersect(clip), ui.scope_id().with(("row", i)), Sense::click());
+            let hovered = ui.rect_contains_pointer(row.intersect(clip));
+            if hovered || is_selected {
+                p.rect_filled(row, CornerRadius::same(0), SECONDARY_HALF());
+            }
+            if i > 0 {
+                p.hline(inner_left..=inner_right, y, Stroke::new(1.0, BORDER_THIRD()));
+            }
+            draw_focus_ring(p, row, 0, resp.has_focus());
+
+            if draw_checkbox(ui, p, chk_hit, chk_vis, ui.scope_id().with(("tbl-chk", i)), is_selected) {
+                if is_selected {
+                    self.selected.remove(&entry.name);
+                } else {
+                    self.selected.insert(entry.name.clone());
+                }
+            }
+            paint_checkbox(p, chk_vis, is_selected);
+
+            icons::draw(
+                p,
+                Rect::from_min_size(pos2(row.left() + check_w + 8.0, row.center().y - 10.0), vec2(20.0, 20.0)),
+                if entry.is_directory { Icon::Folder } else { Icon::File },
+                if entry.is_directory { PRIMARY() } else { MUTED() },
+                2.0,
+            );
+            explorer_entry_name(
+                p,
+                pos2(row.left() + check_w + 38.0, row.center().y - 11.0),
+                name_w - 44.0,
+                entry,
+                font(16.0, 500),
+                FOREGROUND(),
+            );
+            let size = if entry.is_directory { "—".to_owned() } else { format_size(entry.size) };
+            text(p, pos2(row.left() + check_w + name_w + 8.0, row.center().y - 9.0), &size, font(14.0, 400), MUTED());
+            text(
+                p,
+                pos2(row.left() + check_w + name_w + size_w + 8.0, row.center().y - 9.0),
+                &format_date(&entry.modified),
+                font(14.0, 400),
+                MUTED(),
+            );
+
+            let act_icon = if entry.is_directory { Icon::ChevronRight } else { Icon::Download };
+            let act_tip = if entry.is_directory { "Abrir pasta" } else { "Baixar arquivo" };
+            let act_resp = icon_button(ui, p, act_btn, ui.scope_id().with(("tbl-act", i)), act_icon, MUTED(), true, act_tip);
+
+            if act_resp.clicked() {
+                // Botão de ação: baixar arquivo ou abrir pasta.
+                if entry.is_directory {
+                    navigate = Some(join_path(&self.path, &entry.name));
+                } else {
+                    download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size));
+                }
+            } else if resp.double_clicked() && !entry.is_directory {
+                self.play_click = None;
+                download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size));
+            } else if resp.clicked() {
+                let remote = join_path(&self.path, &entry.name);
+                if entry.is_directory {
+                    self.folder_click = Some((now, remote.clone(), entry.name.clone()));
+                    navigate = Some(remote);
+                } else {
+                    self.play_click = Some((now + PLAY_CLICK_DELAY, remote, entry.name.clone()));
+                }
+            }
+            if resp.secondary_clicked() {
+                let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(row.center());
+                menu = Some((
+                    pos,
+                    if entry.is_directory {
+                        CtxTarget::Folder { path: join_path(&self.path, &entry.name), name: entry.name.clone() }
+                    } else {
+                        CtxTarget::File {
+                            remote: join_path(&self.path, &entry.name),
+                            name: entry.name.clone(),
+                            size: entry.size,
+                        }
+                    },
+                ));
+            }
+        }
+
+        if let Some(path) = navigate {
+            self.go(ui.ctx(), path);
+        }
+        if let Some((remote, name, size)) = download {
+            self.start_download(ui.ctx(), remote, name, size);
+        }
+        if let Some((pos, target)) = menu {
+            self.ctx_menu = Some((pos, target, now));
+        }
+    }
+
+}
+
+fn explorer_entry_name(
+    p: &egui::Painter,
+    pos: Pos2,
+    width: f32,
+    entry: &FileInfo,
+    file_font: FontId,
+    color: Color32,
+) {
+    if entry.is_directory && is_twice_dark() {
+        const SIZE: f32 = 17.0;
+        let format = egui::TextFormat {
+            font_id: FontId::new(SIZE, egui::FontFamily::Name("bricolage-800".into())),
+            color,
+            extra_letter_spacing: -0.02 * SIZE,
+            line_height: Some(1.2 * SIZE),
+            ..Default::default()
+        };
+        let mut job = egui::text::LayoutJob::simple_format(entry.name.clone(), format);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+        p.galley(pos, p.layout_job(job), color);
+    } else {
+        let max_chars = (width / 8.5).max(10.0) as usize;
+        text(p, pos, &truncate(&entry.name, max_chars), file_font, color);
+    }
+}
+
