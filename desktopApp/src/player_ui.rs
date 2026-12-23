@@ -4,6 +4,9 @@
 use super::*;
 
 impl App {
+    /// Player embutido no desenho do player da Crunchyroll: o vídeo ocupa o card e a barra de
+    /// controles fica **por cima** dele, com gradiente preto embaixo, transporte em ícones e a
+    /// linha do tempo na cor do app (medidas tiradas do player de referência a 1889x816).
     pub(crate) fn player_overlay(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
         let Some(player) = self.player.clone() else { return };
         if self.player_hidden || self.show_connect_modal() {
@@ -480,8 +483,7 @@ impl App {
         }
     }
 
-    /// Volume salvo do tipo atual: vídeo e áudio têm valores próprios, ambos começam em 70%.
-
+    /// Aplica o volume (slider ou teclas), guarda no tipo certo e marca o balão com a %.
     fn apply_player_volume(&mut self, player: &player::SharedPlayer, value: f64, now: f64) {
         let value = value.clamp(0.0, 100.0).round();
         if let Ok(pl) = player.lock() {

@@ -3229,9 +3229,7 @@ impl App {
         self.track_menu = None;
     }
 
-    /// Player embutido no desenho do player da Crunchyroll: o vídeo ocupa o card e a barra de
-    /// controles fica **por cima** dele, com gradiente preto embaixo, transporte em ícones e a
-    /// linha do tempo na cor do app (medidas tiradas do player de referência a 1889x816).
+    /// Volume salvo do tipo atual: vídeo e áudio têm valores próprios, ambos começam em 70%.
     fn saved_player_volume(&self) -> u32 {
         if self.player_audio {
             self.settings.volume_audio
@@ -3240,7 +3238,6 @@ impl App {
         }
     }
 
-    /// Aplica o volume (slider ou teclas), guarda no tipo certo e marca o balão com a %.
     fn transfer_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         draw_panel(p, rect, RADIUS_CARD);
 
