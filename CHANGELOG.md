@@ -4,6 +4,17 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 versionamento semântico a partir da 0.3.0. O texto publicado de cada release fica em
 [Releases](https://github.com/SouBryan/anigui-rust/releases).
 
+## [0.7.1] — 2026-12-23
+
+### Adicionado
+
+- **Aviso do acervo**: card no canto do explorador lembrando que o AniGUI não conta como acesso ao
+  acervo e que é preciso abrir o site no navegador com a conta do Discord a cada dois meses para não
+  perder o acesso. O botão **Abrir o acervo** leva ao endereço do `client.config.json` e o aviso
+  volta a cada **1 semana**, **2 semanas** ou **1 mês**, escolhido em **Configurações > Aviso do
+  acervo** (padrão: 2 semanas). O prazo conta pelo relógio do sistema, então vale mesmo com o PC
+  desligado no meio.
+
 ## [0.7.0] — 2026-12-22
 
 ### Adicionado
