@@ -7922,7 +7922,7 @@ fn explorer_entry_name(
     file_font: FontId,
     color: Color32,
 ) {
-    if entry.is_directory {
+    if entry.is_directory && is_twice_dark() {
         const SIZE: f32 = 17.0;
         let format = egui::TextFormat {
             font_id: FontId::new(SIZE, egui::FontFamily::Name("bricolage-800".into())),
