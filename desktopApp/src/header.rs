@@ -9,10 +9,36 @@ impl App {
 
         let neon = is_twice_dark();
         let stacked = rect.height() > HEADER_STACKED_H;
-        let cy = rect.top() + 30.0;
-        let mut x = rect.left() + 16.0;
+        let linha_marca = rect.top() + 30.0;
+        let x = self.header_brand(ui, p, rect.left() + 16.0, linha_marca, neon);
 
-        // Marca AniGUI (ou twice stans + tag galeria no tema TWICE).
+        // Navegação na mesma linha da marca, ou empilhada embaixo quando a janela é baixa.
+        let (x, linha_nav) = if stacked {
+            (rect.left() + 12.0, rect.bottom() - 24.0)
+        } else {
+            p.vline(x, (linha_marca - 12.0)..=(linha_marca + 12.0), Stroke::new(1.0, BORDER_HALF()));
+            (x + 12.0, linha_marca)
+        };
+        let x = self.header_nav(ui, p, x, linha_nav);
+
+        let rx = self.header_profile(ui, p, rect.right() - 16.0, linha_marca);
+        let rx = if self.active_playlist.is_none() {
+            self.header_modes(ui, p, rx, linha_marca, neon)
+        } else {
+            rx
+        };
+
+        // Empilhado, a busca usa a linha de baixo inteira.
+        let rx = if stacked { rect.right() - 16.0 } else { rx };
+        let busca_rect = self.header_search(ui, p, x, rx, linha_nav, neon);
+        self.header_crumbs(ui, p, x, busca_rect, linha_nav, rect);
+        Some(busca_rect)
+    }
+
+    /// Marca do app: a nuvem com AniGUI, ou o logo do TWICE com a tag da galeria. Devolve o x
+    /// livre à direita dela.
+    fn header_brand(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32, neon: bool) -> f32 {
+        let mut x = x;
         if theme::is_twice() {
             if self.twice_logo.is_none() {
                 if let Ok(img) = image::load_from_memory(include_bytes!("../assets/twice.png")) {
@@ -48,17 +74,14 @@ impl App {
             x += 14.0;
         }
 
-        let header_y = cy;
-        let cy = if stacked {
-            x = rect.left() + 12.0;
-            rect.bottom() - 24.0
-        } else {
-            p.vline(x, (cy - 12.0)..=(cy + 12.0), Stroke::new(1.0, BORDER_HALF()));
-            x += 12.0;
-            cy
-        };
 
-        // Controles de navegação (Voltar, Avançar, Subir, Atualizar).
+        x
+    }
+
+    /// Voltar, avançar, subir e recarregar: o histórico guarda a tela inteira (pasta, playlist,
+    /// catálogo, busca). Devolve o x livre à direita deles.
+    fn header_nav(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32) -> f32 {
+        let mut x = x;
         // O histórico guarda a tela inteira (pasta, playlist, catálogo, busca).
         let can_back = self.history.can_back();
         let can_fwd = self.history.can_forward();
@@ -88,11 +111,14 @@ impl App {
         }
         x += 44.0;
 
-        let nav_y = cy;
-        let cy = header_y;
-        // Controles da direita: utilitários, view toggle e busca compacta.
-        let mut rx = rect.right() - 16.0;
 
+        x
+    }
+
+    /// Chip do perfil com avatar, nome e o clique que abre o menu da conta. Devolve o x livre à
+    /// esquerda dele.
+    fn header_profile(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rx: f32, cy: f32) -> f32 {
+        let mut rx = rx;
         let profile_name = self
             .discord_name
             .clone()
@@ -133,8 +159,14 @@ impl App {
 
         rx -= 12.0;
 
-        // Em playlist o header esconde visão e catálogo: não são ações da playlist.
-        if self.active_playlist.is_none() {
+
+        rx
+    }
+
+    /// Abas de mangás e catálogo e o toggle grade/lista entre elas. Travadas no modo catálogo,
+    /// e escondidas em playlist. Devolve o x livre à esquerda delas.
+    fn header_modes(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rx: f32, cy: f32, neon: bool) -> f32 {
+        let mut rx = rx;
             // Mangás: catálogo de mangá, servido pela API própria.
             rx -= 84.0;
             let mag_btn = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(80.0, 32.0));
@@ -236,12 +268,22 @@ impl App {
                 );
             }
             rx -= 12.0;
-        }
 
-        let cy = nav_y;
-        if stacked {
-            rx = rect.right() - 16.0;
-        }
+        rx
+    }
+
+    /// Caixa de busca com o campo, o atalho do Enter e o X de limpar. Devolve o retângulo dela,
+    /// que ancora as sugestões.
+    fn header_search(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        x: f32,
+        rx: f32,
+        cy: f32,
+        neon: bool,
+    ) -> Rect {
+        let mut rx = rx;
         // Busca compacta.
         let search_w = search_width(x, rx);
         rx -= search_w;
@@ -310,6 +352,13 @@ impl App {
             }
         }
 
+
+        search_rect
+    }
+
+    /// Breadcrumb entre a navegação e a busca: a raiz (Acervo ou Playlists), o nome da playlist
+    /// aberta e os segmentos do caminho, cada um clicável.
+    fn header_crumbs(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, search_rect: Rect, cy: f32, rect: Rect) {
         // Caminho atual / Breadcrumb no espaço restante entre nav e busca.
         let crumb_max_x = search_rect.left() - 12.0;
         if crumb_max_x > x + 40.0 {
@@ -380,7 +429,6 @@ impl App {
             }
         }
 
-        Some(search_rect)
     }
 
 
