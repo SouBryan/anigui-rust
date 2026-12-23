@@ -11,7 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # A action nao tem input de lockfile: ela roda o cargo audit no diretorio informado por
+      # `working-directory`. Antes apontava para um input inexistente, rodava na raiz (sem
+      # Cargo.lock) e falhava com "Couldn't load ./Cargo.lock" a cada execucao agendada.
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          lockfile: desktopApp/Cargo.lock
+          working-directory: desktopApp
