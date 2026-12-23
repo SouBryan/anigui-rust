@@ -5,51 +5,13 @@ use super::*;
 
 impl App {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let fav_header_h = 38.0;
-        let fav_list_h = if self.favorites_open {
-            if self.favorites.is_empty() {
-                40.0
-            } else {
-                (self.favorites.len() as f32) * 34.0 + 8.0
-            }
-        } else {
-            0.0
-        };
-        let fav_total_h = fav_header_h + fav_list_h;
-        let pl_header_h = 38.0;
-        let pl_list_h = if self.playlists.playlists.is_empty() {
-            40.0
-        } else {
-            (self.playlists.playlists.len() as f32) * 34.0 + 8.0
-        };
-        let pl_total_h = pl_header_h + pl_list_h;
-        // Árvore provisória: o núcleo ainda não mantém árvore recursiva em cache,
-        // então montamos os nós com os segmentos do caminho atual + pastas da listagem corrente.
-        let mut nodes: Vec<(usize, String, String, bool)> = Vec::new();
-        nodes.push((0, "Acervo".to_owned(), String::new(), self.path.is_empty()));
-
-        let mut acc = String::new();
-        let mut depth = 1usize;
-        for seg in self.path.split('/').filter(|s| !s.is_empty()) {
-            if !acc.is_empty() {
-                acc.push('/');
-            }
-            acc.push_str(seg);
-            let is_active = acc == self.path;
-            nodes.push((depth, seg.to_owned(), acc.clone(), is_active));
-            depth += 1;
-        }
-
-        if let Some(listing) = &self.listing {
-            for f in listing.files.iter().filter(|f| f.is_directory) {
-                nodes.push((depth, f.name.clone(), join_path(&self.path, &f.name), false));
-            }
-        }
+        let heights = sidebar_heights(self.favorites_open, self.favorites.len(), self.playlists.playlists.len());
+        let nodes = sidebar_nodes(&self.path, self.listing.as_ref());
 
         // Se as seções fixas deixarem pouco espaço, role toda a barra lateral.
         let visible = rect;
-        let tree_h = nodes.len() as f32 * 34.0 + 44.0;
-        let sections_h = pl_total_h + fav_total_h;
+        let tree_h = nodes.len() as f32 * SIDEBAR_ROW_H + SIDEBAR_TREE_PAD;
+        let sections_h = heights.total();
         let scroll_all = rect.height() - sections_h < 110.0
             || self.playlists.playlists.len() > 5
             || (self.favorites_open && self.favorites.len() > 5);
@@ -73,12 +35,7 @@ impl App {
         };
         let clipped = p.with_clip_rect(p.clip_rect().intersect(visible));
         let p = &clipped;
-        let fav_rect = Rect::from_min_max(pos2(rect.left(), rect.bottom() - fav_total_h), rect.max);
-        let pl_rect = Rect::from_min_max(
-            pos2(rect.left(), fav_rect.top() - pl_total_h),
-            pos2(rect.right(), fav_rect.top()),
-        );
-        let tree_rect = Rect::from_min_max(rect.min, pos2(rect.right(), pl_rect.top()));
+        let (tree_rect, pl_rect, fav_rect) = sidebar_section_rects(rect, &heights);
         let tree_clip = p.with_clip_rect(p.clip_rect().intersect(tree_rect));
         let tp = &tree_clip;
         text(tp, pos2(tree_rect.left() + 14.0, tree_rect.top() + 12.0 - tree_offset), "DIRETÓRIOS", font(11.0, 600), MUTED());
@@ -86,20 +43,20 @@ impl App {
         let mut nav_target = None;
         let mut fav_toggle = None;
 
-        for (i, (level, label, node_path, active)) in nodes.iter().enumerate() {
+        for (i, node) in nodes.iter().enumerate() {
             let y = tree_rect.top() + 34.0 + i as f32 * 34.0 - tree_offset;
             let row = Rect::from_min_size(pos2(tree_rect.left() + 8.0, y), vec2(tree_rect.width() - 16.0, 32.0));
             if !tp.clip_rect().intersects(row) {
                 continue;
             }
-            let indent = (*level as f32 * 14.0).min(70.0);
+            let indent = (node.level as f32 * 14.0).min(70.0);
             let star_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
             let item_hit = Rect::from_min_max(row.min, pos2(star_rect.left() - 2.0, row.bottom()));
 
             let resp = ui.interact(item_hit.intersect(tree_clip.clip_rect()), ui.scope_id().with(("tree", i)), Sense::click());
             let hovered = resp.hovered();
 
-            if *active {
+            if node.active {
                 tp.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
                 tp.rect_stroke(row, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
             } else if hovered {
@@ -107,8 +64,8 @@ impl App {
             }
             draw_focus_ring(tp, row, RADIUS_CONTROL, resp.has_focus());
 
-            let icon = if node_path.is_empty() { Icon::Home } else { Icon::Folder };
-            let icon_color = if *active { PRIMARY() } else if hovered { FOREGROUND() } else { MUTED() };
+            let icon = if node.path.is_empty() { Icon::Home } else { Icon::Folder };
+            let icon_color = if node.active { PRIMARY() } else if hovered { FOREGROUND() } else { MUTED() };
             let text_color = FOREGROUND();
 
             icons::draw(
@@ -122,13 +79,13 @@ impl App {
             text(
                 tp,
                 pos2(row.left() + 30.0 + indent, row.center().y - 8.0),
-                &truncate(label, max_chars),
-                font(13.0, if *active { 600 } else { 500 }),
+                &truncate(&node.label, max_chars),
+                font(13.0, if node.active { 600 } else { 500 }),
                 text_color,
             );
 
-            if !node_path.is_empty() {
-                let is_fav = self.is_favorite(node_path);
+            if !node.path.is_empty() {
+                let is_fav = self.is_favorite(&node.path);
                 let star_resp = ui
                     .interact(star_rect.intersect(tree_clip.clip_rect()), ui.scope_id().with(("tree-fav", i)), Sense::click())
                     .on_hover_text(if is_fav { "Remover dos favoritos" } else { "Adicionar aos favoritos" });
@@ -142,12 +99,12 @@ impl App {
                     );
                 }
                 if star_resp.clicked() {
-                    fav_toggle = Some(node_path.clone());
+                    fav_toggle = Some(node.path.clone());
                 }
             }
 
-            if resp.clicked() && !*active {
-                nav_target = Some(node_path.clone());
+            if resp.clicked() && !node.active {
+                nav_target = Some(node.path.clone());
             }
         }
 
@@ -246,7 +203,7 @@ impl App {
 
         // Seção colapsável de Favoritos.
         p.hline(fav_rect.left()..=fav_rect.right(), fav_rect.top(), Stroke::new(1.0, BORDER_HALF()));
-        let fav_hdr = Rect::from_min_size(fav_rect.min, vec2(fav_rect.width(), fav_header_h));
+        let fav_hdr = Rect::from_min_size(fav_rect.min, vec2(fav_rect.width(), SIDEBAR_HEADER_H));
         let hdr_resp = ui.interact(fav_hdr.intersect(visible), ui.scope_id().with("fav-toggle"), Sense::click());
         if hdr_resp.hovered() {
             p.rect_filled(fav_hdr, CornerRadius::ZERO, SECONDARY_HALF());
@@ -341,4 +298,184 @@ impl App {
         }
     }
 
+}
+
+/// Altura de cada linha das três listas da barra lateral.
+const SIDEBAR_ROW_H: f32 = 34.0;
+/// Altura do cabeçalho de uma seção fixa (PLAYLISTS, Favoritos).
+const SIDEBAR_HEADER_H: f32 = 38.0;
+/// Espaço entre o título DIRETÓRIOS e a primeira linha da árvore.
+const SIDEBAR_TREE_PAD: f32 = 44.0;
+/// Altura reservada quando a lista está vazia, para o aviso caber.
+const SIDEBAR_EMPTY_H: f32 = 40.0;
+/// Respiro embaixo da última linha de playlists e favoritos.
+const SIDEBAR_LIST_PAD: f32 = 8.0;
+
+/// Uma linha da árvore de diretórios: recuo, rótulo, caminho e se é a pasta aberta.
+struct TreeRow {
+    level: usize,
+    label: String,
+    path: String,
+    active: bool,
+}
+
+/// Árvore provisória: o núcleo ainda não mantém árvore recursiva em cache, então os nós saem dos
+/// segmentos do caminho atual mais as pastas da listagem corrente.
+fn sidebar_nodes(path: &str, listing: Option<&DirectoryListing>) -> Vec<TreeRow> {
+    let mut rows = vec![TreeRow {
+        level: 0,
+        label: "Acervo".to_owned(),
+        path: String::new(),
+        active: path.is_empty(),
+    }];
+    let mut acc = String::new();
+    let mut level = 1usize;
+    for seg in path.split('/').filter(|s| !s.is_empty()) {
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(seg);
+        rows.push(TreeRow {
+            level,
+            label: seg.to_owned(),
+            path: acc.clone(),
+            active: acc == path,
+        });
+        level += 1;
+    }
+    if let Some(listing) = listing {
+        for f in listing.files.iter().filter(|f| f.is_directory) {
+            rows.push(TreeRow {
+                level,
+                label: f.name.clone(),
+                path: join_path(path, &f.name),
+                active: false,
+            });
+        }
+    }
+    rows
+}
+
+/// Altura das duas seções fixas embaixo da árvore: o cabeçalho está sempre lá, a lista só quando
+/// tem o que mostrar ou está aberta (favoritos recolhem, playlists não).
+struct SidebarHeights {
+    favorites: f32,
+    playlists: f32,
+}
+
+impl SidebarHeights {
+    fn total(&self) -> f32 {
+        self.favorites + self.playlists
+    }
+}
+
+fn sidebar_heights(favorites_open: bool, favorites: usize, playlists: usize) -> SidebarHeights {
+    let favorites_list = if favorites_open {
+        if favorites == 0 {
+            SIDEBAR_EMPTY_H
+        } else {
+            favorites as f32 * SIDEBAR_ROW_H + SIDEBAR_LIST_PAD
+        }
+    } else {
+        0.0
+    };
+    let playlists_list = if playlists == 0 {
+        SIDEBAR_EMPTY_H
+    } else {
+        playlists as f32 * SIDEBAR_ROW_H + SIDEBAR_LIST_PAD
+    };
+    SidebarHeights {
+        favorites: SIDEBAR_HEADER_H + favorites_list,
+        playlists: SIDEBAR_HEADER_H + playlists_list,
+    }
+}
+
+/// Onde ficam a árvore, as playlists e os favoritos dentro da barra já deslocada pela rolagem: as
+/// seções fixas encostam embaixo e a árvore fica com o que sobrar.
+fn sidebar_section_rects(rect: Rect, heights: &SidebarHeights) -> (Rect, Rect, Rect) {
+    let favorites = Rect::from_min_max(pos2(rect.left(), rect.bottom() - heights.favorites), rect.max);
+    let playlists = Rect::from_min_max(
+        pos2(rect.left(), favorites.top() - heights.playlists),
+        pos2(rect.right(), favorites.top()),
+    );
+    let tree = Rect::from_min_max(rect.min, pos2(rect.right(), playlists.top()));
+    (tree, playlists, favorites)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> FileInfo {
+        FileInfo {
+            name: name.to_owned(),
+            is_directory: true,
+            size: 0,
+            modified: String::new(),
+            extension: None,
+        }
+    }
+
+    fn listing(path: &str, nomes: &[&str]) -> DirectoryListing {
+        DirectoryListing {
+            path: path.to_owned(),
+            parent: None,
+            files: nomes.iter().map(|n| folder(n)).collect(),
+        }
+    }
+
+    #[test]
+    fn arvore_mostra_o_acervo_o_caminho_atual_e_as_pastas_da_pasta() {
+        let l = listing("Animes/Naruto", &["Temporada 1", "Temporada 2"]);
+        let rows = sidebar_nodes("Animes/Naruto", Some(&l));
+
+        let rotulos: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(rotulos, ["Acervo", "Animes", "Naruto", "Temporada 1", "Temporada 2"]);
+        assert_eq!(rows.iter().map(|r| r.level).collect::<Vec<_>>(), [0, 1, 2, 3, 3]);
+        assert_eq!(
+            rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+            ["", "Animes", "Animes/Naruto", "Animes/Naruto/Temporada 1", "Animes/Naruto/Temporada 2"]
+        );
+        assert_eq!(rows.iter().filter(|r| r.active).count(), 1, "só a pasta aberta fica marcada");
+        assert!(rows[2].active, "a última pasta do caminho é a ativa");
+    }
+
+    #[test]
+    fn no_acervo_a_arvore_tem_so_a_raiz_e_as_pastas_do_topo() {
+        let rows = sidebar_nodes("", Some(&listing("", &["Animes", "Mangas"])));
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].active && rows[0].path.is_empty());
+        assert_eq!(rows[1].path, "Animes");
+        assert_eq!(rows[1].level, 1);
+        assert_eq!(sidebar_nodes("", None).len(), 1, "sem listagem carregada fica só o Acervo");
+    }
+
+    #[test]
+    fn altura_das_secoes_segue_o_conteudo_e_o_recolhimento() {
+        let vazio = sidebar_heights(true, 0, 0);
+        assert_eq!(vazio.favorites, SIDEBAR_HEADER_H + SIDEBAR_EMPTY_H);
+        assert_eq!(vazio.playlists, SIDEBAR_HEADER_H + SIDEBAR_EMPTY_H);
+
+        let recolhido = sidebar_heights(false, 3, 2);
+        assert_eq!(recolhido.favorites, SIDEBAR_HEADER_H, "recolhido só ocupa o cabeçalho");
+        assert_eq!(recolhido.playlists, SIDEBAR_HEADER_H + 2.0 * SIDEBAR_ROW_H + SIDEBAR_LIST_PAD);
+
+        let aberto = sidebar_heights(true, 3, 0);
+        assert_eq!(aberto.favorites, SIDEBAR_HEADER_H + 3.0 * SIDEBAR_ROW_H + SIDEBAR_LIST_PAD);
+        assert_eq!(aberto.total(), aberto.favorites + aberto.playlists);
+    }
+
+    #[test]
+    fn secoes_fixas_encostam_embaixo_e_a_arvore_fica_com_o_resto() {
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(200.0, 600.0));
+        let heights = sidebar_heights(true, 2, 3);
+        let (tree, playlists, favorites) = sidebar_section_rects(rect, &heights);
+
+        assert_eq!(favorites.bottom(), rect.bottom(), "favoritos no pé da barra");
+        assert_eq!(playlists.bottom(), favorites.top(), "playlists logo acima");
+        assert_eq!(tree.top(), rect.top());
+        assert_eq!(tree.bottom(), playlists.top(), "a árvore fica com o meio");
+        assert_eq!(tree.height() + heights.total(), rect.height());
+        assert_eq!((tree.left(), tree.right()), (rect.left(), rect.right()));
+    }
 }
