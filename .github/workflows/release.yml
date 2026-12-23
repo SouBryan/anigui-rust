@@ -293,14 +293,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades na 0.7.0**
+          **Novidades na 0.7.1**
 
-          - **Leitor de mangá**: abre os capítulos do acervo de mangás, com modos **LTR**, **RTL** e **webtoon** em coluna contínua, zoom, encaixe pela largura, progresso salvo por capítulo e passagem automática para o próximo. Lê `.zip` remoto direto (sem baixar o arquivo inteiro), `.rar`/`.cbz` e pastas de imagens.
-          - **Seção Mangás** com catálogo próprio (capa, ano, volumes e nota), busca e filtro A–Z, e contêineres: pasta com os capítulos num `.zip` abre como lista de capítulos, com o selo de volumes ao lado do catálogo (`8/26 volumes`).
-          - **Rich Presence**: cartão genérico sem a marca do AniGUI, com aplicativo próprio quando a atividade é mangá, capa do mangá vinda do MyAnimeList e botão **Ver no MyAnimeList**.
-          - **Tema `TWICE escuro`** (quarta opção em **Configurações > Tema**), com fontes Bricolage Grotesque/Karla e fundo animado; o tema escolhido agora é aplicado na hora, com transição circular a partir do clique. Contribuição de Saitama.
-          - **Aviso de estrela**: card dispensável no canto do explorador convidando a dar uma estrela no repositório.
-          - **Correções**: paginação sem total, repetição automática em `429`/`503` respeitando o `Retry-After`, cache dos catálogos com versão de formato e listagem sem corte em 200.
+          - **Aviso do acervo**: card no canto do explorador lembrando que o AniGUI **não conta como acesso ao acervo** e que é preciso abrir o site no navegador com a conta do Discord a cada dois meses para não perder o acesso. O botão **Abrir o acervo** abre o endereço configurado em `client.config.json`, e o intervalo (**1 semana**, **2 semanas** ou **1 mês**) fica em **Configurações > Aviso do acervo**.
+          - O prazo conta pelo relógio do sistema, então vale mesmo com o PC desligado ou o AniGUI fechado no meio. Depois do clique, o aviso só volta no próximo período.
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 
