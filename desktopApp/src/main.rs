@@ -6838,13 +6838,16 @@ const STAR_NOTICE_TITLE: &str = "Deixe uma estrela no GitHub";
 const STAR_NOTICE_BODY: &str = "Mostre seu apoio para o AniGUI continuar.";
 const STAR_NOTICE_W: f32 = 300.0;
 const STAR_NOTICE_H: f32 = 100.0;
+/// Altura da primeira fileira do conteúdo (cabeçalho da tabela ou barra A–Z da grade).
+const STAR_NOTICE_CONTENT_ROW: f32 = 44.0;
 
-/// Card do aviso, logo abaixo do cabeçalho do explorador (que dobra de altura em janela estreita).
+/// Card do aviso, abaixo do cabeçalho do explorador (que dobra de altura em janela estreita) e da
+/// primeira fileira do conteúdo, para não tapar os títulos das colunas nem a barra A–Z.
 fn star_notice_rect(panel: Rect) -> Rect {
     let w = STAR_NOTICE_W.min((panel.width() - 32.0).max(220.0));
     let header_h = if panel.width() < 910.0 { 100.0 } else { 60.0 };
     Rect::from_min_size(
-        pos2(panel.right() - 16.0 - w, panel.top() + header_h + 12.0),
+        pos2(panel.right() - 16.0 - w, panel.top() + header_h + STAR_NOTICE_CONTENT_ROW + 12.0),
         vec2(w, STAR_NOTICE_H),
     )
 }
@@ -8538,7 +8541,7 @@ mod tests {
     fn aviso_de_estrela_cabe_no_canto_do_explorador() {
         let panel = Rect::from_min_size(pos2(16.0, 16.0), vec2(1000.0, 560.0));
         let card = star_notice_rect(panel);
-        assert_eq!(card.top(), panel.top() + 72.0, "começa abaixo do cabeçalho de 60");
+        assert_eq!(card.top(), panel.top() + 60.0 + 44.0 + 12.0, "abaixo do cabeçalho e da fileira de títulos");
         assert_eq!(card.right(), panel.right() - 16.0);
         assert_eq!(card.width(), STAR_NOTICE_W);
 
@@ -8551,7 +8554,7 @@ mod tests {
         // Janela estreita: o cabeçalho dobra para 100 e o card acompanha, sem sair do painel.
         let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 400.0));
         let card = star_notice_rect(narrow);
-        assert_eq!(card.top(), 112.0);
+        assert_eq!(card.top(), 100.0 + 44.0 + 12.0);
         assert_eq!(card.right(), narrow.right() - 16.0);
         assert!(card.width() >= 220.0 && card.width() < STAR_NOTICE_W);
     }
