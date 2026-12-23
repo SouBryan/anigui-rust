@@ -26,63 +26,73 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/anigui.icns"
 
-MPV_LIB=""
-for cand in "$BREW/lib/libmpv.2.dylib" "$BREW/lib/libmpv.dylib"; do
-  [ -f "$cand" ] && MPV_LIB="$cand" && break
-done
-if [ -z "$MPV_LIB" ]; then
-  echo "libmpv nao encontrado no Homebrew (brew install mpv?)" >&2
-  exit 1
-fi
-cp "$MPV_LIB" "$FRAMEWORKS/libmpv.2.dylib"
+if [ -n "${MPV_FRAMEWORKS:-}" ]; then
+  # Reaproveita o Frameworks de um bundle anterior: libmpv e dependencias ja vieram remapeados
+  # para @loader_path. E o caminho do macOS Intel, onde o Homebrew parou de publicar bottles
+  # x86_64 e `brew install mpv` compilaria ffmpeg e openssl do codigo-fonte.
+  echo "reaproveitando libmpv de $MPV_FRAMEWORKS"
+  cp "$MPV_FRAMEWORKS"/*.dylib "$FRAMEWORKS/"
+  chmod u+w "$FRAMEWORKS"/*.dylib
+else
+  MPV_LIB=""
+  for cand in "$BREW/lib/libmpv.2.dylib" "$BREW/lib/libmpv.dylib"; do
+    [ -f "$cand" ] && MPV_LIB="$cand" && break
+  done
+  if [ -z "$MPV_LIB" ]; then
+    echo "libmpv nao encontrado no Homebrew (brew install mpv?)" >&2
+    exit 1
+  fi
+  cp "$MPV_LIB" "$FRAMEWORKS/libmpv.2.dylib"
 
-# Resolve @rpath pelo diretório lib do Homebrew; ignora o que é do sistema.
-resolve_dep() {
-  case "$1" in
-    /usr/lib/*|/System/*) return 1 ;;
-    @rpath/*|@loader_path/*)
-      base="$(basename "$1")"
-      # Bottles antigos deixam o arquivo em opt/<formula>/lib, não em lib/.
-      for cand in "$BREW/lib/$base" "$BREW/opt/"*/lib/"$base"; do
-        [ -f "$cand" ] && echo "$cand" && return 0
+  # Resolve @rpath pelo diretório lib do Homebrew; ignora o que é do sistema.
+  resolve_dep() {
+    case "$1" in
+      /usr/lib/*|/System/*) return 1 ;;
+      @rpath/*|@loader_path/*)
+        base="$(basename "$1")"
+        # Bottles antigos deixam o arquivo em opt/<formula>/lib, não em lib/.
+        for cand in "$BREW/lib/$base" "$BREW/opt/"*/lib/"$base"; do
+          [ -f "$cand" ] && echo "$cand" && return 0
+        done
+        return 1 ;;
+      /*) [ -f "$1" ] && echo "$1" && return 0; return 1 ;;
+      *) return 1 ;;
+    esac
+  }
+
+  # Repete até nenhuma dependência nova aparecer: a árvore do ffmpeg/libass passa
+  # de três níveis (freetype -> libpng, harfbuzz -> glib -> libintl...).
+  while :; do
+    before="$(ls "$FRAMEWORKS" | wc -l)"
+    for file in "$FRAMEWORKS"/*.dylib; do
+      otool -L "$file" | tail -n +2 | awk '{print $1}' | while read -r dep; do
+        base="$(basename "$dep")"
+        [ -f "$FRAMEWORKS/$base" ] && continue
+        if resolved="$(resolve_dep "$dep")"; then
+          cp "$resolved" "$FRAMEWORKS/$base"
+          chmod u+w "$FRAMEWORKS/$base"
+        else
+          case "$dep" in /usr/lib/*|/System/*) continue ;; esac
+          echo "aviso: dependencia nao resolvida: $dep (de $(basename "$file"))" >&2
+        fi
       done
-      return 1 ;;
-    /*) [ -f "$1" ] && echo "$1" && return 0; return 1 ;;
-    *) return 1 ;;
-  esac
-}
+    done
+    [ "$(ls "$FRAMEWORKS" | wc -l)" = "$before" ] && break
+  done
 
-# Repete até nenhuma dependência nova aparecer: a árvore do ffmpeg/libass passa
-# de três níveis (freetype -> libpng, harfbuzz -> glib -> libintl...).
-while :; do
-  before="$(ls "$FRAMEWORKS" | wc -l)"
+  # Reescreve tudo para @loader_path, já que libmpv e deps ficam na mesma pasta.
   for file in "$FRAMEWORKS"/*.dylib; do
+    chmod u+w "$file"
+    install_name_tool -id "@loader_path/$(basename "$file")" "$file" 2>/dev/null || true
     otool -L "$file" | tail -n +2 | awk '{print $1}' | while read -r dep; do
-      base="$(basename "$dep")"
-      [ -f "$FRAMEWORKS/$base" ] && continue
-      if resolved="$(resolve_dep "$dep")"; then
-        cp "$resolved" "$FRAMEWORKS/$base"
-        chmod u+w "$FRAMEWORKS/$base"
-      else
-        case "$dep" in /usr/lib/*|/System/*) continue ;; esac
-        echo "aviso: dependencia nao resolvida: $dep (de $(basename "$file"))" >&2
-      fi
+      case "$dep" in
+        /usr/lib/*|/System/*) continue ;;
+      esac
+      install_name_tool -change "$dep" "@loader_path/$(basename "$dep")" "$file" 2>/dev/null || true
     done
   done
-  [ "$(ls "$FRAMEWORKS" | wc -l)" = "$before" ] && break
-done
 
-# Reescreve tudo para @loader_path, já que libmpv e deps ficam na mesma pasta.
-for file in "$FRAMEWORKS"/*.dylib; do
-  chmod u+w "$file"
-  install_name_tool -id "@loader_path/$(basename "$file")" "$file" 2>/dev/null || true
-  otool -L "$file" | tail -n +2 | awk '{print $1}' | while read -r dep; do
-    case "$dep" in
-      /usr/lib/*|/System/*) continue ;;
-    esac
-    install_name_tool -change "$dep" "@loader_path/$(basename "$dep")" "$file" 2>/dev/null || true
-  done
-done
+fi
 
 # Confere que o bundle é autossuficiente: toda dependência fora do sistema tem
 # de apontar para um arquivo que está em Frameworks. Sem isso o CI passa verde
