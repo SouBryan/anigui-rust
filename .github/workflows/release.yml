@@ -249,6 +249,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_ENV_HINTS: "1"
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -259,13 +260,29 @@ jobs:
         run: V=${GITHUB_REF_NAME#v}; echo "VERSION=${V%%-*}" >> $GITHUB_ENV
       - name: Build
         run: cargo build --release --manifest-path desktopApp/Cargo.toml
+      # O mpv arrasta umas 80 dependencias (ffmpeg, llvm, rust, deno...). Sem cache, toda release
+      # paga 20 min ou mais so nisso; a imagem do runner deixou de vir com o mpv instalado.
+      # So o arm64 usa Homebrew: no Intel nao existe mais bottle x86_64 e o brew compilaria
+      # ffmpeg e openssl do codigo-fonte (mais de uma hora por release).
+      - uses: actions/cache@v4
+        if: matrix.arch == 'arm64'
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: brew-macos-${{ matrix.arch }}-mpv-v1
       - name: libmpv (Homebrew)
-        # Teto de tempo: se o brew pendurar de novo, o job falha em 20 min em vez de segurar a
-        # release ate o limite de 6 h.
-        timeout-minutes: 20
+        if: matrix.arch == 'arm64'
+        timeout-minutes: 45
         run: |
           brew install --quiet mpv
           brew --prefix mpv
+      - name: libmpv reaproveitado (Intel)
+        if: matrix.arch == 'x64'
+        run: |
+          curl -fsSL -o prev.app.tar.gz "https://github.com/SouBryan/anigui-rust/releases/download/v0.6.12/AniGUI-rust-macos-x64.app.tar.gz"
+          mkdir -p prev
+          tar -xzf prev.app.tar.gz -C prev
+          test -f prev/AniGUI.app/Contents/Frameworks/libmpv.2.dylib
+          echo "MPV_FRAMEWORKS=$PWD/prev/AniGUI.app/Contents/Frameworks" >> "$GITHUB_ENV"
       - name: Bundle .app
         run: |
           chmod +x packaging/macos/bundle-macos.sh
