@@ -8,7 +8,7 @@ impl App {
         p.hline(rect.left()..=rect.right(), rect.bottom(), Stroke::new(1.0, BORDER_HALF()));
 
         let neon = is_twice_dark();
-        let stacked = rect.height() > 60.0;
+        let stacked = rect.height() > HEADER_STACKED_H;
         let cy = rect.top() + 30.0;
         let mut x = rect.left() + 16.0;
 
@@ -99,9 +99,8 @@ impl App {
             .or_else(|| self.session.as_ref().map(display_name));
         let avatar_tex = self.avatar.as_ref().map(|t| t.id());
         if let Some(name) = profile_name {
-            let short = truncate_w(p, &name, font(12.0, 500), 110.0);
-            let nw = text_width_p(p, &short, font(12.0, 500)).min(110.0);
-            let pill_w = 44.0 + nw;
+            let short = truncate_w(p, &name, font(12.0, 500), PROFILE_NAME_W);
+            let pill_w = profile_pill_width(text_width_p(p, &short, font(12.0, 500)));
             rx -= pill_w;
             let pill = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(pill_w, 32.0));
             let resp = ui
@@ -200,8 +199,7 @@ impl App {
             if twice {
                 p.rect_stroke(toggle_box, CornerRadius::same(box_rad), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
             }
-            let grid_btn = Rect::from_min_size(toggle_box.min + vec2(4.0, 4.0), vec2(32.0, 32.0));
-            let list_btn = grid_btn.translate(vec2(36.0, 0.0));
+            let (grid_btn, list_btn) = view_toggle_buttons(toggle_box);
             let locked = self.catalog_mode || self.mangas_mode;
             let grid_resp = ui
                 .interact(grid_btn, ui.scope_id().with("view-grid"), Sense::click())
@@ -245,7 +243,7 @@ impl App {
             rx = rect.right() - 16.0;
         }
         // Busca compacta.
-        let search_w = (rx - x - 140.0).clamp(150.0, 250.0);
+        let search_w = search_width(x, rx);
         rx -= search_w;
         let search_rect = Rect::from_min_size(pos2(rx, cy - 18.0), vec2(search_w, 36.0));
         let twice_s = theme::is_twice();
@@ -349,25 +347,20 @@ impl App {
                 cx += text_width_p(cp, "/", font(14.0, 400)) + 6.0;
                 text(cp, pos2(cx, cy - 9.0), &truncate(&name, 28), font(14.0, 500), FOREGROUND());
             }
-            let mut acc = String::new();
             let mut navigate = None;
-            for seg in self.path.split('/').filter(|s| !s.is_empty()).filter(|_| !in_playlist) {
-                if !acc.is_empty() {
-                    acc.push('/');
-                }
-                acc.push_str(seg);
+            for crumb in crumb_trail(&self.path).iter().filter(|_| !in_playlist) {
                 if cx + 20.0 > crumb_max_x {
                     break;
                 }
                 let sep_w = text(cp, pos2(cx, cy - 9.0), "/", font(14.0, 400), BORDER());
                 cx += sep_w + 6.0;
-                let tw = text_width_p(cp, seg, font(14.0, 500));
+                let tw = text_width_p(cp, &crumb.label, font(14.0, 500));
                 let hit = Rect::from_min_size(pos2(cx, cy - 16.0), vec2(tw + 8.0, 32.0));
                 // O texto é recortado no crumb_max_x, mas o retângulo de clique não: sem este
                 // intersect o último segmento come o clique da caixa de busca ao lado.
                 let hit = hit.intersect(cp.clip_rect());
-                let resp = ui.interact(hit, ui.scope_id().with(("hdr-crumb", acc.clone())), Sense::click());
-                let is_last = acc == self.path;
+                let resp = ui.interact(hit, ui.scope_id().with(("hdr-crumb", crumb.target.clone())), Sense::click());
+                let is_last = crumb.target == self.path;
                 let col = if is_last {
                     FOREGROUND()
                 } else if resp.hovered() {
@@ -375,10 +368,10 @@ impl App {
                 } else {
                     MUTED()
                 };
-                text(cp, pos2(cx + 4.0, cy - 9.0), seg, font(14.0, 500), col);
+                text(cp, pos2(cx + 4.0, cy - 9.0), &crumb.label, font(14.0, 500), col);
                 draw_focus_ring(cp, hit, RADIUS_CONTROL, resp.has_focus());
                 if resp.clicked() && !is_last {
-                    navigate = Some(acc.clone());
+                    navigate = Some(crumb.target.clone());
                 }
                 cx += tw + 10.0;
             }
@@ -462,4 +455,108 @@ impl App {
         }
     }
 
+}
+
+/// Altura a partir da qual o cabeçalho empilha a navegação embaixo da marca em vez de dividir a
+/// mesma linha.
+const HEADER_STACKED_H: f32 = 60.0;
+/// Espaço que a busca cede para a navegação à esquerda e os botões à direita.
+const SEARCH_RESERVED: f32 = 140.0;
+/// Teto e piso da caixa de busca.
+const SEARCH_MIN_W: f32 = 150.0;
+const SEARCH_MAX_W: f32 = 250.0;
+/// Largura máxima do nome no chip do perfil, antes de cortar com reticências.
+const PROFILE_NAME_W: f32 = 110.0;
+
+/// Um passo do caminho atual: o rótulo que aparece e o destino que o clique abre.
+#[derive(Debug, PartialEq)]
+struct Crumb {
+    label: String,
+    target: String,
+}
+
+/// Segmentos do caminho, do mais raso ao mais fundo, cada um com o destino que ele abre.
+fn crumb_trail(path: &str) -> Vec<Crumb> {
+    let mut out = Vec::new();
+    let mut acc = String::new();
+    for seg in path.split('/').filter(|s| !s.is_empty()) {
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(seg);
+        out.push(Crumb {
+            label: seg.to_owned(),
+            target: acc.clone(),
+        });
+    }
+    out
+}
+
+/// Largura da caixa de busca: o que sobra entre a navegação e os botões da direita, com piso e teto
+/// para não sumir em janela estreita nem engolir o breadcrumb em janela larga.
+fn search_width(left: f32, right: f32) -> f32 {
+    (right - left - SEARCH_RESERVED).clamp(SEARCH_MIN_W, SEARCH_MAX_W)
+}
+
+/// Largura do chip do perfil: o avatar, o respiro e o nome, que para de crescer no teto.
+fn profile_pill_width(name_w: f32) -> f32 {
+    44.0 + name_w.min(PROFILE_NAME_W)
+}
+
+/// Os dois botões de visão dentro do container que os agrupa: grade à esquerda, lista ao lado.
+fn view_toggle_buttons(box_rect: Rect) -> (Rect, Rect) {
+    let grid = Rect::from_min_size(box_rect.min + vec2(4.0, 4.0), vec2(32.0, 32.0));
+    (grid, grid.translate(vec2(36.0, 0.0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn o_caminho_vira_uma_faixa_de_migalhas_com_destino_por_segmento() {
+        let trail = crumb_trail("Animes/Naruto/Temporada 1");
+        assert_eq!(
+            trail,
+            [
+                Crumb { label: "Animes".to_owned(), target: "Animes".to_owned() },
+                Crumb { label: "Naruto".to_owned(), target: "Animes/Naruto".to_owned() },
+                Crumb {
+                    label: "Temporada 1".to_owned(),
+                    target: "Animes/Naruto/Temporada 1".to_owned()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn no_acervo_a_faixa_e_vazia_e_a_barra_sobrando_nao_cria_migalha() {
+        assert!(crumb_trail("").is_empty());
+        assert_eq!(crumb_trail("/").len(), 0);
+        assert_eq!(crumb_trail("Animes/").len(), 1, "barra no fim não abre segmento vazio");
+        assert_eq!(crumb_trail("Animes/").len(), crumb_trail("Animes").len());
+    }
+
+    #[test]
+    fn a_busca_fica_entre_o_piso_e_o_teto() {
+        assert_eq!(search_width(0.0, 1000.0), SEARCH_MAX_W, "janela larga não estica a busca");
+        assert_eq!(search_width(0.0, 200.0), SEARCH_MIN_W, "janela estreita não some com ela");
+        assert_eq!(search_width(100.0, 440.0), 200.0, "no meio do intervalo a busca cede o que sobra");
+    }
+
+    #[test]
+    fn o_chip_do_perfil_para_de_crescer_no_teto_do_nome() {
+        assert_eq!(profile_pill_width(30.0), 74.0);
+        assert_eq!(profile_pill_width(200.0), 44.0 + PROFILE_NAME_W);
+    }
+
+    #[test]
+    fn os_dois_botoes_de_visao_ficam_lado_a_lado_dentro_do_container() {
+        let caixa = Rect::from_min_size(pos2(10.0, 20.0), vec2(76.0, 40.0));
+        let (grade, lista) = view_toggle_buttons(caixa);
+        assert_eq!(grade.min, pos2(14.0, 24.0), "4 px de respiro dentro do container");
+        assert_eq!(grade.size(), vec2(32.0, 32.0));
+        assert_eq!(lista.left(), grade.right() + 4.0);
+        assert!(caixa.contains_rect(grade) && caixa.contains_rect(lista));
+    }
 }
