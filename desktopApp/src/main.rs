@@ -74,6 +74,8 @@ enum Msg {
     Failed(String),
     /// Token salvo recusado: o vault não serve mais, tem que logar de novo.
     SessionExpired(String),
+    /// Sessão renovada em segundo plano (o proxy avisou que o servidor recusou o Cookie).
+    Refreshed(Result<Value, String>),
     Searched(Result<SearchResponse, String>),
     CatalogProgress(usize, usize),
     CatalogReady(Vec<catalog::Entry>),
@@ -237,7 +239,10 @@ struct App {
     reader_tx: std::sync::mpsc::Sender<ReaderMsg>,
     reader_rx: std::sync::mpsc::Receiver<ReaderMsg>,
     streams: Vec<external::Stream>,
-    player_proxy: Option<external::Stream>,
+    player_proxy: Option<external::ProxyHandle>,
+    session_rx: Option<std::sync::mpsc::Receiver<Msg>>,
+    /// Antes disso não vale a pena tentar renovar a sessão de novo (evita laço quando a rede caiu).
+    session_retry_at: f64,
     /// Por que a sessão salva caiu, mostrado na tela de login.
     login_note: Option<String>,
     /// URL de autorização em andamento, para copiar se o navegador não abrir.
@@ -365,6 +370,8 @@ impl App {
             reader_rx,
             streams: Vec::new(),
             player_proxy: None,
+            session_rx: None,
+            session_retry_at: 0.0,
             login_note: None,
             login_url: None,
         };
@@ -596,6 +603,54 @@ impl App {
             let _ = tx.send(msg);
             ctx.request_repaint();
         });
+    }
+
+    /// Renova a sessão em segundo plano e devolve o Cookie novo ao proxy.
+    /// Quem decide é o servidor (401 no proxy) e não o relógio local: máquina com a hora
+    /// errada nunca acharia que o token venceu.
+    fn refresh_session(&mut self, ctx: &egui::Context) {
+        if self.session_rx.is_some() {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        if now < self.session_retry_at {
+            return;
+        }
+        let Some(session) = self.session.clone() else { return };
+        self.session_retry_at = now + 30.0;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.session_rx = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let msg = match auth::refresh(&session) {
+                Ok(fresh) => Msg::Refreshed(Ok(fresh)),
+                Err(e) => Msg::Refreshed(Err(e.to_string())),
+            };
+            let _ = tx.send(msg);
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_session(&mut self, _ctx: &egui::Context) {
+        let Some(rx) = self.session_rx.take() else { return };
+        match rx.try_recv() {
+            Ok(Msg::Refreshed(Ok(fresh))) => {
+                if let Ok(text) = serde_json::to_string(&fresh) {
+                    let _ = vault::save(&text);
+                }
+                if let Some(proxy) = &self.player_proxy
+                    && let Ok(cookie) = auth::cookie_from_session(&fresh)
+                    && let Ok(mut value) = proxy.cookie.lock()
+                {
+                    *value = cookie;
+                }
+                self.session = Some(fresh);
+                self.session_retry_at = 0.0;
+            }
+            Ok(_) => {}
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.session_rx = Some(rx),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+        }
     }
 
     fn poll_catalog(&mut self, _ctx: &egui::Context) {
@@ -971,9 +1026,9 @@ impl App {
             return;
         };
         match external::start_proxy(&remote, &cookie) {
-            Ok((url, stream)) => {
+            Ok((url, handle)) => {
                 self.open_player_url(ctx, url, title, None);
-                self.player_proxy = Some(stream);
+                self.player_proxy = Some(handle);
             }
             Err(e) => self.player_error = Some(e),
         }
@@ -1661,6 +1716,8 @@ impl App {
                 }
                 self.rx = None;
             }
+            // Chega por `session_rx`, tratado em `poll_session`.
+            Msg::Refreshed(_) => {}
             Msg::Searched(result) => {
                 self.search_loading = false;
                 match result {
@@ -1708,6 +1765,17 @@ impl App {
 
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_reader(ctx);
+        self.poll_session(ctx);
+        // O proxy avisa quando a nuvem recusa o Cookie. Renovar aqui evita o 401 no player:
+        // a requisição que falhou fica esperando e é repetida com o Cookie novo.
+        let denied = self
+            .player_proxy
+            .as_ref()
+            .map(|p| p.denied.swap(false, std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(false);
+        if denied {
+            self.refresh_session(ctx);
+        }
         self.update_presence();
         // Erro do mpv (link quebrado, TLS, codec) vira aviso: senão o player fica em 00:00 mudo.
         if let Some(player) = self.player.as_ref() {
