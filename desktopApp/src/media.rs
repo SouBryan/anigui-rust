@@ -172,6 +172,60 @@ pub fn local_rel(rel: &str) -> std::path::PathBuf {
     out
 }
 
+/// Pasta da nuvem → subpasta local do anime: o que vem depois do índice `Letra X`, com temporada.
+/// `Animes/Letra N/Naruto/Temporada 1` -> `Naruto/Temporada 1`. Fora do índice, só a última pasta.
+/// Vazio quando `folder` é a raiz do acervo.
+pub fn title_dir(folder: &str) -> std::path::PathBuf {
+    let parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
+    let after_letter = parts.iter().position(|p| p.starts_with("Letra ")).map_or(0, |i| i + 1);
+    let start = if after_letter > 0 && after_letter < parts.len() {
+        after_letter
+    } else {
+        parts.len().saturating_sub(1)
+    };
+    local_rel(&parts[start..].join("/"))
+}
+
+/// Como os downloads são organizados dentro da pasta de destino.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layout {
+    /// Uma pasta por anime, com os episódios direto nela: `Naruto/01.mkv`.
+    Anime,
+    /// Todas as subpastas do acervo: `Naruto/Temporada 1/[Grupo] Naruto/01.mkv`.
+    Acervo,
+    /// Episódio solto no destino; pasta baixada inteira mantém o próprio nome e as subpastas.
+    Flat,
+}
+
+impl Layout {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "acervo" => Self::Acervo,
+            "flat" => Self::Flat,
+            _ => Self::Anime,
+        }
+    }
+
+    /// Subpasta de um arquivo baixado avulso.
+    pub fn file_dir(self, remote: &str) -> std::path::PathBuf {
+        let folder = remote.rsplit_once('/').map_or("", |(folder, _)| folder);
+        match self {
+            Self::Flat => std::path::PathBuf::new(),
+            Self::Acervo => title_dir(folder),
+            Self::Anime => title_dir(folder).iter().take(1).collect(),
+        }
+    }
+
+    /// Subpasta de uma pasta baixada inteira.
+    pub fn folder_dir(self, root: &str) -> std::path::PathBuf {
+        match self {
+            Self::Flat => local_rel(root.trim_end_matches('/').rsplit('/').next().unwrap_or("")),
+            Self::Acervo => title_dir(root),
+            Self::Anime => title_dir(root).iter().take(1).collect(),
+        }
+    }
+}
+
 /// Nome seguro para gravar: só o último componente, sem caractere inválido do Windows,
 /// sem ponto/espaço no fim e sem nome reservado (CON, NUL, COM1…).
 pub fn safe_name(name: &str) -> String {

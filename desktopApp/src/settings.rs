@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub download_dir: String,
+    /// Organização dos downloads: `anime` (uma pasta por anime), `acervo` (todas as subpastas da
+    /// nuvem) ou `flat` (episódio solto no destino).
+    #[serde(default = "default_download_layout")]
+    pub download_layout: String,
     pub threads: u32,
     pub concurrency: u32,
     #[serde(default = "default_theme")]
@@ -49,6 +53,10 @@ pub struct Settings {
     pub acervo_notice_last: i64,
 }
 
+fn default_download_layout() -> String {
+    "anime".to_owned()
+}
+
 fn default_acervo_notice() -> String {
     "fortnight".to_owned()
 }
@@ -81,6 +89,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             download_dir: crate::downloads_dir().display().to_string(),
+            download_layout: default_download_layout(),
             threads: 1,
             concurrency: 2,
             theme: default_theme(),
@@ -107,6 +116,9 @@ impl Settings {
         self.concurrency = self.concurrency.clamp(1, 4);
         if self.download_dir.trim().is_empty() {
             self.download_dir = Settings::default().download_dir;
+        }
+        if !matches!(self.download_layout.as_str(), "anime" | "acervo" | "flat") {
+            self.download_layout = default_download_layout();
         }
         if !matches!(self.player.as_str(), "embedded" | "mpv" | "vlc") {
             self.player = default_player();
@@ -169,6 +181,7 @@ mod tests {
     fn old_settings_get_new_defaults() {
         let s: Settings = serde_json::from_str(r#"{"download_dir":"D","threads":2,"concurrency":3}"#).unwrap();
         assert_eq!(s.theme, "dark");
+        assert_eq!(s.download_layout, "anime");
         assert_eq!(s.player, "embedded");
         assert!(!s.catalog);
         assert!(s.discord_presence);
@@ -177,6 +190,14 @@ mod tests {
         assert!(!s.star_notice_hidden);
         assert_eq!(s.acervo_notice_period, "fortnight");
         assert_eq!(s.acervo_notice_last, 0);
+    }
+
+    #[test]
+    fn download_layout_keeps_valid_values_only() {
+        for (value, expected) in [("anime", "anime"), ("acervo", "acervo"), ("flat", "flat"), ("xis", "anime")] {
+            let s = Settings { download_layout: value.into(), ..Settings::default() }.clamped();
+            assert_eq!(s.download_layout, expected);
+        }
     }
 
     #[test]

@@ -82,7 +82,7 @@ enum Msg {
     MangaReady(Vec<catalog::Entry>),
     MangaFailed(String),
     FolderPlan {
-        name: String,
+        root: String,
         dirs_only: bool,
         dirs: Vec<String>,
         files: Vec<(String, String, i64)>,
@@ -329,7 +329,7 @@ impl App {
             jobs: Arc::new(Mutex::new(if demo {
                 Vec::new()
             } else {
-                load_queue(std::path::Path::new(&settings.download_dir))
+                load_queue(std::path::Path::new(&settings.download_dir), Layout::parse(&settings.download_layout))
             })),
             queue_at: 0.0,
             gate: Arc::new((Mutex::new(0), Condvar::new())),
@@ -460,7 +460,7 @@ impl App {
         }
         let added = {
             let mut jobs = self.jobs.lock().unwrap();
-            enqueue_download(&mut jobs, &dir, remote, name, size)
+            enqueue_download(&mut jobs, &dir, Layout::parse(&self.settings.download_layout), remote, name, size)
         };
         if added {
             self.pump_queue(ctx);
@@ -1038,7 +1038,7 @@ impl App {
         std::thread::spawn(move || {
             let msg = match session_client(session) {
                 Ok((_, client)) => match scan_folder(&client, &root, &seen) {
-                    Ok((dirs, files)) => Msg::FolderPlan { name, dirs_only, dirs, files },
+                    Ok((dirs, files)) => Msg::FolderPlan { root, dirs_only, dirs, files },
                     Err(e) => Msg::Failed(e),
                 },
                 Err(e) => Msg::Failed(e.to_string()),
@@ -1070,21 +1070,27 @@ impl App {
     }
 
     /// Cria a árvore local e enfileira os vídeos mapeados, na ordem da nuvem.
-    fn queue_plan(&mut self, ctx: &egui::Context, name: String, dirs_only: bool, dirs: Vec<String>, files: Vec<(String, String, i64)>) {
-        let base = std::path::PathBuf::from(&self.settings.download_dir).join(safe_name(&name));
+    fn queue_plan(&mut self, ctx: &egui::Context, root: &str, dirs_only: bool, dirs: Vec<String>, files: Vec<(String, String, i64)>) {
+        let dir = std::path::PathBuf::from(&self.settings.download_dir);
+        let layout = Layout::parse(&self.settings.download_layout);
+        // "Baixar somente pastas" existe para criar a árvore, então ignora a pasta única por anime.
+        let tree = if dirs_only && layout == Layout::Anime { Layout::Acervo } else { layout };
+        let base = dir.join(tree.folder_dir(root));
         if let Err(e) = std::fs::create_dir_all(&base) {
             self.settings_error = Some(format!("destino inválido: {e}"));
             return;
         }
-        for dir in &dirs {
-            let _ = std::fs::create_dir_all(base.join(local_rel(dir)));
+        if tree != Layout::Anime {
+            for sub in &dirs {
+                let _ = std::fs::create_dir_all(base.join(local_rel(sub)));
+            }
         }
         if dirs_only {
             return;
         }
         {
             let mut jobs = self.jobs.lock().unwrap();
-            enqueue_plan_files(&mut jobs, &base, files);
+            enqueue_plan_files(&mut jobs, &dir, layout, root, files);
         }
         self.pump_queue(ctx);
     }
@@ -1713,9 +1719,9 @@ impl App {
                 self.mangas_progress = None;
                 self.mangas_error = Some(e);
             }
-            Msg::FolderPlan { name, dirs_only, dirs, files } => {
+            Msg::FolderPlan { root, dirs_only, dirs, files } => {
                 self.folder_plan = None;
-                self.queue_plan(ctx, name, dirs_only, dirs, files);
+                self.queue_plan(ctx, &root, dirs_only, dirs, files);
             }
         }
         ctx.request_repaint();
@@ -6241,7 +6247,7 @@ impl App {
         p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
         let w = 520.0_f32.min(full.width() - 32.0);
         let h = match modal {
-            Modal::Settings => 692.0_f32.min(full.height() - 40.0),
+            Modal::Settings => 740.0_f32.min(full.height() - 40.0),
             Modal::About => 470.0_f32.min(full.height() - 40.0),
         };
         let card = Rect::from_center_size(full.center(), vec2(w, h));
@@ -6256,6 +6262,33 @@ impl App {
         match modal {
             Modal::Settings => {
                 text(p, pos2(card.left() + 24.0, card.top() + 20.0), "Configurações", font(20.0, 600), FOREGROUND());
+                let cancel_btn = Rect::from_min_size(pos2(card.right() - 236.0, card.bottom() - 56.0), vec2(100.0, 36.0));
+                if secondary_button(ui, p, cancel_btn, ui.scope_id().with("settings-cancel"), "Cancelar", true, "Descartar").clicked() {
+                    self.close_modal();
+                }
+                let save_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
+                if primary_button(ui, p, save_btn, ui.scope_id().with("settings-save"), "Salvar", true, "Salvar preferências").clicked() {
+                    self.save_settings(ui.ctx());
+                }
+
+                // O corpo rola quando a janela é baixa demais; título e botões ficam fixos.
+                const BODY_END: f32 = 660.0;
+                let body = Rect::from_min_max(pos2(card.left(), card.top() + 56.0), pos2(card.right(), card.bottom() - 64.0));
+                let scroll_id = ui.scope_id().with("settings-scroll");
+                let max_scroll = (card.top() + BODY_END - body.bottom()).max(0.0);
+                let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+                let scroll = (ui.data(|d| d.get_temp::<f32>(scroll_id)).unwrap_or(0.0) - wheel).clamp(0.0, max_scroll);
+                ui.data_mut(|d| d.insert_temp(scroll_id, scroll));
+                let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                body_ui.set_clip_rect(body.intersect(ui.clip_rect()));
+                let ui = &mut body_ui;
+                let p = &p.with_clip_rect(p.clip_rect().intersect(body));
+                if max_scroll > 0.0 {
+                    let thumb = body.height() * body.height() / (body.height() + max_scroll);
+                    let top = body.top() + (body.height() - thumb) * scroll / max_scroll;
+                    p.rect_filled(Rect::from_min_size(pos2(card.right() - 10.0, top), vec2(4.0, thumb)), CornerRadius::same(2), BORDER());
+                }
+                let card = card.translate(vec2(0.0, -scroll));
                 let mut y = card.top() + 64.0;
 
                 text(p, pos2(card.left() + 24.0, y), "Destino dos downloads", font(13.0, 500), FOREGROUND());
@@ -6272,6 +6305,34 @@ impl App {
                         .align(egui::Align2::LEFT_CENTER),
                 );
                 y += 52.0;
+
+                // Quantas pastas cada download cria dentro do destino.
+                text(p, pos2(card.left() + 24.0, y), "Organização dos downloads", font(13.0, 500), FOREGROUND());
+                let lw = (card.width() - 68.0) / 3.0;
+                for (i, (label, value, tip)) in [
+                    ("Pasta do anime", "anime", "Naruto/01.mkv"),
+                    ("Como no acervo", "acervo", "Naruto/Temporada 1/[Grupo] Naruto/01.mkv"),
+                    ("Sem pasta", "flat", "01.mkv solto no destino; pasta baixada inteira mantém as subpastas"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (lw + 10.0), y + 22.0), vec2(lw, 34.0));
+                    let active = self.settings.download_layout == value;
+                    let resp = ui.interact(r, ui.scope_id().with(("download-layout", value)), Sense::click()).on_hover_text(tip);
+                    if active {
+                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
+                    } else {
+                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
+                        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+                    }
+                    let tw = text_width_p(p, label, font(12.0, 500));
+                    text(p, pos2(r.center().x - tw / 2.0, r.center().y - 8.0), label, font(12.0, 500), if active { WHITE() } else { FOREGROUND() });
+                    if resp.clicked() {
+                        self.settings.download_layout = value.to_owned();
+                    }
+                }
+                y += 66.0;
 
                 let col_w = (card.width() - 60.0) / 2.0;
                 for (i, (label, value, min)) in [
@@ -6444,15 +6505,6 @@ impl App {
 
                 if let Some(err) = &self.settings_error {
                     text(p, pos2(card.left() + 24.0, y), &truncate(err, 60), font(12.0, 400), DESTRUCTIVE());
-                }
-
-                let cancel_btn = Rect::from_min_size(pos2(card.right() - 236.0, card.bottom() - 56.0), vec2(100.0, 36.0));
-                if secondary_button(ui, p, cancel_btn, ui.scope_id().with("settings-cancel"), "Cancelar", true, "Descartar").clicked() {
-                    self.close_modal();
-                }
-                let save_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
-                if primary_button(ui, p, save_btn, ui.scope_id().with("settings-save"), "Salvar", true, "Salvar preferências").clicked() {
-                    self.save_settings(ui.ctx());
                 }
             }
             Modal::About => {
@@ -8893,6 +8945,59 @@ mod tests {
     }
 
     #[test]
+    fn downloads_follow_the_chosen_layout() {
+        let path = |parts: &[&str]| parts.iter().collect::<std::path::PathBuf>();
+        let file = "Animes/Letra N/Naruto/Temporada 1/[Grupo] Naruto/01.mkv";
+        let season = "Animes/Letra N/Naruto/Temporada 1";
+        assert_eq!(Layout::Anime.file_dir(file), path(&["Naruto"]));
+        assert_eq!(Layout::Anime.folder_dir(season), path(&["Naruto"]));
+        assert_eq!(Layout::Acervo.file_dir(file), path(&["Naruto", "Temporada 1", "[Grupo] Naruto"]));
+        assert_eq!(Layout::Acervo.folder_dir(season), path(&["Naruto", "Temporada 1"]));
+        assert_eq!(Layout::Flat.file_dir(file), path(&[]));
+        assert_eq!(Layout::Flat.folder_dir(season), path(&["Temporada 1"]));
+        // Fora do índice por letra vale a última pasta; na raiz não há subpasta.
+        assert_eq!(Layout::Anime.file_dir("Filmes/Akira/Akira.mkv"), path(&["Akira"]));
+        assert_eq!(Layout::Anime.folder_dir("Animes/Letra N"), path(&["Letra N"]));
+        assert_eq!(Layout::Anime.file_dir("solto.mkv"), path(&[]));
+        // Nome inválido no Windows é limpo e `..` não escapa.
+        assert_eq!(Layout::Anime.folder_dir("Animes/Letra R/Re:Zero"), path(&["Re_Zero"]));
+        assert_eq!(Layout::Acervo.folder_dir("Animes/Letra R/../../x"), path(&["x"]));
+    }
+
+    #[test]
+    fn seasons_sharing_the_anime_folder_do_not_skip_same_name_episodes() {
+        let dir = std::env::temp_dir().join(format!("anigui-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let anime = dir.join("Naruto");
+        std::fs::create_dir_all(&anime).unwrap();
+        // Temporada 1 já baixada, com 3 bytes.
+        std::fs::write(anime.join("01.mkv"), b"abc").unwrap();
+
+        let root = "Animes/Letra N/Naruto";
+        let plan = || vec![
+            (format!("{root}/T1/01.mkv"), "T1/01.mkv".to_owned(), 3),
+            (format!("{root}/T2/01.mkv"), "T2/01.mkv".to_owned(), 5),
+        ];
+        let mut jobs = Vec::new();
+        enqueue_plan_files(&mut jobs, &dir, Layout::Anime, root, plan());
+        assert_eq!(jobs.len(), 1, "só o que falta");
+        assert_eq!(jobs[0].remote, format!("{root}/T2/01.mkv"));
+        assert_eq!(jobs[0].dest, anime.join("01 (1).mkv"));
+
+        // Com as duas no disco, baixar de novo não repete nada.
+        std::fs::write(anime.join("01 (1).mkv"), b"abcde").unwrap();
+        let mut jobs = Vec::new();
+        enqueue_plan_files(&mut jobs, &dir, Layout::Anime, root, plan());
+        assert!(jobs.is_empty());
+
+        // No modo do acervo cada temporada tem a própria pasta.
+        enqueue_plan_files(&mut jobs, &dir, Layout::Acervo, root, plan());
+        assert_eq!(jobs[0].dest, anime.join("T1").join("01.mkv"));
+        assert_eq!(jobs[1].dest, anime.join("T2").join("01.mkv"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn second_click_right_after_opening_a_folder_asks_to_download_it() {
         assert!(is_folder_double(0.16, true));
         assert!(!is_folder_double(0.16, false));
@@ -9011,23 +9116,25 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let mut jobs = Vec::new();
-        assert!(enqueue_download(&mut jobs, &dir, "Anime A/01.mkv".into(), "01.mkv".into(), 100));
-        assert!(enqueue_download(&mut jobs, &dir, "Anime B/01.mkv".into(), "01.mkv".into(), 100));
+        assert!(enqueue_download(&mut jobs, &dir, Layout::Anime, "A/OVA/01.mkv".into(), "01.mkv".into(), 100));
+        assert!(enqueue_download(&mut jobs, &dir, Layout::Anime, "B/OVA/01.mkv".into(), "01.mkv".into(), 100));
         // Duplicata exata ativa do mesmo remote é ignorada.
-        assert!(!enqueue_download(&mut jobs, &dir, "Anime A/01.mkv".into(), "01.mkv".into(), 100));
+        assert!(!enqueue_download(&mut jobs, &dir, Layout::Anime, "A/OVA/01.mkv".into(), "01.mkv".into(), 100));
         assert_eq!(jobs.len(), 2);
-        assert_eq!(jobs[0].dest, dir.join("01.mkv"));
-        assert_eq!(jobs[1].dest, dir.join("01 (1).mkv"));
+        let ova = dir.join("OVA");
+        assert_eq!(jobs[0].dest, ova.join("01.mkv"));
+        assert_eq!(jobs[1].dest, ova.join("01 (1).mkv"));
 
         // Parcial órfão no disco também reserva o destino para não misturar bytes.
-        std::fs::write(dir.join("01 (2).mkv.part"), b"orphan").unwrap();
-        assert!(enqueue_download(&mut jobs, &dir, "Anime C/01.mkv".into(), "01.mkv".into(), 100));
-        assert_eq!(jobs[2].dest, dir.join("01 (3).mkv"));
+        std::fs::create_dir_all(&ova).unwrap();
+        std::fs::write(ova.join("01 (2).mkv.part"), b"orphan").unwrap();
+        assert!(enqueue_download(&mut jobs, &dir, Layout::Anime, "C/OVA/01.mkv".into(), "01.mkv".into(), 100));
+        assert_eq!(jobs[2].dest, ova.join("01 (3).mkv"));
 
         #[cfg(target_os = "windows")]
         {
-            assert!(enqueue_download(&mut jobs, &dir, "Anime D/01.MKV".into(), "01.MKV".into(), 100));
-            assert_eq!(jobs[3].dest, dir.join("01 (4).MKV"));
+            assert!(enqueue_download(&mut jobs, &dir, Layout::Anime, "D/OVA/01.MKV".into(), "01.MKV".into(), 100));
+            assert_eq!(jobs[3].dest, ova.join("01 (4).MKV"));
         }
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -9041,8 +9148,8 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
 
         let mut jobs = Vec::new();
-        enqueue_plan_files(&mut jobs, &base, vec![("Animes/OVA/01.mkv".into(), "01.mkv".into(), 100)]);
-        enqueue_plan_files(&mut jobs, &base, vec![
+        enqueue_plan_files(&mut jobs, &dir, Layout::Flat, "Animes/OVA", vec![("Animes/OVA/01.mkv".into(), "01.mkv".into(), 100)]);
+        enqueue_plan_files(&mut jobs, &dir, Layout::Flat, "Animes/OVA", vec![
             ("Animes/OVA/01.mkv".into(), "01.mkv".into(), 100),
             ("Desenhos/OVA/01.mkv".into(), "01.mkv".into(), 100),
         ]);
@@ -9052,14 +9159,15 @@ mod tests {
 
         let loaded = dedup_loaded_queue(
             &dir,
+            Layout::Anime,
             vec![
-                QueueItem { name: "01.mkv".into(), remote: "A/01.mkv".into(), dest: "/outro/01.mkv".into(), done: 0, total: 10 },
-                QueueItem { name: "01.mkv".into(), remote: "B/01.mkv".into(), dest: "/outro/01.mkv".into(), done: 0, total: 10 },
+                QueueItem { name: "01.mkv".into(), remote: "A/OVA/01.mkv".into(), dest: "/outro/01.mkv".into(), done: 0, total: 10 },
+                QueueItem { name: "01.mkv".into(), remote: "B/OVA/01.mkv".into(), dest: "/outro/01.mkv".into(), done: 0, total: 10 },
             ],
         );
         assert_eq!(loaded.len(), 2);
-        assert_eq!(loaded[0].dest, dir.join("01.mkv"));
-        assert_eq!(loaded[1].dest, dir.join("01 (1).mkv"));
+        assert_eq!(loaded[0].dest, base.join("01.mkv"));
+        assert_eq!(loaded[1].dest, base.join("01 (1).mkv"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
