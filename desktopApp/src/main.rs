@@ -885,22 +885,7 @@ impl App {
 
     fn load_start(&mut self, ctx: &egui::Context) {
         self.phase = Phase::Loading;
-        self.spawn(ctx, || match load_saved() {
-            Ok(None) => Msg::LoggedOut,
-            Ok(Some(session)) => match session_client(session) {
-                Ok((session, client)) => match client.list("") {
-                    Ok(listing) => {
-                        let avatar = fetch_avatar(&session);
-                        let discord_name = discord_name(&session);
-                        Msg::Loaded { session, listing, path: String::new(), avatar, discord_name }
-                    }
-                    Err(e) => Msg::Failed(e.to_string()),
-                },
-                Err(Failure::Session(e)) => Msg::SessionExpired(e),
-                Err(e) => Msg::Failed(e.to_string()),
-            },
-            Err(e) => Msg::Failed(e.to_string()),
-        });
+        self.spawn(ctx, load_msg);
     }
 
     fn login_start(&mut self, ctx: &egui::Context) {
@@ -6232,6 +6217,10 @@ impl App {
                 if primary_button(ui, p, btn, ui.scope_id().with("retry"), "Tentar de novo", true, "Reconectar").clicked() {
                     self.load_start(ui.ctx());
                 }
+                let out = Rect::from_min_size(pos2(btn.right() + 12.0, card.bottom() - 64.0), vec2(110.0, 36.0));
+                if secondary_button(ui, p, out, ui.scope_id().with("error-logout"), "Sair", true, "Esquecer a sessão e entrar com outra conta").clicked() {
+                    self.logout();
+                }
             }
             Phase::Ready => {}
         }
@@ -7086,6 +7075,85 @@ impl From<Failure> for String {
     fn from(f: Failure) -> String {
         f.to_string()
     }
+}
+
+/// Quantas vezes a listagem inicial é tentada antes de desistir da sessão salva.
+const AUTH_ATTEMPTS: u32 = 3;
+
+/// O que fazer quando a listagem inicial falha.
+#[derive(Debug, PartialEq)]
+enum LoadStep {
+    /// 401/403: renova a sessão e tenta de novo.
+    Retry,
+    /// 401/403 na última tentativa, ou refresh recusado: cai no login.
+    Denied,
+    /// Rede, servidor fora, resposta estranha: tela de erro com "Tentar de novo".
+    Fail,
+}
+
+fn load_step(err: &anitsu::Error, attempt: u32) -> LoadStep {
+    let denied = matches!(err, anitsu::Error::Status { status: 401 | 403, .. });
+    match (denied, attempt >= AUTH_ATTEMPTS) {
+        (false, _) => LoadStep::Fail,
+        (true, true) => LoadStep::Denied,
+        (true, false) => LoadStep::Retry,
+    }
+}
+
+/// A conta entrou no Discord mas o acervo não a aceita (novo cadastro, inativo ou removido).
+fn denied_note(err: &str) -> String {
+    format!(
+        "o acervo não liberou esta conta ({err}). Entre com outra conta do Discord que tenha acesso."
+    )
+}
+
+/// Carrega a sessão salva e lista o acervo. Em `401`/`403` renova e tenta de novo:
+/// o relógio local não é confiável para dizer que o token ainda vale, e uma conta sem
+/// acesso precisa sair do loop em vez de repetir o erro para sempre.
+fn load_msg() -> Msg {
+    let mut session = match load_saved() {
+        Ok(None) => return Msg::LoggedOut,
+        Ok(Some(session)) => session,
+        Err(e) => return Msg::Failed(e.to_string()),
+    };
+    let mut last = String::new();
+    for attempt in 1..=AUTH_ATTEMPTS {
+        let (current, client) = match session_client(session) {
+            Ok(pair) => pair,
+            Err(Failure::Session(e)) => return Msg::SessionExpired(e),
+            Err(e) => return Msg::Failed(e.to_string()),
+        };
+        match client.list("") {
+            Ok(listing) => {
+                let avatar = fetch_avatar(&current);
+                let discord_name = discord_name(&current);
+                return Msg::Loaded {
+                    session: current,
+                    listing,
+                    path: String::new(),
+                    avatar,
+                    discord_name,
+                };
+            }
+            Err(e) => match load_step(&e, attempt) {
+                LoadStep::Fail => return Msg::Failed(e.to_string()),
+                LoadStep::Retry => {
+                    last = e.to_string();
+                    match auth::refresh(&current) {
+                        Ok(fresh) => {
+                            if let Ok(text) = serde_json::to_string(&fresh) {
+                                let _ = vault::save(&text);
+                            }
+                            session = fresh;
+                        }
+                        Err(err) => return Msg::SessionExpired(denied_note(&err.to_string())),
+                    }
+                }
+                LoadStep::Denied => return Msg::SessionExpired(denied_note(&e.to_string())),
+            },
+        }
+    }
+    Msg::SessionExpired(denied_note(&last))
 }
 
 fn session_client(session: Value) -> Result<(Value, anitsu::Client), Failure> {
@@ -8643,6 +8711,24 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conta_sem_acesso_sai_do_loop_em_tres_tentativas() {
+        let sem_acesso = anitsu::Error::Status { status: 403, detail: "sem acesso".to_owned() };
+        assert_eq!(load_step(&sem_acesso, 1), LoadStep::Retry);
+        assert_eq!(load_step(&sem_acesso, 2), LoadStep::Retry);
+        assert_eq!(load_step(&sem_acesso, AUTH_ATTEMPTS), LoadStep::Denied);
+
+        let vencido = anitsu::Error::Status { status: 401, detail: "token".to_owned() };
+        assert_eq!(load_step(&vencido, 1), LoadStep::Retry);
+        assert_eq!(load_step(&vencido, AUTH_ATTEMPTS), LoadStep::Denied);
+
+        // Servidor fora ou rede caída não podem derrubar a sessão do usuário.
+        let fora = anitsu::Error::Status { status: 503, detail: "fora do ar".to_owned() };
+        assert_eq!(load_step(&fora, 1), LoadStep::Fail);
+        assert_eq!(load_step(&fora, AUTH_ATTEMPTS), LoadStep::Fail);
+        assert_eq!(load_step(&anitsu::Error::Cancelled, AUTH_ATTEMPTS), LoadStep::Fail);
+    }
 
     #[test]
     fn aviso_de_estrela_cabe_no_canto_do_explorador() {
