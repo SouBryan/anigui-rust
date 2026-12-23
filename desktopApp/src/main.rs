@@ -244,6 +244,9 @@ struct App {
     player_chapters: Vec<player::Chapter>,
     /// (título, duração) do arquivo a que `player_chapters` pertence.
     player_chapters_for: (String, f64),
+    /// Último formato de vídeo informado pelo mpv: o card não muda de tamanho quando o
+    /// arquivo termina e o mpv para de responder `dwidth`/`dheight`.
+    player_video_aspect: f64,
     track_menu: Option<String>,
     pending_play: Option<String>,
     pending_read: Option<String>,
@@ -375,6 +378,7 @@ impl App {
             player_sub_pos: 100.0,
             player_chapters: Vec::new(),
             player_chapters_for: (String::new(), 0.0),
+            player_video_aspect: 16.0 / 9.0,
             track_menu: None,
             pending_play: None,
             pending_read: None,

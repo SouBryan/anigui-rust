@@ -4,6 +4,15 @@
 use super::*;
 
 impl App {
+    /// Formato do vídeo aberto. Enquanto o mpv não informa (arquivo carregando), fica o último
+    /// conhecido: com 16:9 de início, e depois o do vídeo que estava tocando.
+    fn player_aspect(&mut self, player: &player::SharedPlayer) -> f64 {
+        if let Some(lido) = player.lock().ok().and_then(|pl| pl.video_aspect()) {
+            self.player_video_aspect = lido;
+        }
+        self.player_video_aspect
+    }
+
     /// Player embutido no desenho do player da Crunchyroll: o vídeo ocupa o card e a barra de
     /// controles fica **por cima** dele, com gradiente preto embaixo, transporte em ícones e a
     /// linha do tempo na cor do app (medidas tiradas do player de referência a 1889x816).
@@ -21,15 +30,17 @@ impl App {
             self.player_keys(ui, &player, fullscreen, now);
         }
 
-        // O card mantém o tamanho de sempre; por dentro o vídeo é 16:9 e a barra cobre a base dele.
-        let card = player_card(full, fullscreen);
+        // O card tem o formato do próprio vídeo: nada de tarja sobrando em volta, e a barra de
+        // controles fica por cima da base da imagem.
+        let aspect = self.player_aspect(&player);
+        let card = fit_aspect(player_area(full, fullscreen), aspect);
         if fullscreen {
             p.rect_filled(full, CornerRadius::ZERO, Color32::BLACK);
         } else {
             p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
             p.rect_filled(card, CornerRadius::same(RADIUS_CARD), Color32::BLACK);
         }
-        let video = letterbox_video(card);
+        let video = card;
         let bars = player_bar_geom(video);
 
         // O fundo entra antes do vídeo e dos botões, então clique neles não conta como clique nele.
@@ -1035,14 +1046,17 @@ fn player_gear_rect(bars: PlayerBar) -> Rect {
     Rect::from_min_size(pos2(bars.row.right() - 88.0, bars.row.top()), vec2(44.0, 44.0))
 }
 
+/// Formato usado enquanto o mpv não informa o do arquivo.
+const ASPECT_16_9: f64 = 16.0 / 9.0;
 /// Margem entre a janela e o card do player fora da tela cheia.
 const PLAYER_CARD_MARGIN: f32 = 80.0;
 /// Teto do card: em monitor grande o vídeo não estica além das medidas de referência.
 const PLAYER_CARD_MAX_W: f32 = 1100.0;
 const PLAYER_CARD_MAX_H: f32 = 760.0;
 
-/// Área do player: em tela cheia é a tela inteira; fora dela, um card centrado com margem e teto.
-fn player_card(full: Rect, fullscreen: bool) -> Rect {
+/// Área disponível para o card: em tela cheia é a tela inteira; fora dela, um retângulo centrado
+/// com margem e teto.
+fn player_area(full: Rect, fullscreen: bool) -> Rect {
     if fullscreen {
         full
     } else {
@@ -1056,15 +1070,19 @@ fn player_card(full: Rect, fullscreen: bool) -> Rect {
     }
 }
 
-/// O vídeo dentro do card: 16:9 centrado, sobrando barra preta em cima/embaixo ou nas laterais.
-fn letterbox_video(card: Rect) -> Rect {
-    let (vw, vh) = if card.width() / card.height() > 16.0 / 9.0 {
-        (card.height() * 16.0 / 9.0, card.height())
+/// O maior retângulo com o formato do vídeo que cabe na área, centrado. O card é esse retângulo:
+/// a imagem o preenche inteiro e a barra de controles cobre a base dela.
+fn fit_aspect(area: Rect, aspect: f64) -> Rect {
+    let aspect = if aspect.is_finite() && aspect > 0.05 { aspect as f32 } else { ASPECT_16_9 as f32 };
+    let (w, h) = if area.width() / area.height() > aspect {
+        (area.height() * aspect, area.height())
     } else {
-        (card.width(), card.width() * 9.0 / 16.0)
+        (area.width(), area.width() / aspect)
     };
-    Rect::from_center_size(card.center(), vec2(vw.max(1.0), vh.max(1.0)))
+    Rect::from_center_size(area.center(), vec2(w.max(1.0), h.max(1.0)))
 }
+
+
 
 /// Foto do mpv num quadro: uma leitura só do cadeado, com o recado de erro quando ele não responde.
 struct PlayerSnapshot {
@@ -1104,48 +1122,58 @@ fn player_snapshot(player: &player::SharedPlayer) -> PlayerSnapshot {
 mod tests {
     use super::*;
 
-    #[test]
-    fn em_tela_cheia_o_card_e_a_tela_toda() {
-        let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0));
-        assert_eq!(player_card(full, true), full);
+    fn janela(largura: f32, altura: f32) -> Rect {
+        Rect::from_min_size(pos2(0.0, 0.0), vec2(largura, altura))
+    }
+
+    /// Medida calculada em f32 nunca fecha igual no último bit; para geometria, um centésimo basta.
+    fn perto(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.01
     }
 
     #[test]
-    fn fora_da_tela_cheia_o_card_fica_centrado_com_margem_e_teto() {
-        let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0));
-        let card = player_card(full, false);
-        assert_eq!(card.size(), vec2(PLAYER_CARD_MAX_W, PLAYER_CARD_MAX_H), "o teto vale em monitor grande");
-        assert_eq!(card.center(), full.center(), "centrado na janela");
-
-        let pequena = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
-        let card = player_card(pequena, false);
-        assert_eq!(card.size(), vec2(720.0, 520.0), "janela pequena perde 80 px de cada lado");
-        assert_eq!(card.center(), pequena.center());
+    fn em_tela_cheia_a_area_e_a_tela_toda() {
+        let full = janela(1920.0, 1080.0);
+        assert_eq!(player_area(full, true), full);
     }
 
     #[test]
-    fn o_video_e_16_por_9_dentro_do_card() {
-        let card = Rect::from_min_size(pos2(0.0, 0.0), vec2(1100.0, 760.0));
-        let video = letterbox_video(card);
-        assert_eq!(video.width(), 1100.0, "o card é mais alto que 16:9, então o vídeo usa a largura");
-        assert_eq!(video.height(), 1100.0 * 9.0 / 16.0);
-        assert_eq!(video.center(), card.center());
+    fn fora_da_tela_cheia_a_area_e_centrada_com_margem_e_teto() {
+        let full = janela(1920.0, 1080.0);
+        let area = player_area(full, false);
+        assert_eq!(area.size(), vec2(PLAYER_CARD_MAX_W, PLAYER_CARD_MAX_H), "o teto vale em monitor grande");
+        assert_eq!(area.center(), full.center(), "centrado na janela");
 
-        let quadrado = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
-        let video = letterbox_video(quadrado);
-        assert_eq!(video.width(), 400.0);
-        assert_eq!(video.height(), 225.0);
-
-        let largo = Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 400.0));
-        let video = letterbox_video(largo);
-        assert_eq!(video.height(), 400.0, "card largo usa a altura e sobra barra nas laterais");
-        assert_eq!(video.width(), 400.0 * 16.0 / 9.0);
+        let area = player_area(janela(800.0, 600.0), false);
+        assert_eq!(area.size(), vec2(720.0, 520.0), "janela pequena perde 80 px de cada lado");
     }
 
     #[test]
-    fn card_sem_altura_nao_devolve_video_de_tamanho_zero() {
-        let card = Rect::from_min_size(pos2(0.0, 0.0), vec2(0.0, 0.0));
-        let video = letterbox_video(card);
-        assert!(video.width() >= 1.0 && video.height() >= 1.0);
+    fn o_card_tem_o_formato_do_video_e_nao_sobra_tarja() {
+        let area = janela(1100.0, 760.0);
+
+        let video = fit_aspect(area, ASPECT_16_9);
+        assert_eq!(video.width(), 1100.0);
+        assert!(perto(video.height(), 1100.0 * 9.0 / 16.0), "16:9 numa área 4:3 perde altura");
+        assert_eq!(video.center(), area.center());
+
+        let quatro_tres = fit_aspect(area, 4.0 / 3.0);
+        assert_eq!(quatro_tres.height(), 760.0, "4:3 usa a altura toda da área");
+        assert!(perto(quatro_tres.width(), 760.0 * 4.0 / 3.0));
+        assert!(quatro_tres.width() <= area.width());
+
+        let ultra = fit_aspect(area, 21.0 / 9.0);
+        assert_eq!(ultra.width(), 1100.0);
+        assert!(perto(ultra.height(), 1100.0 * 9.0 / 21.0));
+    }
+
+    #[test]
+    fn formato_estranho_vira_16_por_9_e_area_vazia_nao_zera_o_card() {
+        let area = janela(1100.0, 760.0);
+        assert_eq!(fit_aspect(area, f64::NAN).size(), fit_aspect(area, ASPECT_16_9).size());
+        assert_eq!(fit_aspect(area, 0.0).size(), fit_aspect(area, ASPECT_16_9).size());
+
+        let vazio = fit_aspect(janela(0.0, 0.0), ASPECT_16_9);
+        assert!(vazio.width() >= 1.0 && vazio.height() >= 1.0);
     }
 }
