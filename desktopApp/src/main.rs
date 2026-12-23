@@ -18,6 +18,7 @@ mod icons;
 mod manga;
 mod media;
 mod player;
+mod reader_ui;
 mod presence;
 mod playlist;
 mod progress;
@@ -40,6 +41,9 @@ use media::*;
 use serde_json::Value;
 use theme::*;
 
+/// Ajudantes puros do leitor usados pelos testes daqui (`webtoon_layout`, `clamp_pan`…).
+#[cfg(test)]
+pub(crate) use reader_ui::*;
 use anitsu::{DirectoryListing, FileInfo, SearchResponse};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -4318,189 +4322,6 @@ impl App {
         }
     }
 
-    fn reader_overlay(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        let Some(view) = self.reader.as_ref().map(ReaderView::of) else { return };
-        p.rect_filled(full, CornerRadius::ZERO, Color32::from_rgb(9, 9, 12));
-
-        let bar = Rect::from_min_size(full.min, vec2(full.width(), 46.0));
-        p.rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(14, 14, 18));
-        text(p, pos2(bar.left() + 18.0, bar.center().y - 9.0), &view.title, font(13.5, 600), FOREGROUND());
-        text(p, pos2(bar.center().x, bar.center().y - 9.0), &view.counter, font(13.0, 500), MUTED());
-
-        // Controles, da direita para a esquerda: fechar, zoom, encaixe e modo de leitura.
-        let close = Rect::from_min_size(pos2(bar.right() - 46.0, bar.center().y - 15.0), vec2(30.0, 30.0));
-        let close_clicked =
-            icon_button(ui, p, close, ui.scope_id().with("reader-close"), Icon::X, FOREGROUND(), true, "Fechar (Esc)").clicked();
-        let zoom_rect = Rect::from_min_size(pos2(close.left() - 60.0, bar.center().y - 12.0), vec2(52.0, 24.0));
-        let zoom_clicked = reader_pill(
-            ui,
-            p,
-            zoom_rect,
-            ui.scope_id().with("reader-zoom"),
-            &format!("{}%", (view.zoom * 100.0).round() as i32),
-            view.zoom != 1.0,
-            "+ / - ampliam, 0 volta a 100%",
-        )
-        .clicked();
-        // No contínuo a coluna já acompanha a largura: o encaixe não tem o que alternar.
-        let fit_rect = Rect::from_min_size(pos2(zoom_rect.left() - 52.0, bar.center().y - 12.0), vec2(44.0, 24.0));
-        let fit_clicked = !view.mode.is_webtoon()
-            && reader_pill(ui, p, fit_rect, ui.scope_id().with("reader-fit"), "FIT", view.fit_width, "Ajustar pela largura (F)")
-                .clicked();
-        let mode_left = if view.mode.is_webtoon() { fit_rect.left() } else { fit_rect.left() - 52.0 };
-        let mode_rect = Rect::from_min_size(pos2(mode_left, bar.center().y - 12.0), vec2(44.0, 24.0));
-        let mode_clicked = reader_pill(
-            ui,
-            p,
-            mode_rect,
-            ui.scope_id().with("reader-mode"),
-            view.mode.label(),
-            view.mode != ReaderMode::Ltr,
-            "Modo de leitura: LTR ocidental, RTL mangá, WEB coluna contínua",
-        )
-        .clicked();
-        // A série aberta pode ter par no MyAnimeList; sem id, o botão não aparece.
-        let mal_id = self.reader_mal_id();
-        let mal_rect = Rect::from_min_size(pos2(mode_rect.left() - 52.0, bar.center().y - 12.0), vec2(44.0, 24.0));
-        let mal_clicked = mal_id.is_some()
-            && reader_pill(ui, p, mal_rect, ui.scope_id().with("reader-mal"), "MAL", false, "Abrir no MyAnimeList")
-                .clicked();
-
-        let body = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
-        if view.mode.is_webtoon() {
-            self.reader_webtoon(ui, p, body, &view);
-        } else {
-            self.reader_paged(ui, p, body, &view);
-        }
-        if mal_clicked && let Some(id) = mal_id {
-            if let Err(e) = auth::open_url(&mal_url(true, id)) {
-                self.player_error = Some(format!("abrir no MyAnimeList: {e}"));
-            }
-        }
-        if mode_clicked {
-            self.reader_cycle_mode();
-        }
-        if fit_clicked {
-            self.reader_toggle_fit();
-        }
-        if zoom_clicked {
-            self.reader_reset_zoom();
-        }
-        if close_clicked {
-            self.close_reader();
-        }
-    }
-
-    /// Uma página por vez: encaixa na janela (ou na largura), arrasta quando passa da tela e vira
-    /// clicando numa metade — invertida em RTL.
-    fn reader_paged(&mut self, ui: &mut egui::Ui, p: &egui::Painter, body: Rect, view: &ReaderView) {
-        // Encaixe: `FIT` usa a largura toda (a altura pede arrasto); o normal cabe inteiro na janela
-        // e nunca amplia além do tamanho original.
-        let fit_scale = |size: egui::Vec2| {
-            let fit = if view.fit_width {
-                body.width() / size.x
-            } else {
-                (body.width() / size.x).min(body.height() / size.y).min(1.0)
-            };
-            size * (fit * view.zoom)
-        };
-        let scaled = view.texture.as_ref().map(|tex| fit_scale(tex.size_vec2()));
-        if let (Some(tex), Some(scaled)) = (&view.texture, scaled) {
-            p.with_clip_rect(p.clip_rect().intersect(body)).image(
-                tex.id(),
-                Rect::from_center_size(body.center() + view.pan, scaled),
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else if let Some(err) = &view.error {
-            let x = body.center().x - text_width_p(p, err, font(13.0, 500)) / 2.0;
-            text(p, pos2(x, body.center().y), err, font(13.0, 500), Color32::from_rgb(220, 120, 120));
-        } else {
-            let msg = "Abrindo mangá…";
-            let x = body.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
-            text(p, pos2(x, body.center().y), msg, font(13.0, 500), MUTED());
-        }
-
-        // Ctrl+roda (ou gesto de zoom) amplia; roda sozinha não mexe em nada.
-        let wheel = ui.input(|i| i.zoom_delta());
-        if (wheel - 1.0).abs() > 0.001 {
-            self.reader_zoom_scale(wheel);
-        }
-        // Arrastar move a página ampliada; clicar numa metade vira (invertido em RTL).
-        let area = ui.interact(body, ui.scope_id().with("reader-body"), Sense::click_and_drag());
-        if area.dragged() {
-            let moved = clamp_pan(view.pan + area.drag_delta(), scaled.unwrap_or(body.size()), body.size());
-            if let Some(reader) = &mut self.reader {
-                reader.pan = moved;
-            }
-        }
-        if area.clicked() {
-            let left = area.interact_pointer_pos().map(|pos| pos.x < body.center().x).unwrap_or(false);
-            match reader_half_nav(view.mode, left) {
-                ReaderNav::Prev => self.reader_goto(ui.ctx(), view.index.saturating_sub(1)),
-                ReaderNav::Next if view.index >= view.pages.saturating_sub(1) => self.reader_next_chapter(ui.ctx()),
-                ReaderNav::Next => self.reader_goto(ui.ctx(), view.index + 1),
-                ReaderNav::First => self.reader_goto(ui.ctx(), 0),
-                ReaderNav::Last => self.reader_goto(ui.ctx(), view.pages.saturating_sub(1)),
-            }
-        }
-    }
-
-    /// Coluna contínua: as páginas empilham na largura da janela e a rolagem substitui a virada.
-    /// Página ainda não decodificada vira bloco vazio, para o layout não pular quando ela chega.
-    fn reader_webtoon(&mut self, ui: &mut egui::Ui, p: &egui::Painter, body: Rect, view: &ReaderView) {
-        if view.pages == 0 {
-            let (msg, color) = match &view.error {
-                Some(err) => (err.as_str(), Color32::from_rgb(220, 120, 120)),
-                None => ("Abrindo mangá…", MUTED()),
-            };
-            let x = body.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
-            text(p, pos2(x, body.center().y), msg, font(13.0, 500), color);
-            return;
-        }
-        let width = body.width() * view.zoom;
-        let (tops, heights) = webtoon_layout(view.pages, width, &view.ratios);
-        let total = tops[view.pages - 1] + heights[view.pages - 1];
-        let max_scroll = (total - body.height()).max(0.0);
-        // Roda do mouse rola (é o gesto do contínuo); Ctrl+roda continua ampliando.
-        let (wheel, zoom) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
-        if (zoom - 1.0).abs() > 0.001 {
-            self.reader_zoom_scale(zoom);
-        }
-        let area = ui.interact(body, ui.scope_id().with("reader-body"), Sense::drag());
-        let mut scroll = match view.anchor {
-            Some(anchor) => tops[anchor.min(view.pages - 1)],
-            None => view.scroll - wheel,
-        };
-        if area.dragged() {
-            scroll -= area.drag_delta().y;
-        }
-        let scroll = scroll.clamp(0.0, max_scroll);
-
-        let left = body.center().x - width / 2.0;
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        let clipped = p.with_clip_rect(p.clip_rect().intersect(body));
-        for index in 0..view.pages {
-            let rect = Rect::from_min_size(pos2(left, body.top() + tops[index] - scroll), vec2(width, heights[index]));
-            if !body.intersects(rect) {
-                continue;
-            }
-            match view.cache.get(&index) {
-                Some(tex) => clipped.image(tex.id(), rect, uv, Color32::WHITE),
-                None => clipped.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(18, 18, 24)),
-            };
-        }
-
-        // O contador segue a página que ocupa o centro da janela: é o que se está lendo.
-        let index = webtoon_page_at(&tops, scroll + body.height() * 0.5);
-        if let Some(reader) = &mut self.reader {
-            reader.webtoon_scroll = scroll;
-            reader.webtoon_step = body.height();
-            reader.webtoon_anchor = None;
-            reader.index = index;
-        }
-    }
-
     /// Grade de capas do catálogo. `unit` é o rótulo da contagem: `eps` no anime, `vols` no mangá.
     fn catalog_grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, entries: &[catalog::Entry], unit: &str) {
         if entries.is_empty() {
@@ -7415,21 +7236,6 @@ fn reader_zoom_mul(zoom: f32, factor: f32) -> f32 {
     round_zoom(zoom * factor)
 }
 
-/// Altura de cada página na coluna contínua: `largura × proporção`. Página ainda não decodificada
-/// usa a proporção da primeira que já chegou (ou 1,4), então o layout não pula quando ela chega.
-fn webtoon_layout(pages: usize, width: f32, ratios: &std::collections::HashMap<usize, f32>) -> (Vec<f32>, Vec<f32>) {
-    let fallback = ratios.get(&0).copied().or_else(|| ratios.values().next().copied()).unwrap_or(1.4);
-    let mut tops = Vec::with_capacity(pages);
-    let mut heights = Vec::with_capacity(pages);
-    let mut y = 0.0;
-    for index in 0..pages {
-        let height = width * ratios.get(&index).copied().unwrap_or(fallback);
-        tops.push(y);
-        heights.push(height);
-        y += height;
-    }
-    (tops, heights)
-}
 
 /// Pasta de título do acervo: termina com o ano entre parênteses (`Abara (2005)`). É o que separa
 /// "outra versão do mesmo mangá" (`Versão Panini`) de "o mangá seguinte da letra" (`Bakuman (2008)`).
@@ -7516,27 +7322,7 @@ fn next_chapter<'a>(names: impl Iterator<Item = &'a str>, current: &str) -> Opti
     chapters.get(pos + 1).map(|name| (*name).to_owned())
 }
 
-/// Página que ocupa o centro da janela — é ela que o contador e o Rich Presence mostram.
-fn webtoon_page_at(tops: &[f32], focus: f32) -> usize {
-    if tops.is_empty() {
-        return 0;
-    }
-    let mut page = 0;
-    for index in 0..tops.len() {
-        if tops[index] <= focus {
-            page = index;
-        } else {
-            break;
-        }
-    }
-    page
-}
 
-/// Arrasto preso à imagem: nunca sobra vazio além da borda quando a página é maior que a janela.
-fn clamp_pan(pan: egui::Vec2, image: egui::Vec2, body: egui::Vec2) -> egui::Vec2 {
-    let limit = ((image - body) / 2.0).max(egui::Vec2::ZERO);
-    egui::vec2(pan.x.clamp(-limit.x, limit.x), pan.y.clamp(-limit.y, limit.y))
-}
 
 enum ReaderMsg {
     /// `index` é a página em que o leitor começa: a que ficou salva do capítulo, ou a primeira.
@@ -7695,52 +7481,6 @@ const PAGE_CACHE: usize = 5;
 /// Até quantas páginas de distância a pré-busca vai (`atual ± PREFETCH`).
 const PREFETCH: usize = 2;
 
-/// Retrato do leitor para o desenho: só o que o overlay precisa. O desenho também altera o estado,
-/// então trabalhar por empréstimo imutável do `Reader` não serviria.
-struct ReaderView {
-    title: String,
-    texture: Option<egui::TextureHandle>,
-    cache: std::collections::HashMap<usize, egui::TextureHandle>,
-    ratios: std::collections::HashMap<usize, f32>,
-    counter: String,
-    error: Option<String>,
-    mode: ReaderMode,
-    zoom: f32,
-    pan: egui::Vec2,
-    fit_width: bool,
-    index: usize,
-    pages: usize,
-    scroll: f32,
-    anchor: Option<usize>,
-}
-
-impl ReaderView {
-    fn of(reader: &Reader) -> Self {
-        Self {
-            title: reader.title.clone(),
-            texture: reader.texture.clone(),
-            cache: reader.cache.clone(),
-            ratios: reader.ratios.clone(),
-            counter: if reader.pages.is_empty() {
-                "carregando…".to_owned()
-            } else {
-                format!("{} / {}", reader.index + 1, reader.pages.len())
-            },
-            error: match &reader.status {
-                ReaderStatus::Failed(e) => Some(e.clone()),
-                _ => None,
-            },
-            mode: reader.mode,
-            zoom: reader.zoom,
-            pan: reader.pan,
-            fit_width: reader.fit_width,
-            index: reader.index,
-            pages: reader.pages.len(),
-            scroll: reader.webtoon_scroll,
-            anchor: reader.webtoon_anchor,
-        }
-    }
-}
 
 struct Reader {
     id: u64,
