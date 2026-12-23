@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::media::{local_rel, safe_name};
+use crate::media::{local_rel, safe_name, Layout};
 use crate::{anitsu, vault};
 
 static NEXT_JOB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -173,13 +173,13 @@ pub fn queue_file() -> std::path::PathBuf {
     vault::data_dir().join("queue.json")
 }
 
-pub fn load_queue(dir: &std::path::Path) -> Vec<Job> {
+pub fn load_queue(dir: &std::path::Path, layout: Layout) -> Vec<Job> {
     let Ok(raw) = std::fs::read_to_string(queue_file()) else { return Vec::new() };
     let items: Vec<QueueItem> = serde_json::from_str(&raw).unwrap_or_default();
-    dedup_loaded_queue(dir, items)
+    dedup_loaded_queue(dir, layout, items)
 }
 
-pub fn dedup_loaded_queue(dir: &std::path::Path, items: Vec<QueueItem>) -> Vec<Job> {
+pub fn dedup_loaded_queue(dir: &std::path::Path, layout: Layout, items: Vec<QueueItem>) -> Vec<Job> {
     let mut out = Vec::new();
     let mut reserved: Vec<std::path::PathBuf> = Vec::new();
     for i in items {
@@ -187,7 +187,7 @@ pub fn dedup_loaded_queue(dir: &std::path::Path, items: Vec<QueueItem>) -> Vec<J
         if std::path::Path::new(&i.dest).exists() {
             continue;
         }
-        let mut dest = queue_dest(dir, &i);
+        let mut dest = queue_dest(dir, layout, &i);
         if dest.exists() || reserved.iter().any(|p| same_dest(p, &dest)) {
             let parent = dest.parent().unwrap_or(dir);
             let leaf = dest.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
@@ -218,13 +218,13 @@ pub fn dedup_loaded_queue(dir: &std::path::Path, items: Vec<QueueItem>) -> Vec<J
 }
 
 /// Destino de um job salvo em disco: reaproveita se ainda está dentro da pasta de downloads
-/// e sem `..`; senão refaz o nome pela regra segura (fila pode ser editada à mão).
-pub fn queue_dest(dir: &std::path::Path, i: &QueueItem) -> std::path::PathBuf {
+/// e sem `..`; senão refaz pela regra segura, na pasta do `layout` (fila pode ser editada à mão).
+pub fn queue_dest(dir: &std::path::Path, layout: Layout, i: &QueueItem) -> std::path::PathBuf {
     let old = std::path::Path::new(&i.dest);
     let inside = old.starts_with(dir) && !old.components().any(|c| matches!(c, std::path::Component::ParentDir));
     match old.file_name().and_then(|n| n.to_str()) {
         Some(leaf) if inside && safe_name(leaf) == leaf => old.to_path_buf(),
-        _ => dir.join(safe_name(&i.name)),
+        _ => dir.join(layout.file_dir(&i.remote)).join(safe_name(&i.name)),
     }
 }
 
@@ -383,11 +383,13 @@ pub fn finish_job(jobs: &mut [Job], id: u64, result: Result<(), String>) {
     }
 }
 
+/// Enfileira na subpasta que o `layout` manda, criada quando o job começa.
 /// Reserva destino único considerando disco, fila ativa e parciais órfãos.
 /// Ignora se o mesmo `remote` já estiver ativo na fila.
 pub fn enqueue_download(
     jobs: &mut Vec<Job>,
     dir: &std::path::Path,
+    layout: Layout,
     remote: String,
     name: String,
     size: i64,
@@ -396,19 +398,47 @@ pub fn enqueue_download(
         return false;
     }
     let reserved: Vec<std::path::PathBuf> = jobs.iter().filter(|j| j.is_active()).map(|j| j.dest.clone()).collect();
-    let dest = unique_dest_with(dir, &safe_name(&name), &reserved, true);
+    let dest = unique_dest_with(&dir.join(layout.file_dir(&remote)), &safe_name(&name), &reserved, true);
     jobs.push(new_job(remote, name, dest, size));
     true
 }
 
+/// O arquivo já foi baixado em `dir`, com o próprio nome ou com o ` (n)` do `unique_dest_with`?
+/// Temporadas juntas repetem nome (`01.mkv`), então só o tamanho diz se é o mesmo episódio.
+fn already_downloaded(dir: &std::path::Path, name: &str, size: i64) -> bool {
+    let path = std::path::Path::new(name);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("arquivo");
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
+    let same = |file: std::path::PathBuf| std::fs::metadata(file).is_ok_and(|m| size <= 0 || m.len() == size as u64);
+    same(dir.join(name)) || (1..100).any(|n| same(dir.join(format!("{stem} ({n}){ext}"))))
+}
+
+/// Enfileira os arquivos de uma pasta baixada inteira (`root` na nuvem).
 pub fn enqueue_plan_files(
     jobs: &mut Vec<Job>,
-    base: &std::path::Path,
+    dir: &std::path::Path,
+    layout: Layout,
+    root: &str,
     files: Vec<(String, String, i64)>,
 ) {
+    let base = dir.join(layout.folder_dir(root));
     let mut reserved: Vec<std::path::PathBuf> = jobs.iter().filter(|j| j.is_active()).map(|j| j.dest.clone()).collect();
     for (remote, rel, size) in files {
         if jobs.iter().any(|j| j.is_active() && j.remote == remote) {
+            continue;
+        }
+        let leaf = rel.rsplit('/').next().unwrap_or(&rel).to_owned();
+        if layout == Layout::Anime {
+            // Baixar uma letra inteira ainda separa por anime; fora do índice vale a pasta baixada.
+            let indexed = remote.split('/').any(|p| p.starts_with("Letra "));
+            let parent = if indexed { dir.join(layout.file_dir(&remote)) } else { base.clone() };
+            let name = safe_name(&leaf);
+            if already_downloaded(&parent, &name, size) {
+                continue;
+            }
+            let dest = unique_dest_with(&parent, &name, &reserved, true);
+            reserved.push(dest.clone());
+            jobs.push(new_job(remote, leaf, dest, size));
             continue;
         }
         let raw_dest = base.join(local_rel(&rel));
@@ -416,14 +446,13 @@ pub fn enqueue_plan_files(
             continue;
         }
         let dest = if reserved.iter().any(|p| same_dest(p, &raw_dest)) {
-            let parent = raw_dest.parent().unwrap_or(base);
+            let parent = raw_dest.parent().unwrap_or(&base);
             let leaf = raw_dest.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
             unique_dest_with(parent, leaf, &reserved, true)
         } else {
             raw_dest
         };
         reserved.push(dest.clone());
-        let leaf = rel.rsplit('/').next().unwrap_or(&rel).to_owned();
         jobs.push(new_job(remote, leaf, dest, size));
     }
 }
