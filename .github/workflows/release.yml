@@ -293,11 +293,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades na 0.6.12**
+          **Novidades na 0.7.0**
 
-          - **Lista do acervo com colunas redimensionáveis**: arraste as divisórias Nome|Tamanho e Tamanho|Modificado no cabeçalho (cursor de resize, estilo Explorer) pra ver o nome inteiro; o Nome absorve o resize da janela.
-          - **Player mais direto**: clique no vídeo pausa/continua (também fora da tela cheia), duplo clique entra/sai da tela cheia e clicar fora do card fecha o player parando o carregamento em fundo.
-          - **Rich Presence com ícone AniGUI**: a imagem grande do perfil passa a usar a arte `anigui_512x512` do aplicativo no Discord (App ID `1579320733988036778`).
+          - **Leitor de mangá**: abre os capítulos do acervo de mangás, com modos **LTR**, **RTL** e **webtoon** em coluna contínua, zoom, encaixe pela largura, progresso salvo por capítulo e passagem automática para o próximo. Lê `.zip` remoto direto (sem baixar o arquivo inteiro), `.rar`/`.cbz` e pastas de imagens.
+          - **Seção Mangás** com catálogo próprio (capa, ano, volumes e nota), busca e filtro A–Z, e contêineres: pasta com os capítulos num `.zip` abre como lista de capítulos, com o selo de volumes ao lado do catálogo (`8/26 volumes`).
+          - **Rich Presence**: cartão genérico sem a marca do AniGUI, com aplicativo próprio quando a atividade é mangá, capa do mangá vinda do MyAnimeList e botão **Ver no MyAnimeList**.
+          - **Tema `TWICE escuro`** (quarta opção em **Configurações > Tema**), com fontes Bricolage Grotesque/Karla e fundo animado; o tema escolhido agora é aplicado na hora, com transição circular a partir do clique. Contribuição de Saitama.
+          - **Aviso de estrela**: card dispensável no canto do explorador convidando a dar uma estrela no repositório.
+          - **Correções**: paginação sem total, repetição automática em `429`/`503` respeitando o `Retry-After`, cache dos catálogos com versão de formato e listagem sem corte em 200.
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 
