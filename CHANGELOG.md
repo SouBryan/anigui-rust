@@ -4,6 +4,37 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 versionamento semântico a partir da 0.3.0. O texto publicado de cada release fica em
 [Releases](https://github.com/SouBryan/anigui-rust/releases).
 
+## [0.7.0] — 2026-12-22
+
+### Adicionado
+
+- **Leitor de mangá**: abre capítulos do acervo de mangás em `.zip` (lido por `Range`, sem baixar
+  o arquivo inteiro), `.rar`/`.cbz` e pastas de imagens; navegação por teclado (setas, espaço,
+  PageUp/PageDown, Home/End), modos de leitura **LTR**, **RTL** e **webtoon** em coluna contínua,
+  zoom e encaixe pela largura, progresso salvo por capítulo e passagem automática para o próximo.
+- **Seção Mangás** com catálogo próprio: capa, ano, volumes e nota, busca e filtro A–Z.
+- **Contêineres no acervo**: pasta que guarda os capítulos num `.zip` abre como lista de capítulos,
+  e o selo de volumes mostra quanto a pasta tem em relação ao catálogo (`8/26 volumes`).
+- **Rich Presence**: cartão genérico, sem a marca do AniGUI (com aplicativo próprio quando a
+  atividade é mangá), capa do mangá vinda do MyAnimeList durante a leitura e botão
+  **Ver no MyAnimeList**.
+- **Tema `TWICE escuro`**: quarta opção em **Configurações > Tema**, com paleta escura, fontes
+  Bricolage Grotesque/Karla e fundo animado; o tema escolhido passa a ser aplicado na hora, com
+  transição circular a partir do clique (contribuição de Saitama).
+- **Aviso de estrela**: card dispensável no canto do explorador convidando a dar uma estrela no
+  repositório; depois do primeiro clique ele não aparece mais.
+
+### Corrigido
+
+- Paginação do acervo quando o servidor não informa o total de páginas.
+- Listagem e busca repetem a tentativa em `429`/`503`, respeitando o `Retry-After`.
+- Cache dos catálogos grava a versão do formato e é ignorado quando o formato muda (cache antigo,
+  sem `mal_id`, carregava a lista pela metade).
+- Grade de mangás filtra e ordena pelo cache em vez de refazer o trabalho a cada quadro.
+- Cache do leitor de mangá com teto de memória, e fim da página que falhava em laço.
+- Listagem de pastas mostra todas as entradas, sem corte em 200.
+- Selo de volumes ignora `.zip` que é contêiner de capítulos, em vez de contar como volume.
+
 ## [0.6.12] — 2026-12-10
 
 ### Adicionado
