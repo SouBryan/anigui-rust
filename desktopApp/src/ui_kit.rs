@@ -1,0 +1,307 @@
+//! Peças de desenho sem estado do App: painel, botões, checkbox, badge, cartão de confirmação
+//! e o texto com medida. Tudo recebe o painter e o retângulo, nada lê o App.
+
+use super::*;
+
+pub(crate) fn draw_panel(p: &egui::Painter, rect: Rect, radius: u8) {
+    if theme::is_twice() {
+        let r = radius.max(16);
+        p.rect_filled(rect.translate(vec2(4.0, 4.0)), CornerRadius::same(r), SHADOW());
+        p.rect_filled(rect, CornerRadius::same(r), SURFACE());
+        p.rect_stroke(rect, CornerRadius::same(r), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+    } else {
+        p.rect_filled(rect.translate(vec2(0.0, 2.0)), CornerRadius::same(radius), SHADOW());
+        p.rect_filled(rect, CornerRadius::same(radius), SURFACE());
+        p.rect_stroke(rect, CornerRadius::same(radius), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+    }
+}
+
+pub(crate) fn draw_focus_ring(p: &egui::Painter, rect: Rect, radius: u8, has_focus: bool) {
+    if has_focus {
+        p.rect_stroke(rect, CornerRadius::same(radius), Stroke::new(3.0, PRIMARY_HALF()), StrokeKind::Outside);
+    }
+}
+
+pub(crate) fn icon_button(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id: egui::Id,
+    icon: Icon,
+    color: Color32,
+    enabled: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let resp = ui.interact(rect.intersect(p.clip_rect()), id, sense).on_hover_text(tooltip);
+    if enabled && resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), SURFACE_ELEVATED());
+    }
+    draw_focus_ring(p, rect, RADIUS_CONTROL, enabled && resp.has_focus());
+    let draw_color = if !enabled {
+        Color32::from_rgba_premultiplied(color.r() / 2, color.g() / 2, color.b() / 2, 128)
+    } else if resp.hovered() {
+        PRIMARY()
+    } else {
+        color
+    };
+    icons::draw(p, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), icon, draw_color, 2.0);
+    resp
+}
+
+pub(crate) fn primary_button(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id: egui::Id,
+    label: &str,
+    enabled: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
+    let bg = if !enabled {
+        PRIMARY_HALF()
+    } else if resp.hovered() {
+        PRIMARY_HOVER()
+    } else {
+        PRIMARY()
+    };
+    let fg = if enabled {
+        WHITE()
+    } else {
+        Color32::from_rgba_premultiplied(128, 128, 128, 128)
+    };
+    let twice = theme::is_twice();
+    let rad = if twice { 18 } else { RADIUS_CONTROL };
+    let draw_rect = if twice && enabled && resp.hovered() { rect.translate(vec2(-1.0, -1.0)) } else { rect };
+    let bg = if twice && !enabled {
+        SURFACE_ELEVATED()
+    } else {
+        bg
+    };
+    let fg = if twice && !enabled {
+        MUTED()
+    } else {
+        fg
+    };
+    if theme::is_twice_dark() && enabled {
+        twice_glow(p, draw_rect, CornerRadius::same(rad), PRIMARY(), if resp.hovered() { 32 } else { 18 });
+    } else if twice && enabled {
+        let off = if resp.hovered() { vec2(5.0, 5.0) } else { vec2(3.0, 3.0) };
+        p.rect_filled(draw_rect.translate(off), CornerRadius::same(rad), SHADOW());
+    }
+    p.rect_filled(draw_rect, CornerRadius::same(rad), bg);
+    if twice {
+        p.rect_stroke(draw_rect, CornerRadius::same(rad), Stroke::new(if enabled { 2.0 } else { 1.5 }, if enabled { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
+    }
+    draw_focus_ring(p, draw_rect, rad, enabled && resp.has_focus());
+    let tw = text_width_p(p, label, font(14.0, if twice { 700 } else { 500 }));
+    text(p, pos2(draw_rect.center().x - tw / 2.0, draw_rect.center().y - 9.0), label, font(14.0, if twice { 700 } else { 500 }), fg);
+    resp
+}
+
+pub(crate) fn secondary_button(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id: egui::Id,
+    label: &str,
+    enabled: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
+    let twice = theme::is_twice();
+    let rad = if twice { 16 } else { RADIUS_CONTROL };
+    let bg = if enabled && resp.hovered() {
+        SURFACE_ELEVATED()
+    } else if twice {
+        SURFACE()
+    } else {
+        SECONDARY_HALF()
+    };
+    if theme::is_twice_dark() && enabled {
+        twice_glow(p, rect, CornerRadius::same(rad), PRIMARY(), if resp.hovered() { 32 } else { 18 });
+    } else if twice && enabled {
+        p.rect_filled(rect.translate(vec2(3.0, 3.0)), CornerRadius::same(rad), SHADOW());
+    }
+    p.rect_filled(rect, CornerRadius::same(rad), bg);
+    p.rect_stroke(rect, CornerRadius::same(rad), Stroke::new(if twice { 2.0 } else { 1.0 }, if twice { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
+    draw_focus_ring(p, rect, rad, enabled && resp.has_focus());
+    let tw = text_width_p(p, label, font(14.0, if twice { 700 } else { 500 }));
+    text(
+        p,
+        pos2(rect.center().x - tw / 2.0, rect.center().y - 9.0),
+        label,
+        font(14.0, if twice { 700 } else { 500 }),
+        if enabled { FOREGROUND() } else { MUTED() },
+    );
+    resp
+}
+
+/// Botão do aviso: fundo, hover e foco vêm dos botões padrão, para o visual valer igual nos quatro
+/// temas. O ícone e o rótulo entram por cima porque os botões do app não têm ícone.
+pub(crate) fn notice_button(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id: egui::Id,
+    icon: Icon,
+    label: &str,
+    primary: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let resp = if primary {
+        primary_button(ui, p, rect, id, "", true, tooltip)
+    } else {
+        secondary_button(ui, p, rect, id, "", true, tooltip)
+    };
+    let twice = theme::is_twice();
+    let f = font(12.0, if twice { 700 } else { 500 });
+    let fg = if primary { WHITE() } else { FOREGROUND() };
+    let gap = 6.0;
+    let iw = 14.0;
+    let x = rect.center().x - (iw + gap + text_width_p(p, label, f.clone())) / 2.0;
+    icons::draw(p, Rect::from_center_size(pos2(x + iw / 2.0, rect.center().y), vec2(iw, iw)), icon, fg, 1.8);
+    text(p, pos2(x + iw + gap, rect.center().y - 8.0), label, f, fg);
+    resp
+}
+
+pub(crate) fn draw_badge(p: &egui::Painter, pos: Pos2, count: &str, label: &str, icon: Icon) -> f32 {
+    let w = 12.0 + 12.0 + 6.0 + text_width_p(p, count, font(12.0, 600)) + 4.0 + text_width_p(p, label, font(12.0, 500)) + 12.0;
+    let r = Rect::from_min_size(pos, vec2(w, 30.0));
+    p.rect_filled(r, CornerRadius::same(15), SURFACE_ELEVATED());
+    icons::draw(
+        p,
+        Rect::from_min_size(pos2(r.left() + 12.0, r.center().y - 6.0), vec2(12.0, 12.0)),
+        icon,
+        MUTED(),
+        1.6,
+    );
+    let tx = r.left() + 12.0 + 12.0 + 6.0;
+    let cw = text(p, pos2(tx, r.center().y - 8.0), count, font(12.0, 600), FOREGROUND());
+    text(p, pos2(tx + cw + 4.0, r.center().y - 8.0), label, font(12.0, 500), MUTED());
+    w
+}
+
+pub(crate) fn draw_checkbox(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    hit: Rect,
+    visual: Rect,
+    id: egui::Id,
+    checked: bool,
+) -> bool {
+    let resp = ui.interact(hit.intersect(p.clip_rect()), id, Sense::click());
+    draw_focus_ring(p, visual, RADIUS_CHECKBOX, resp.has_focus());
+    let _ = checked;
+    resp.clicked()
+}
+
+pub(crate) fn paint_checkbox(p: &egui::Painter, visual: Rect, checked: bool) {
+    if checked {
+        p.rect_filled(visual, CornerRadius::same(RADIUS_CHECKBOX), PRIMARY());
+        icons::draw(p, Rect::from_center_size(visual.center(), vec2(14.0, 14.0)), Icon::Check, WHITE(), 2.2);
+    } else {
+        p.rect_filled(visual, CornerRadius::same(RADIUS_CHECKBOX), SURFACE());
+        p.rect_stroke(visual, CornerRadius::same(RADIUS_CHECKBOX), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+    }
+}
+
+pub(crate) fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_owned();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// Corta pelo pixel medido: em fonte proporcional a contagem de caracteres erra e esconde o fim útil.
+pub(crate) fn truncate_w(p: &egui::Painter, s: &str, f: FontId, max_w: f32) -> String {
+    if text_width_p(p, s, f.clone()) <= max_w {
+        return s.to_owned();
+    }
+    let mut out = String::new();
+    for ch in s.chars() {
+        out.push(ch);
+        if text_width_p(p, &out, f.clone()) + text_width_p(p, "…", f.clone()) > max_w {
+            out.pop();
+            break;
+        }
+    }
+    out.push('…');
+    out
+}
+
+pub(crate) fn centered(p: &egui::Painter, cx: f32, y: f32, msg: &str) {
+    let w = text_width_p(p, msg, font(16.0, 400));
+    text(p, pos2(cx - w / 2.0, y), msg, font(16.0, 400), MUTED());
+}
+
+/// Cartão de confirmação centrado: `Some(true)` confirmou, `Some(false)` cancelou.
+pub(crate) fn confirm_card(ui: &mut egui::Ui, p: &egui::Painter, full: Rect, title: &str, body: &str, ok: &str) -> Option<bool> {
+    p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
+    let card = Rect::from_center_size(full.center(), vec2(480.0_f32.min(full.width() - 32.0), 208.0));
+    draw_panel(p, card, RADIUS_CARD);
+    text(p, pos2(card.left() + 24.0, card.top() + 22.0), title, font(18.0, 600), FOREGROUND());
+    paragraph(
+        p,
+        pos2(card.left() + 24.0, card.top() + 54.0),
+        card.width() - 48.0,
+        body,
+        font(13.0, 400),
+        MUTED(),
+    );
+    let by = card.bottom() - 24.0 - 36.0;
+    let cancel = Rect::from_min_size(pos2(card.right() - 24.0 - 200.0, by), vec2(96.0, 36.0));
+    let accept = Rect::from_min_size(pos2(card.right() - 24.0 - 96.0, by), vec2(96.0, 36.0));
+    if secondary_button(ui, p, cancel, ui.scope_id().with("conf-no"), "Cancelar", true, "Voltar").clicked() {
+        return Some(false);
+    }
+    if primary_button(ui, p, accept, ui.scope_id().with("conf-yes"), ok, true, ok).clicked() {
+        return Some(true);
+    }
+    None
+}
+
+pub(crate) fn gradient_rect(p: &egui::Painter, r: Rect, radius: u8, from: Color32, to: Color32) {
+    let blend = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
+    let mid = Color32::from_rgba_premultiplied(
+        blend(from.r(), to.r()),
+        blend(from.g(), to.g()),
+        blend(from.b(), to.b()),
+        255,
+    );
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(r.left_top(), from);
+    mesh.colored_vertex(r.right_top(), mid);
+    mesh.colored_vertex(r.right_bottom(), to);
+    mesh.colored_vertex(r.left_bottom(), mid);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(2, 3, 0);
+    let shape = egui::Shape::mesh(mesh);
+    let clip = p.clip_rect();
+    p.with_clip_rect(clip.intersect(r)).add(shape);
+    let _ = radius;
+}
+
+pub(crate) fn text(p: &egui::Painter, pos: Pos2, s: &str, f: FontId, color: Color32) -> f32 {
+    let galley = p.layout_no_wrap(s.to_owned(), f, color);
+    let w = galley.size().x;
+    p.galley(pos, galley, color);
+    w
+}
+
+pub(crate) fn text_width_p(p: &egui::Painter, s: &str, f: FontId) -> f32 {
+    p.layout_no_wrap(s.to_owned(), f, Color32::WHITE).size().x
+}
+
+/// Texto com quebra de linha; devolve a altura ocupada.
+pub(crate) fn paragraph(p: &egui::Painter, pos: Pos2, width: f32, s: &str, f: FontId, color: Color32) -> f32 {
+    let galley = p.layout(s.to_owned(), f, color, width);
+    let h = galley.size().y;
+    p.galley(pos, galley, color);
+    h
+}
