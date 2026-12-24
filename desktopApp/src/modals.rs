@@ -1,5 +1,5 @@
 //! Modais do app: configurações (tema, presença, aviso do acervo, player, caminhos) e sobre
-//! (créditos e versão). Os campos que eles editam continuam em `settings.rs` e `main.rs`.
+//! (créditos e versão). O estado que eles editam mora em `SettingsState` (`settings.rs`).
 
 use super::*;
 
@@ -119,30 +119,6 @@ fn about_footer(p: &egui::Painter, card: Rect, y: f32) {
 }
 
 impl App {
-    fn select_theme(&mut self, ctx: &egui::Context, value: &str, origin: Pos2) {
-        if self.settings.theme == value {
-            return;
-        }
-        // O tema é imediato. Os demais campos do formulário ainda são rascunhos.
-        let mut saved = self.settings_backup.as_ref().unwrap_or(&self.settings).clone();
-        saved.theme = value.to_owned();
-        if let Err(error) = settings::save(&saved) {
-            self.settings_error = Some(error);
-            return;
-        }
-        self.settings_backup = Some(saved);
-        self.settings.theme = value.to_owned();
-        self.theme_transition.start(ctx, origin, theme::Mode::parse(value));
-    }
-
-    fn close_modal(&mut self) {
-        if let Some(backup) = self.settings_backup.take() {
-            self.settings = backup;
-        }
-        self.settings_error = None;
-        self.modal = None;
-    }
-
     /// Fundo escurecido, card, botão de fechar e o corpo do modal escolhido.
     pub(crate) fn other_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect, modal: Modal) {
         p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
@@ -151,7 +127,7 @@ impl App {
 
         let close_btn = Rect::from_min_size(pos2(card.right() - 48.0, card.top() + 16.0), vec2(32.0, 32.0));
         if icon_button(ui, p, close_btn, ui.scope_id().with("modal-close-x"), Icon::X, MUTED(), true, "Fechar").clicked() {
-            self.close_modal();
+            self.settings.cancel();
             return;
         }
 
@@ -173,17 +149,17 @@ impl App {
         y = self.settings_player(ui, p, card, y);
         let y = self.settings_paths(ui, p, card, y);
 
-        if let Some(err) = &self.settings_error {
+        if let Some(err) = &self.settings.error {
             text(p, pos2(card.left() + PAD, y), &truncate(err, 60), font(12.0, 400), DESTRUCTIVE());
         }
 
         let cancel_btn = Rect::from_min_size(pos2(card.right() - 236.0, card.bottom() - 56.0), vec2(100.0, 36.0));
         if secondary_button(ui, p, cancel_btn, ui.scope_id().with("settings-cancel"), "Cancelar", true, "Descartar").clicked() {
-            self.close_modal();
+            self.settings.cancel();
         }
         let save_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
         if primary_button(ui, p, save_btn, ui.scope_id().with("settings-save"), "Salvar", true, "Salvar preferências").clicked() {
-            self.save_settings(ui.ctx());
+            self.settings.save(ui.ctx());
         }
     }
 
@@ -191,7 +167,7 @@ impl App {
     fn settings_dest(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32) -> f32 {
         text(p, pos2(card.left() + PAD, y), "Destino dos downloads", font(13.0, 500), FOREGROUND());
         let r = Rect::from_min_size(pos2(card.left() + PAD, y + 22.0), vec2(card.width() - 48.0, FIELD_H));
-        field_box(ui, p, r, &mut self.settings.download_dir, 13.0, vec2(10.0, 7.0));
+        field_box(ui, p, r, &mut self.settings.current.download_dir, 13.0, vec2(10.0, 7.0));
         y + 74.0
     }
 
@@ -199,8 +175,8 @@ impl App {
     fn settings_limits(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32) -> f32 {
         let col_w = two_cols(card);
         for (i, (label, value, min)) in [
-            ("Threads por arquivo", &mut self.settings.threads, 1u32),
-            ("Downloads simultâneos", &mut self.settings.concurrency, 1u32),
+            ("Threads por arquivo", &mut self.settings.current.threads, 1u32),
+            ("Downloads simultâneos", &mut self.settings.current.concurrency, 1u32),
         ]
         .into_iter()
         .enumerate()
@@ -240,7 +216,7 @@ impl App {
         let pw = (card.width() - 48.0 + 10.0) / themes.len() as f32 - 10.0;
         for (i, (label, value)) in themes.into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (pw + 10.0), y + 22.0), vec2(pw, CHIP_H));
-            let active = self.settings.theme == value;
+            let active = self.settings.current.theme == value;
             let resp = ui.interact(r, ui.scope_id().with(("theme", value)), Sense::click());
             let rad = if theme::is_twice() { 17 } else { RADIUS_CONTROL };
             if active {
@@ -255,7 +231,7 @@ impl App {
             let tw = text_width_p(p, label, font(13.0, 500));
             text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
             if resp.clicked() {
-                self.select_theme(ui.ctx(), value, resp.interact_pointer_pos().unwrap_or(r.center()));
+                self.settings.select_theme(ui.ctx(), value, resp.interact_pointer_pos().unwrap_or(r.center()));
             }
         }
         y + 66.0
@@ -270,10 +246,10 @@ impl App {
             .enumerate()
         {
             let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (nw + 10.0), y + 22.0), vec2(nw, CHIP_H));
-            let active = self.settings.acervo_notice_period == value;
+            let active = self.settings.current.acervo_notice_period == value;
             let id = ui.scope_id().with(("acervo-notice", value));
             if chip(ui, p, r, id, label, active, 12.0).clicked() {
-                self.settings.acervo_notice_period = value.to_owned();
+                self.settings.current.acervo_notice_period = value.to_owned();
             }
         }
         y + 66.0
@@ -285,19 +261,19 @@ impl App {
         text(p, pos2(card.left() + PAD, y), "Discord Rich Presence", font(13.0, 500), FOREGROUND());
         for (i, (label, value)) in [("Ligado", true), ("Desligado", false)].into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (col_w + 12.0), y + 22.0), vec2(col_w, CHIP_H));
-            let active = self.settings.discord_presence == value;
+            let active = self.settings.current.discord_presence == value;
             let id = ui.scope_id().with(("discord-rpc", value));
             if chip(ui, p, r, id, label, active, 13.0).clicked() {
-                self.settings.discord_presence = value;
+                self.settings.current.discord_presence = value;
             }
         }
         // Com a marca do AniGUI ou só o que está tocando.
         for (i, (label, value)) in [("AniGUI", "app"), ("Genérico", "generico")].into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (col_w + 12.0), y + 60.0), vec2(col_w, CHIP_H));
-            let active = self.settings.discord_presence_style == value;
+            let active = self.settings.current.discord_presence_style == value;
             let id = ui.scope_id().with(("discord-style", value));
             if chip(ui, p, r, id, label, active, 13.0).clicked() {
-                self.settings.discord_presence_style = value.to_owned();
+                self.settings.current.discord_presence_style = value.to_owned();
             }
         }
         y + 106.0
@@ -312,10 +288,10 @@ impl App {
             .enumerate()
         {
             let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (pw + 10.0), y + 22.0), vec2(pw, CHIP_H));
-            let active = self.settings.player == value;
+            let active = self.settings.current.player == value;
             let id = ui.scope_id().with(("player", value));
             if chip(ui, p, r, id, label, active, 12.0).clicked() {
-                self.settings.player = value.to_owned();
+                self.settings.current.player = value.to_owned();
             }
         }
         y + 66.0
@@ -325,8 +301,8 @@ impl App {
     fn settings_paths(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32) -> f32 {
         let col_w = two_cols(card);
         for (i, (label, value)) in [
-            ("Executável do MPV (vazio = PATH)", &mut self.settings.mpv_path),
-            ("Executável do VLC (vazio = padrão)", &mut self.settings.vlc_path),
+            ("Executável do MPV (vazio = PATH)", &mut self.settings.current.mpv_path),
+            ("Executável do VLC (vazio = padrão)", &mut self.settings.current.vlc_path),
         ]
         .into_iter()
         .enumerate()
@@ -357,7 +333,7 @@ impl App {
 
         let ok_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
         if primary_button(ui, p, ok_btn, ui.scope_id().with("about-ok"), "Fechar", true, "Fechar").clicked() {
-            self.modal = None;
+            self.settings.modal = None;
         }
     }
 }

@@ -597,10 +597,10 @@ impl App {
             }
         }
         let slot =
-            if self.player.audio { &mut self.settings.volume_audio } else { &mut self.settings.volume_video };
+            if self.player.audio { &mut self.settings.current.volume_audio } else { &mut self.settings.current.volume_video };
         if *slot != value as u32 {
             *slot = value as u32;
-            let _ = settings::save(&self.settings);
+            let _ = settings::save(&self.settings.current);
         }
         self.player.volume_hint_at = now;
         self.player.controls_at = now;

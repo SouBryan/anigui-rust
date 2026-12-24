@@ -45,6 +45,7 @@ use catalog::CatalogState;
 use explorer::ExplorerState;
 use player::PlayerState;
 use reader::*;
+use settings::SettingsState;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
 };
@@ -173,7 +174,6 @@ struct App {
     /// Playlist aguardando confirmação de exclusão.
     pl_delete: Option<u64>,
     scan_rx: Option<Receiver<Msg>>,
-    modal: Option<Modal>,
     profile_menu: bool,
     profile_anchor: Option<Rect>,
     discord_name: Option<String>,
@@ -181,10 +181,8 @@ struct App {
     downloads: DownloadsState,
     queue_at: f64,
     avatar: Option<egui::TextureHandle>,
-    settings: settings::Settings,
-    settings_backup: Option<settings::Settings>,
-    theme_transition: theme_transition::Transition,
-    settings_error: Option<String>,
+    /// Preferências, o modal aberto (configurações/sobre) e a transição de tema.
+    settings: SettingsState,
     /// Player embutido: handle do mpv, o que está tocando e o que a interface mostra.
     player: PlayerState,
     /// Player externo (opção de configuração): o processo aberto por fora do app.
@@ -245,7 +243,6 @@ impl App {
             ctx_menu: None,
             pl_delete: None,
             scan_rx: None,
-            modal: None,
             profile_menu: false,
             profile_anchor: None,
             discord_name: None,
@@ -253,10 +250,7 @@ impl App {
             downloads: DownloadsState::new(demo, std::path::Path::new(&settings.download_dir)),
             queue_at: 0.0,
             avatar: None,
-            settings,
-            settings_backup: None,
-            theme_transition: Default::default(),
-            settings_error: None,
+            settings: SettingsState::new(settings),
             player: PlayerState::default(),
             external_proc: None,
             pending_play: None,
@@ -333,10 +327,10 @@ impl App {
                 app.explorer.scroll = 0.0;
             }
             Ok("settings") => {
-                app.settings_backup = Some(app.settings.clone());
-                app.modal = Some(Modal::Settings);
+                app.settings.backup = Some(app.settings.current.clone());
+                app.settings.modal = Some(Modal::Settings);
             }
-            Ok("about") => app.modal = Some(Modal::About),
+            Ok("about") => app.settings.modal = Some(Modal::About),
             _ => {}
         }
         // O histórico começa na tela que está na frente: com o catálogo como tela inicial, o
@@ -362,9 +356,9 @@ impl App {
     }
 
     fn start_download(&mut self, ctx: &egui::Context, remote: String, name: String, size: i64) {
-        let dir = std::path::PathBuf::from(&self.settings.download_dir);
+        let dir = std::path::PathBuf::from(&self.settings.current.download_dir);
         if let Err(e) = std::fs::create_dir_all(&dir) {
-            self.settings_error = Some(format!("destino inválido: {e}"));
+            self.settings.error = Some(format!("destino inválido: {e}"));
             return;
         }
         let added = {
@@ -378,7 +372,7 @@ impl App {
 
     /// Começa os jobs de cima para baixo, respeitando os downloads simultâneos.
     fn pump_queue(&mut self, ctx: &egui::Context) {
-        let limit = self.settings.concurrency.max(1) as usize;
+        let limit = self.settings.current.concurrency.max(1) as usize;
         let mut start = Vec::new();
         {
             let Ok(jobs) = self.downloads.jobs.lock() else { return };
@@ -419,7 +413,7 @@ impl App {
             }
             (job.remote.clone(), job.dest.clone(), job.cancel.clone(), job.pause.clone())
         };
-        let settings = self.settings.clone();
+        let settings = self.settings.current.clone();
         let gate = self.downloads.gate.clone();
         let jobs = self.downloads.jobs.clone();
         if let Ok(mut jobs) = jobs.lock() {
@@ -636,12 +630,12 @@ impl App {
 
     fn toggle_catalog(&mut self, ctx: &egui::Context) {
         self.catalog.catalog_mode = !self.catalog.catalog_mode;
-        self.settings.catalog = self.catalog.catalog_mode;
+        self.settings.current.catalog = self.catalog.catalog_mode;
         self.catalog.mangas_mode = false;
         self.catalog.search_page = false;
         self.active_playlist = None;
         self.explorer.scroll = 0.0;
-        let _ = settings::save(&self.settings);
+        let _ = settings::save(&self.settings.current);
         if self.catalog.catalog_mode {
             self.explorer.history.push(Spot::Catalog);
             self.catalog.load_catalog(ctx);
@@ -654,11 +648,11 @@ impl App {
     fn toggle_mangas(&mut self, ctx: &egui::Context) {
         self.catalog.mangas_mode = !self.catalog.mangas_mode;
         self.catalog.catalog_mode = false;
-        self.settings.catalog = false;
+        self.settings.current.catalog = false;
         self.catalog.search_page = false;
         self.active_playlist = None;
         self.explorer.scroll = 0.0;
-        let _ = settings::save(&self.settings);
+        let _ = settings::save(&self.settings.current);
         if self.catalog.mangas_mode {
             self.explorer.history.push(Spot::Mangas);
             self.catalog.load_mangas(ctx);
@@ -839,9 +833,9 @@ impl App {
 
     /// Cria a árvore local e enfileira os vídeos mapeados, na ordem da nuvem.
     fn queue_plan(&mut self, ctx: &egui::Context, name: String, dirs_only: bool, dirs: Vec<String>, files: Vec<(String, String, i64)>) {
-        let base = std::path::PathBuf::from(&self.settings.download_dir).join(safe_name(&name));
+        let base = std::path::PathBuf::from(&self.settings.current.download_dir).join(safe_name(&name));
         if let Err(e) = std::fs::create_dir_all(&base) {
-            self.settings_error = Some(format!("destino inválido: {e}"));
+            self.settings.error = Some(format!("destino inválido: {e}"));
             return;
         }
         for dir in &dirs {
@@ -1057,11 +1051,11 @@ impl App {
 
     /// Se a preferência for MPV/VLC externo, abre por lá e devolve `true`.
     fn external_play(&mut self, local: Option<&str>, remote: Option<&str>, title: &str) -> bool {
-        let Some(kind) = external::Kind::parse(&self.settings.player) else { return false };
+        let Some(kind) = external::Kind::parse(&self.settings.current.player) else { return false };
         let cookie = self.session.as_ref().and_then(|s| auth::cookie_from_session(s).ok());
         let configured = match kind {
-            external::Kind::Mpv => self.settings.mpv_path.clone(),
-            external::Kind::Vlc => self.settings.vlc_path.clone(),
+            external::Kind::Mpv => self.settings.current.mpv_path.clone(),
+            external::Kind::Vlc => self.settings.current.vlc_path.clone(),
         };
         let res = if local.is_none() && remote.is_some() && self.queue.len() > 1 {
             if let Some(cookie) = cookie.as_deref() {
@@ -1118,25 +1112,6 @@ impl App {
 
 
 
-    fn save_settings(&mut self, ctx: &egui::Context) {
-        let clamped = self.settings.clone().clamped();
-        if let Err(e) = std::fs::create_dir_all(&clamped.download_dir) {
-            self.settings_error = Some(format!("destino inválido: {e}"));
-            return;
-        }
-        match settings::save(&clamped) {
-            Ok(()) => {
-                theme::set_mode(theme::Mode::parse(&clamped.theme));
-                ctx.set_visuals(theme::visuals());
-                self.settings = clamped;
-                self.settings_backup = None;
-                self.settings_error = None;
-                self.modal = None;
-            }
-            Err(e) => self.settings_error = Some(e),
-        }
-    }
-
     fn logout(&mut self) {
         vault::clear();
         self.session = None;
@@ -1152,7 +1127,7 @@ impl App {
         self.profile_menu = false;
         self.discord_name = None;
         self.phase = Phase::LoggedOut;
-        self.modal = None;
+        self.settings.modal = None;
     }
 
     fn go(&mut self, ctx: &egui::Context, path: String) {
@@ -1561,7 +1536,7 @@ impl App {
         // Leitor de mangá: teclado. Setas/PageUp/PageDown respeitam o modo de leitura; espaço
         // avança, Home/End vão às pontas, F alterna o encaixe, +/- o zoom e 0 volta a 100%.
         if self.reader.current.is_some() {
-            let mode = ReaderMode::of(&self.settings);
+            let mode = ReaderMode::of(&self.settings.current);
             let (esc, zoom_in, zoom_out, reset, fit, nav) = ui.input(|i| {
                 let nav = [
                     egui::Key::ArrowLeft,
@@ -1622,7 +1597,7 @@ impl App {
         // Player aberto também é overlay: sem isto, clicar fora do card navega por acidente.
         let player_open = self.player.mpv.is_some() && !self.player.hidden;
         let has_overlay = self.show_connect_modal()
-            || self.modal.is_some()
+            || self.settings.modal.is_some()
             || self.downloads.confirm.is_some()
             || self.pl_delete.is_some()
             || player_open
@@ -1667,7 +1642,7 @@ impl App {
 
         if self.show_connect_modal() {
             self.connect_modal(ui, &painter, full);
-        } else if let Some(modal) = self.modal {
+        } else if let Some(modal) = self.settings.modal {
             self.other_modal(ui, &painter, full, modal);
         }
         self.player_overlay(ui, &painter, full);
@@ -1692,13 +1667,13 @@ impl App {
     /// do acervo, que volta a cada período configurado.
     fn notices(&mut self, ui: &mut egui::Ui, p: &egui::Painter, panel: Rect) {
         let mut top = notice_top(panel);
-        if !self.settings.star_notice_hidden {
+        if !self.settings.current.star_notice_hidden {
             self.star_notice(ui, p, notice_rect(panel, top, STAR_NOTICE_H));
             top += STAR_NOTICE_H + NOTICE_GAP;
         }
         let due = acervo_notice_due(
-            self.settings.acervo_notice_last,
-            &self.settings.acervo_notice_period,
+            self.settings.current.acervo_notice_last,
+            &self.settings.current.acervo_notice_period,
             cache::now(),
         );
         if due {
@@ -1745,8 +1720,8 @@ impl App {
             self.player.error = Some(format!("abrir o GitHub: {e}"));
         }
         if closed || starred {
-            self.settings.star_notice_hidden = true;
-            let _ = settings::save(&self.settings);
+            self.settings.current.star_notice_hidden = true;
+            let _ = settings::save(&self.settings.current);
         }
     }
 
@@ -1779,8 +1754,8 @@ impl App {
             if let Err(e) = auth::open_url(config::site_url()) {
                 self.player.error = Some(format!("abrir o acervo: {e}"));
             }
-            self.settings.acervo_notice_last = cache::now();
-            let _ = settings::save(&self.settings);
+            self.settings.current.acervo_notice_last = cache::now();
+            let _ = settings::save(&self.settings.current);
         }
     }
 
@@ -1831,7 +1806,7 @@ impl App {
             }
             let color = if *danger {
                 if resp.hovered() { DESTRUCTIVE() } else { PRIMARY() }
-            } else if *label == "Sobre" && self.modal == Some(Modal::About) {
+            } else if *label == "Sobre" && self.settings.modal == Some(Modal::About) {
                 PRIMARY()
             } else {
                 FOREGROUND()
@@ -1858,11 +1833,11 @@ impl App {
 
         match action {
             Some(0) => {
-                self.settings_backup = Some(self.settings.clone());
-                self.settings_error = None;
-                self.modal = Some(Modal::Settings);
+                self.settings.backup = Some(self.settings.current.clone());
+                self.settings.error = None;
+                self.settings.modal = Some(Modal::Settings);
             }
-            Some(1) => self.modal = Some(Modal::About),
+            Some(1) => self.settings.modal = Some(Modal::About),
             Some(2) => self.logout(),
             _ => {}
         }
@@ -2196,8 +2171,8 @@ impl App {
             failed: std::collections::HashSet::new(),
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
-            fit_width: self.settings.reader_fit_width,
-            mode: ReaderMode::of(&self.settings),
+            fit_width: self.settings.current.reader_fit_width,
+            mode: ReaderMode::of(&self.settings.current),
             webtoon_scroll: 0.0,
             webtoon_step: 0.0,
             webtoon_anchor: None,
@@ -2263,8 +2238,8 @@ impl App {
             failed: std::collections::HashSet::new(),
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
-            fit_width: self.settings.reader_fit_width,
-            mode: ReaderMode::of(&self.settings),
+            fit_width: self.settings.current.reader_fit_width,
+            mode: ReaderMode::of(&self.settings.current),
             webtoon_scroll: 0.0,
             webtoon_step: 0.0,
             webtoon_anchor: None,
@@ -2323,8 +2298,8 @@ impl App {
     }
 
     fn update_presence(&mut self) {
-        self.presence.set_generic(self.settings.discord_presence_style == "generico");
-        if !self.settings.discord_presence {
+        self.presence.set_generic(self.settings.current.discord_presence_style == "generico");
+        if !self.settings.current.discord_presence {
             self.presence.update(presence::State::Disabled);
             return;
         }
@@ -2500,8 +2475,8 @@ impl App {
             }
             None => return,
         };
-        self.settings.reader_fit_width = fit;
-        let _ = settings::save(&self.settings);
+        self.settings.current.reader_fit_width = fit;
+        let _ = settings::save(&self.settings.current);
     }
 
     /// Id no MyAnimeList da série que está aberta no leitor, achada pela pasta do arquivo.
@@ -2511,9 +2486,9 @@ impl App {
     }
 
     fn reader_cycle_mode(&mut self) {
-        let mode = ReaderMode::of(&self.settings).next();
-        self.settings.reader_mode = mode.as_str().to_owned();
-        let _ = settings::save(&self.settings);
+        let mode = ReaderMode::of(&self.settings.current).next();
+        self.settings.current.reader_mode = mode.as_str().to_owned();
+        let _ = settings::save(&self.settings.current);
         let Some(reader) = &mut self.reader.current else { return };
         reader.mode = mode;
         reader.pan = egui::Vec2::ZERO;
@@ -2753,8 +2728,8 @@ impl App {
         if let Some(target) = navigate {
             self.catalog.catalog_mode = false;
             self.catalog.mangas_mode = false;
-            self.settings.catalog = false;
-            let _ = settings::save(&self.settings);
+            self.settings.current.catalog = false;
+            let _ = settings::save(&self.settings.current);
             self.go(ui.ctx(), target);
         }
     }
@@ -2904,9 +2879,9 @@ impl App {
     /// Volume salvo do tipo atual: vídeo e áudio têm valores próprios, ambos começam em 70%.
     fn saved_player_volume(&self) -> u32 {
         if self.player.audio {
-            self.settings.volume_audio
+            self.settings.current.volume_audio
         } else {
-            self.settings.volume_video
+            self.settings.current.volume_video
         }
     }
 
@@ -4029,12 +4004,12 @@ impl eframe::App for App {
             self.run_search(ui.ctx());
         }
 
-        self.theme_transition.update(ui.ctx(), now);
+        self.settings.transition.update(ui.ctx(), now);
         self.canvas(ui);
-        if matches!(self.modal, Some(Modal::Settings)) {
-            self.theme_transition.paint(ui, now);
+        if matches!(self.settings.modal, Some(Modal::Settings)) {
+            self.settings.transition.paint(ui, now);
         } else {
-            self.theme_transition.finish(ui.ctx());
+            self.settings.transition.finish(ui.ctx());
         }
 
         if let Some(left) = self.frames_left.as_mut() {
