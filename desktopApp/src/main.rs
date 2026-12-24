@@ -4342,6 +4342,11 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Captura: sem ponteiro. Hover e tooltip dependem de onde o mouse do sistema está, e sem isto
+        // duas capturas da mesma build saem diferentes só porque o mouse mudou de lugar.
+        if self.frames_left.is_some() {
+            ui.ctx().input_mut(|i| i.pointer = egui::PointerState::default());
+        }
         self.poll(ui.ctx());
         self.poll_catalog(ui.ctx());
         self.poll_mangas(ui.ctx());
@@ -4397,6 +4402,8 @@ impl eframe::App for App {
                 && let Ok(p) = jogador.lock()
             {
                 p.seek_exact(secs);
+                // Congela no instante: com o vídeo correndo, o quadro da captura anda junto.
+                p.set_pause(true);
             }
             if *left == shot_at && !self.screenshot_sent {
                 self.screenshot_sent = true;
