@@ -710,4 +710,73 @@ mod tests {
             ("Abara".to_owned(), "Vol 01.cbz · Abrindo...".to_owned())
         );
     }
+    #[test]
+    fn o_nome_do_arquivo_vira_titulo_sem_o_ruido_do_pack() {
+        assert_eq!(
+            strip_brackets_and_ext("[Anipakku] Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL].mkv"),
+            " Bocchi the Rock - 01 "
+        );
+        assert_eq!(
+            clean_media_title("[Anipakku] Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL].mkv"),
+            "Bocchi the Rock - 01"
+        );
+        // Sem extensão conhecida o nome fica inteiro, e o parêntese de dublagem sai.
+        assert_eq!(clean_media_title("Naruto (Dublado)"), "Naruto");
+    }
+
+    #[test]
+    fn token_tecnico_do_pack_nao_entra_no_titulo() {
+        for tech in ["1080p", "x265", "BD", "DUAL", "1920x1080", "10bit"] {
+            assert!(is_tech_token(tech), "{tech} é ruído de release");
+        }
+        for nome in ["Bocchi", "Rock", "01", "Temporada"] {
+            assert!(!is_tech_token(nome), "{nome} faz parte do nome");
+        }
+    }
+
+    #[test]
+    fn numero_de_episodio_sai_com_dois_digitos_ate_dez() {
+        assert_eq!(format_episode_num("1"), "Episódio 01");
+        assert_eq!(format_episode_num("9"), "Episódio 09");
+        assert_eq!(format_episode_num("10"), "Episódio 10");
+        assert_eq!(format_episode_num("104"), "Episódio 104");
+        assert_eq!(format_episode_num("????"), "Episódio 00", "lixo não derruba a formatação");
+    }
+
+    #[test]
+    fn subpasta_entra_antes_do_episodio_com_separador() {
+        assert_eq!(with_subfolder("", Some("Episódio 01".to_owned())).as_deref(), Some("Episódio 01"));
+        assert_eq!(with_subfolder("", None), None);
+        assert_eq!(
+            with_subfolder("Temporada 2", Some("Episódio 01".to_owned())).as_deref(),
+            Some("Temporada 2 · Episódio 01")
+        );
+        assert_eq!(with_subfolder("Extras", None).as_deref(), Some("Extras"));
+    }
+
+    #[test]
+    fn o_cartao_usa_o_titulo_do_catalogo_e_cai_no_nome_da_pasta() {
+        let completo = crate::catalog::Entry {
+            title: "  Futari wa Precure ".into(),
+            name: "Futari wa Pretty Cure".into(),
+            image: " https://cdn/1.jpg ".into(),
+            mal_id: Some(1519),
+            ..Default::default()
+        };
+        let info = info_from_entry(&completo, Some("Episódio 01".to_owned()));
+        assert_eq!(info.title, "Futari wa Precure", "o título do catálogo ganha do nome da pasta");
+        assert_eq!(info.cover.as_deref(), Some("https://cdn/1.jpg"));
+        assert_eq!(info.mal_id, Some(1519));
+
+        let sem_titulo = crate::catalog::Entry {
+            title: "   ".into(),
+            name: "Pasta Sem Catalogo".into(),
+            image: String::new(),
+            ..Default::default()
+        };
+        let info = info_from_entry(&sem_titulo, None);
+        assert_eq!(info.title, "Pasta Sem Catalogo", "sem título, vale o nome da pasta");
+        assert!(info.cover.is_none(), "imagem vazia não vira capa");
+        assert!(info.mal_id.is_none());
+    }
 }
