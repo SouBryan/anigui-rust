@@ -438,4 +438,12 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         assert!(page(&dir.join("nada.pdf"), "x").unwrap_err().contains("formato não suportado"));
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn pagina_e_imagem_e_nunca_a_pasta_de_metadados_do_macos() {
+        assert!(is_page_name("001.jpg"));
+        assert!(is_page_name("capa.PNG"), "extensão em maiúscula também é página");
+        assert!(!is_page_name("__MACOSX/001.jpg"), "a pasta de metadados não vira página");
+        assert!(!is_page_name("volume.cbz"), "contêiner de capítulos não é página");
+        assert!(!is_page_name("leia-me.txt"));
+    }
 }
