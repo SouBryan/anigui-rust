@@ -44,6 +44,7 @@ use downloads::*;
 use catalog::CatalogState;
 use explorer::ExplorerState;
 use player::PlayerState;
+use playlist::PlaylistsState;
 use reader::*;
 use settings::SettingsState;
 use eframe::egui::{
@@ -144,20 +145,8 @@ struct App {
     catalog: CatalogState,
     favorites: Vec<String>,
     favorites_open: bool,
-    playlists: playlist::Store,
-    active_playlist: Option<u64>,
-    /// Destino dos botões de adicionar; é o último escolhido no menu.
-    pl_target: Option<u64>,
-    pl_picker: bool,
-    pl_picker_anchor: Option<Rect>,
-    pl_pending: Vec<playlist::Item>,
-    pl_rename: Option<String>,
-    pl_rename_fresh: bool,
-    pl_cover_picker: bool,
-    pl_cover_anchor: Option<Rect>,
-    /// Capa local em uso: nome do arquivo em `covers/` e a textura já carregada.
-    pl_custom: Option<(String, Option<egui::TextureHandle>)>,
-    pl_cover_error: Option<String>,
+    /// Playlists salvas, a aberta e os seletores de adicionar e de capa.
+    playlists: PlaylistsState,
     twice_logo: Option<egui::TextureHandle>,
     queue: Vec<playlist::Item>,
     queue_pos: usize,
@@ -222,18 +211,7 @@ impl App {
             catalog: CatalogState::new(demo, catalog_mode),
             favorites: if demo { vec!["Animes".to_owned()] } else { load_favorites() },
             favorites_open: true,
-            playlists: playlist::load(),
-            active_playlist: None,
-            pl_target: None,
-            pl_picker: false,
-            pl_picker_anchor: None,
-            pl_pending: Vec::new(),
-            pl_rename: None,
-            pl_rename_fresh: false,
-            pl_cover_picker: false,
-            pl_cover_anchor: None,
-            pl_custom: None,
-            pl_cover_error: None,
+            playlists: PlaylistsState::new(),
             twice_logo: None,
             queue: Vec::new(),
             queue_pos: 0,
@@ -305,13 +283,13 @@ impl App {
             Ok("list") => app.explorer.view = View::List,
             Ok("catalog") => {
                 app.catalog.catalog_mode = true;
-                app.active_playlist = None;
+                app.playlists.active = None;
                 app.catalog.load_catalog(&cc.egui_ctx);
             }
             Ok("mangas") => {
                 app.catalog.mangas_mode = true;
                 app.catalog.catalog_mode = false;
-                app.active_playlist = None;
+                app.playlists.active = None;
                 if let Ok(q) = std::env::var("ANIGUI_SHOT_QUERY") {
                     app.catalog.query = q;
                 }
@@ -319,7 +297,7 @@ impl App {
             }
             Ok("playlist") => {
                 app.catalog.catalog_mode = false;
-                app.active_playlist = app.playlists.playlists.first().map(|p| p.id);
+                app.playlists.active = app.playlists.store.playlists.first().map(|p| p.id);
             }
             Ok("search") => {
                 app.catalog.query = std::env::var("ANIGUI_SHOT_QUERY").unwrap_or_else(|_| "re:zero".to_owned());
@@ -335,7 +313,7 @@ impl App {
         }
         // O histórico começa na tela que está na frente: com o catálogo como tela inicial, o
         // primeiro "Voltar" de uma pasta tem que cair no catálogo, não no Acervo.
-        app.explorer.history = History::new(match app.active_playlist {
+        app.explorer.history = History::new(match app.playlists.active {
             Some(id) => Spot::Playlist(id),
             None if app.catalog.search_page => Spot::Search(app.catalog.query.trim().to_owned()),
             None if app.catalog.catalog_mode => Spot::Catalog,
@@ -570,7 +548,7 @@ impl App {
             return;
         }
         self.catalog.search_page = true;
-        self.active_playlist = None;
+        self.playlists.active = None;
         self.catalog.catalog_mode = false;
         self.catalog.mangas_mode = false;
         self.explorer.scroll = 0.0;
@@ -581,22 +559,12 @@ impl App {
         }
     }
 
-    /// Capa local da playlist: lê `covers/<nome>` uma vez e guarda a textura.
-    fn ensure_pl_cover(&mut self, ctx: &egui::Context, name: &str) {
-        if self.pl_custom.as_ref().is_some_and(|(k, _)| k == name) {
-            return;
-        }
-        let file = vault::data_dir().join("covers").join(name);
-        let tex = std::fs::read(&file).ok().and_then(|b| decode_tex(ctx, &b, &format!("pl-{name}")));
-        self.pl_custom = Some((name.to_owned(), tex));
-    }
-
     fn set_cover(&mut self, id: u64, spec: Option<String>) {
-        if let Some(pl) = self.playlists.get_mut(id) {
+        if let Some(pl) = self.playlists.store.get_mut(id) {
             pl.cover = spec;
         }
-        self.pl_custom = None;
-        self.save_playlists();
+        self.playlists.custom = None;
+        self.playlists.save();
     }
 
     /// Copia uma imagem escolhida no disco para `covers/playlist-<id>.png` (reencodada, tamanho de capa).
@@ -605,14 +573,14 @@ impl App {
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
             Err(e) => {
-                self.pl_cover_error = Some(format!("não abriu a imagem: {e}"));
+                self.playlists.cover_error = Some(format!("não abriu a imagem: {e}"));
                 return;
             }
         };
         let img = match image::load_from_memory(&bytes) {
             Ok(i) => i,
             Err(_) => {
-                self.pl_cover_error = Some("formato não suportado, use PNG ou JPG".to_owned());
+                self.playlists.cover_error = Some("formato não suportado, use PNG ou JPG".to_owned());
                 return;
             }
         };
@@ -620,12 +588,12 @@ impl App {
         let _ = std::fs::create_dir_all(&dir);
         let name = format!("playlist-{id}.png");
         if let Err(e) = img.thumbnail(720, 1080).save(dir.join(&name)) {
-            self.pl_cover_error = Some(format!("gravar capa: {e}"));
+            self.playlists.cover_error = Some(format!("gravar capa: {e}"));
             return;
         }
-        self.pl_cover_error = None;
+        self.playlists.cover_error = None;
         self.set_cover(id, Some(format!("file:{name}")));
-        self.pl_cover_picker = false;
+        self.playlists.cover_picker = false;
     }
 
     fn toggle_catalog(&mut self, ctx: &egui::Context) {
@@ -633,7 +601,7 @@ impl App {
         self.settings.current.catalog = self.catalog.catalog_mode;
         self.catalog.mangas_mode = false;
         self.catalog.search_page = false;
-        self.active_playlist = None;
+        self.playlists.active = None;
         self.explorer.scroll = 0.0;
         let _ = settings::save(&self.settings.current);
         if self.catalog.catalog_mode {
@@ -650,7 +618,7 @@ impl App {
         self.catalog.catalog_mode = false;
         self.settings.current.catalog = false;
         self.catalog.search_page = false;
-        self.active_playlist = None;
+        self.playlists.active = None;
         self.explorer.scroll = 0.0;
         let _ = settings::save(&self.settings.current);
         if self.catalog.mangas_mode {
@@ -937,7 +905,7 @@ impl App {
             return;
         }
         let Some(id) = self.pl_delete else { return };
-        let Some(pl) = self.playlists.get(id) else {
+        let Some(pl) = self.playlists.store.get(id) else {
             self.pl_delete = None;
             return;
         };
@@ -949,22 +917,14 @@ impl App {
         if let Some(ok) = confirm_card(ui, p, full, "Excluir a playlist?", &body, "Excluir") {
             self.pl_delete = None;
             if ok {
-                self.playlists.remove(id);
-                if self.active_playlist == Some(id) {
-                    self.active_playlist = None;
+                self.playlists.store.remove(id);
+                if self.playlists.active == Some(id) {
+                    self.playlists.active = None;
                 }
-                if self.pl_target == Some(id) {
-                    self.pl_target = None;
+                if self.playlists.target == Some(id) {
+                    self.playlists.target = None;
                 }
-                self.save_playlists();
-            }
-        }
-    }
-
-    fn save_playlists(&mut self) {
-        if let Err(e) = playlist::save(&self.playlists) {
-            if cfg!(debug_assertions) {
-                eprintln!("playlist: {e}");
+                self.playlists.save();
             }
         }
     }
@@ -980,21 +940,21 @@ impl App {
         if items.is_empty() {
             return;
         }
-        if self.pl_target.and_then(|id| self.playlists.get(id)).is_none() && self.playlists.playlists.len() == 1 {
-            self.pl_target = Some(self.playlists.playlists[0].id);
+        if self.playlists.target.and_then(|id| self.playlists.store.get(id)).is_none() && self.playlists.store.playlists.len() == 1 {
+            self.playlists.target = Some(self.playlists.store.playlists[0].id);
         }
-        if let Some(id) = self.pl_target {
-            if self.playlists.add(id, items) > 0 {
-                self.save_playlists();
+        if let Some(id) = self.playlists.target {
+            if self.playlists.store.add(id, items) > 0 {
+                self.playlists.save();
             }
             return;
         }
-        self.pl_pending = items;
-        self.pl_picker = true;
+        self.playlists.pending = items;
+        self.playlists.picker = true;
     }
 
     fn play_playlist(&mut self, ctx: &egui::Context, id: u64, start: usize, shuffle: bool) {
-        let Some(pl) = self.playlists.get(id).cloned() else { return };
+        let Some(pl) = self.playlists.store.get(id).cloned() else { return };
         if pl.items.is_empty() {
             return;
         }
@@ -1141,7 +1101,7 @@ impl App {
     fn show_spot(&mut self, ctx: &egui::Context, spot: Spot) -> bool {
         match spot {
             Spot::Folder(path) => {
-                self.active_playlist = None;
+                self.playlists.active = None;
                 self.catalog.search_page = false;
                 self.catalog.catalog_mode = false;
                 self.catalog.mangas_mode = false;
@@ -1153,12 +1113,12 @@ impl App {
                 true
             }
             Spot::Playlist(id) => {
-                if self.playlists.get(id).is_none() {
+                if self.playlists.store.get(id).is_none() {
                     return false;
                 }
-                self.active_playlist = Some(id);
-                self.pl_target = Some(id);
-                self.pl_picker = false;
+                self.playlists.active = Some(id);
+                self.playlists.target = Some(id);
+                self.playlists.picker = false;
                 self.catalog.catalog_mode = false;
                 self.catalog.mangas_mode = false;
                 self.catalog.search_page = false;
@@ -1169,7 +1129,7 @@ impl App {
                 self.catalog.catalog_mode = true;
                 self.catalog.mangas_mode = false;
                 self.catalog.search_page = false;
-                self.active_playlist = None;
+                self.playlists.active = None;
                 self.explorer.scroll = 0.0;
                 self.catalog.load_catalog(ctx);
                 true
@@ -1178,7 +1138,7 @@ impl App {
                 self.catalog.mangas_mode = true;
                 self.catalog.catalog_mode = false;
                 self.catalog.search_page = false;
-                self.active_playlist = None;
+                self.playlists.active = None;
                 self.explorer.scroll = 0.0;
                 self.catalog.load_mangas(ctx);
                 true
@@ -1192,7 +1152,7 @@ impl App {
                 self.catalog.search = None;
                 self.catalog.hits.clear();
                 self.catalog.search_page = true;
-                self.active_playlist = None;
+                self.playlists.active = None;
                 self.catalog.catalog_mode = false;
                 self.catalog.mangas_mode = false;
                 self.explorer.scroll = 0.0;
@@ -1871,7 +1831,7 @@ impl App {
             _ => {}
         }
 
-        if self.active_playlist.is_some() {
+        if self.playlists.active.is_some() {
             self.playlist_view(ui, p, inner);
             self.pl_cover_picker_ui(ui, p);
             self.explorer_scrollbar(ui, p, inner);
@@ -2357,7 +2317,7 @@ impl App {
                 link: info.mal_id.map(|id| mal_url(false, id)),
             }
         } else {
-            let area = if self.active_playlist.is_some() {
+            let area = if self.playlists.active.is_some() {
                 presence::IdleArea::Playlist
             } else if self.catalog.search_page {
                 presence::IdleArea::Busca
@@ -2738,8 +2698,8 @@ impl App {
         p.rect_filled(rect, CornerRadius { nw: 0, ne: 0, sw: RADIUS_CARD, se: RADIUS_CARD }, SECONDARY_HALF());
         p.hline(rect.left()..=rect.right(), rect.top(), Stroke::new(1.0, BORDER_HALF()));
 
-        if let Some(id) = self.active_playlist {
-            if let Some(pl) = self.playlists.get(id) {
+        if let Some(id) = self.playlists.active {
+            if let Some(pl) = self.playlists.store.get(id) {
                 let cy = rect.center().y;
                 let mut x = rect.left() + 14.0;
                 x += draw_badge(p, pos2(x, cy - 15.0), &pl.items.len().to_string(), "episódios", Icon::Play) + 10.0;
@@ -2796,7 +2756,7 @@ impl App {
         )
         .clicked()
         {
-            self.pl_picker_anchor = Some(folder_btn);
+            self.playlists.picker_anchor = Some(folder_btn);
             self.add_to_playlist(folder_items.clone());
         }
         if self.explorer.selected.is_empty() && !folder_items.is_empty() {
@@ -2856,7 +2816,7 @@ impl App {
             )
             .clicked()
             {
-                self.pl_picker_anchor = Some(add_rect);
+                self.playlists.picker_anchor = Some(add_rect);
                 self.add_to_playlist(items);
             }
 

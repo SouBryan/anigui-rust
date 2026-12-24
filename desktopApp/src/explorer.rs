@@ -113,7 +113,7 @@ impl App {
         // Reserve a borda antes de pintar os fundos e registrar os cliques dos filhos.
         let rect = rect.shrink(if theme::is_twice() { 2.0 } else { 1.0 });
         let header_h = if rect.width() < 910.0 { 100.0 } else { 60.0 };
-        let stacked = self.active_playlist.is_none()
+        let stacked = self.playlists.active.is_none()
             && rect.width() < if self.explorer.selected.is_empty() { 820.0 } else { 1080.0 };
         let footer_h = if stacked { 84.0 } else { 44.0 };
         let header_rect = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
