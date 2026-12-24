@@ -4,6 +4,15 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 versionamento semântico a partir da 0.3.0. O texto publicado de cada release fica em
 [Releases](https://github.com/SouBryan/anigui-rust/releases).
 
+## [Não lançado]
+
+### Corrigido
+
+- **Cancelar nas configurações agora desfaz a troca de tema**: o seletor gravava o tema no disco no
+  próprio clique e o **Cancelar** só voltava os outros campos, então sair sem salvar deixava o tema
+  novo, na tela e no arquivo. Agora a troca só aplica na hora, quem grava é o **Salvar**, e o
+  cancelar devolve o modo e as cores do que estava salvo.
+
 ## [0.7.1] — 2026-12-23
 
 ### Adicionado
