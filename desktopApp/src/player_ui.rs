@@ -8,22 +8,22 @@ impl App {
     /// conhecido: com 16:9 de início, e depois o do vídeo que estava tocando.
     fn player_aspect(&mut self, player: &player::SharedPlayer) -> f64 {
         if let Some(lido) = player.lock().ok().and_then(|pl| pl.video_aspect()) {
-            self.player_video_aspect = lido;
+            self.player.video_aspect = lido;
         }
-        self.player_video_aspect
+        self.player.video_aspect
     }
 
     /// Player embutido no desenho do player da Crunchyroll: o vídeo ocupa o card e a barra de
     /// controles fica **por cima** dele, com gradiente preto embaixo, transporte em ícones e a
     /// linha do tempo na cor do app (medidas tiradas do player de referência a 1889x816).
     pub(crate) fn player_overlay(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        let Some(player) = self.player.clone() else { return };
-        if self.player_hidden || self.show_connect_modal() {
+        let Some(player) = self.player.mpv.clone() else { return };
+        if self.player.hidden || self.show_connect_modal() {
             return;
         }
         let now = ui.input(|i| i.time);
         self.player_track_idle(ui, now);
-        let fullscreen = self.player_fullscreen;
+        let fullscreen = self.player.fullscreen;
         let controls_visible = self.player_controls_visible(ui, now);
 
         if !ui.ctx().egui_wants_keyboard_input() {
@@ -44,7 +44,7 @@ impl App {
         let bars = player_bar_geom(video);
 
         // O fundo entra antes do vídeo e dos botões, então clique neles não conta como clique nele.
-        if !fullscreen && self.player_backdrop_closes(ui, full, card, &player) {
+        if !fullscreen && self.player_backdrop_closes(ui, full, card) {
             return;
         }
         self.player_video_clicks(ui, &player, video, bars, fullscreen, now);
@@ -58,15 +58,15 @@ impl App {
             self.player_top_info(ui, p, video, &err);
             self.player_bar_draw(ui, p, &player, bars, pos, dur, cache);
             self.player_transport(ui, p, &player, video, bars, paused, muted, volume, now);
-            if self.player_view_buttons(ui, p, &player, bars, fullscreen) {
+            if self.player_view_buttons(ui, p, bars, fullscreen) {
                 return;
             }
             self.player_skip_chapter(ui, p, &player, bars, dur, pos, now);
-            if let Some(kind) = self.track_menu.clone() {
+            if let Some(kind) = self.player.track_menu.clone() {
                 self.player_menu_ui(ui, p, &player, &kind, player_gear_rect(bars), video);
             }
         } else if fullscreen && ui.input(|i| i.pointer.any_click()) {
-            self.player_controls_at = now;
+            self.player.controls_at = now;
         }
 
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
@@ -76,19 +76,19 @@ impl App {
     /// segundos até esconder os controles.
     fn player_track_idle(&mut self, ui: &mut egui::Ui, now: f64) {
         if ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) || ui.input(|i| i.pointer.any_down()) {
-            self.player_controls_at = now;
+            self.player.controls_at = now;
         }
-        if !self.player_fullscreen {
-            self.player_controls_at = now;
+        if !self.player.fullscreen {
+            self.player.controls_at = now;
         }
     }
 
     /// Controles e cursor aparecem com o mouse mexendo ou com o menu de trilhas aberto.
     fn player_controls_visible(&mut self, ui: &mut egui::Ui, now: f64) -> bool {
-        let fullscreen = self.player_fullscreen;
+        let fullscreen = self.player.fullscreen;
         // Em tela cheia, três segundos com o mouse parado escondem controles e cursor.
         let controls_visible =
-            !fullscreen || now - self.player_controls_at < 3.0 || self.track_menu.is_some();
+            !fullscreen || now - self.player.controls_at < 3.0 || self.player.track_menu.is_some();
         if fullscreen && !controls_visible {
             ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         }
@@ -123,10 +123,10 @@ impl App {
             }
         }
         if f {
-            self.set_player_fullscreen(ui.ctx(), !fullscreen);
+            self.player.set_fullscreen(ui.ctx(), !fullscreen);
         }
         if esc && fullscreen {
-            self.set_player_fullscreen(ui.ctx(), false);
+            self.player.set_fullscreen(ui.ctx(), false);
         }
         // Volume pelas setas: toque = 5%; segurando mais de 1 s, 10% a cada 0,25 s.
         let (up_pressed, down_pressed, up_held, down_held) = ui.input(|i| {
@@ -138,12 +138,12 @@ impl App {
             )
         });
         let dir = if up_pressed { 1.0 } else if down_pressed { -1.0 } else { 0.0 };
-        let held = if self.player_vol_keys.dir > 0.0 { up_held } else { down_held };
+        let held = if self.player.vol_keys.dir > 0.0 { up_held } else { down_held };
         let current = player.lock().map(|p| p.volume()).unwrap_or(70.0);
-        if let Some(v) = self.player_vol_keys.step(dir, held, now, current) {
+        if let Some(v) = self.player.vol_keys.step(dir, held, now, current) {
             self.apply_player_volume(&player, v, now);
         }
-        if self.player_vol_keys.pressed_at > 0.0 {
+        if self.player.vol_keys.pressed_at > 0.0 {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
     }
@@ -154,14 +154,13 @@ impl App {
         ui: &mut egui::Ui,
         full: Rect,
         card: Rect,
-        player: &player::SharedPlayer,
     ) -> bool {
         let backdrop = ui.interact(full, ui.scope_id().with("player-backdrop"), Sense::click());
         let outside = ui
             .input(|i| i.pointer.interact_pos())
             .is_some_and(|pos| !card.contains(pos));
         if backdrop.clicked() && outside {
-            self.close_player(ui.ctx(), &player);
+            self.player.close(ui.ctx());
             return true;
         }
 
@@ -183,12 +182,12 @@ impl App {
             .input(|i| i.pointer.interact_pos())
             .is_some_and(|pos| bars.bar.contains(pos));
         if !on_bar && video_resp.double_clicked() {
-            self.set_player_fullscreen(ui.ctx(), !fullscreen);
+            self.player.set_fullscreen(ui.ctx(), !fullscreen);
         } else if !on_bar && video_resp.clicked() {
             if let Ok(pl) = player.lock() {
                 pl.toggle_pause();
             }
-            self.player_controls_at = now;
+            self.player.controls_at = now;
         }
 
     }
@@ -203,8 +202,8 @@ impl App {
         // Legendas: o mpv desenha na base do vídeo, que a barra cobre. Sobem enquanto a barra está
         // visível e voltam ao padrão quando ela some.
         let wanted_pos = if controls_visible { sub_pos_for(video.height()) } else { 100.0 };
-        if (wanted_pos - self.player_sub_pos).abs() > 0.01 {
-            self.player_sub_pos = wanted_pos;
+        if (wanted_pos - self.player.sub_pos).abs() > 0.01 {
+            self.player.sub_pos = wanted_pos;
             if let Ok(pl) = player.lock() {
                 pl.set_sub_pos(wanted_pos);
             }
@@ -219,13 +218,13 @@ impl App {
         // Capítulos (abertura/encerramento) só existem depois que o arquivo carregou: lê uma vez
         // por (título, duração) para não consultar a propriedade a cada frame.
         if dur > 0.0
-            && (self.player_chapters_for.0 != self.player_title
-                || (self.player_chapters_for.1 - dur).abs() > 1.0)
+            && (self.player.chapters_for.0 != self.player.title
+                || (self.player.chapters_for.1 - dur).abs() > 1.0)
         {
             if let Ok(pl) = player.lock() {
-                self.player_chapters = pl.chapters();
+                self.player.chapters = pl.chapters();
             }
-            self.player_chapters_for = (self.player_title.clone(), dur);
+            self.player.chapters_for = (self.player.title.clone(), dur);
         }
     }
 
@@ -236,7 +235,7 @@ impl App {
             vec2(video.width(), 92.0_f32.min(video.height() * 0.45)),
         );
         vgradient(p, top, Color32::from_black_alpha(170), Color32::TRANSPARENT);
-        let title = truncate(&self.player_title, 80);
+        let title = truncate(&self.player.title, 80);
         text(p, pos2(video.left() + 20.0, video.top() + 16.0), &title, font(16.0, 600), WHITE());
         // Botão do MyAnimeList ao lado do título: sem par no MAL, não aparece. A posição é presa
         // dentro do vídeo, senão um título longo em janela estreita joga a etiqueta para fora.
@@ -249,7 +248,7 @@ impl App {
                 .clicked();
         if mal_clicked && let Some(id) = mal_id {
             if let Err(e) = auth::open_url(&mal_url(false, id)) {
-                self.player_error = Some(format!("abrir no MyAnimeList: {e}"));
+                self.player.error = Some(format!("abrir no MyAnimeList: {e}"));
             }
         }
         if let Some(e) = err {
@@ -356,11 +355,11 @@ impl App {
         }
         let vol_color = if vol_resp.hovered() { WHITE() } else { Color32::from_white_alpha(235) };
         player_icon(p, vol_r, if muted { Icon::VolumeX } else { Icon::Volume }, vol_color, 22.0);
-        let volume_open = pointer_over || self.player_volume_drag || now - self.player_volume_at < 0.4;
+        let volume_open = pointer_over || self.player.volume_drag || now - self.player.volume_at < 0.4;
         if volume_open {
             self.player_volume_ui(ui, p, vol_panel, &player, volume, muted);
         }
-        if now - self.player_volume_hint_at < 1.6 {
+        if now - self.player.volume_hint_at < 1.6 {
             volume_popup(p, vol_r, vol_panel, video, volume, volume_open);
         }
         for (slot, icon, label, delta) in [
@@ -386,7 +385,6 @@ impl App {
         &mut self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
-        player: &player::SharedPlayer,
         bars: PlayerBar,
         fullscreen: bool,
     ) -> bool {
@@ -404,7 +402,7 @@ impl App {
         )
         .clicked()
         {
-            self.set_player_fullscreen(ui.ctx(), !fullscreen);
+            self.player.set_fullscreen(ui.ctx(), !fullscreen);
         }
         let gear_r = box_at(bars.row.right() - 88.0);
         if player_button(
@@ -419,12 +417,12 @@ impl App {
         )
         .clicked()
         {
-            self.track_menu = match self.track_menu.as_deref() {
+            self.player.track_menu = match self.player.track_menu.as_deref() {
                 Some("player") => None,
                 _ => Some("player".to_owned()),
             };
         }
-        if self.track_menu.is_some() {
+        if self.player.track_menu.is_some() {
             p.circle_filled(gear_r.center(), 20.0, Color32::from_white_alpha(26));
         }
         let close_r = box_at(bars.row.right() - 132.0);
@@ -440,7 +438,7 @@ impl App {
         )
         .clicked()
         {
-            self.close_player(ui.ctx(), &player);
+            self.player.close(ui.ctx());
             return true;
         }
 
@@ -460,7 +458,7 @@ impl App {
         now: f64,
     ) {
         // Pular abertura/encerramento: o capítulo do arquivo diz onde começa e termina.
-        if let Some((kind, target)) = skip_chapter_at(&self.player_chapters, dur, pos) {
+        if let Some((kind, target)) = skip_chapter_at(&self.player.chapters, dur, pos) {
             let label = match kind {
                 SkipKind::Opening => "Pular abertura",
                 SkipKind::Ending => "Pular encerramento",
@@ -502,7 +500,7 @@ impl App {
                 if let Ok(pl) = player.lock() {
                     pl.seek_exact(target);
                 }
-                self.player_controls_at = now;
+                self.player.controls_at = now;
             }
         }
 
@@ -599,13 +597,13 @@ impl App {
             }
         }
         let slot =
-            if self.player_audio { &mut self.settings.volume_audio } else { &mut self.settings.volume_video };
+            if self.player.audio { &mut self.settings.volume_audio } else { &mut self.settings.volume_video };
         if *slot != value as u32 {
             *slot = value as u32;
             let _ = settings::save(&self.settings);
         }
-        self.player_volume_hint_at = now;
-        self.player_controls_at = now;
+        self.player.volume_hint_at = now;
+        self.player.controls_at = now;
     }
 
     /// Volume no hover do ícone: controle vertical de 100 px sobre o botão, como no player de
@@ -623,13 +621,13 @@ impl App {
         let resp = ui.interact(panel, ui.scope_id().with("player-volume-slider"), Sense::click_and_drag());
         let now = ui.input(|i| i.time);
         if resp.hovered() || resp.dragged() {
-            self.player_volume_at = now;
+            self.player.volume_at = now;
         }
         if resp.drag_started() {
-            self.player_volume_drag = true;
+            self.player.volume_drag = true;
         }
         if resp.drag_stopped() {
-            self.player_volume_drag = false;
+            self.player.volume_drag = false;
         }
         let track = Rect::from_center_size(panel.center(), vec2(4.0, panel.height() - 24.0));
         if resp.dragged() || resp.clicked() {
@@ -839,10 +837,10 @@ impl App {
         }
 
         match action {
-            Some(Act::Back) => self.track_menu = Some("player".to_owned()),
-            Some(Act::Open(target)) => self.track_menu = Some(target.to_owned()),
+            Some(Act::Back) => self.player.track_menu = Some("player".to_owned()),
+            Some(Act::Open(target)) => self.player.track_menu = Some(target.to_owned()),
             Some(Act::Prev) => {
-                self.track_menu = None;
+                self.player.track_menu = None;
                 self.queue_step(ui.ctx(), -1);
             }
             Some(Act::Pick(value)) => {
@@ -855,7 +853,7 @@ impl App {
                         pl.set_track(kind, value as i64);
                     }
                 }
-                self.track_menu = Some("player".to_owned());
+                self.player.track_menu = Some("player".to_owned());
             }
             None => {}
         }
@@ -865,7 +863,7 @@ impl App {
                 .input(|i| i.pointer.interact_pos())
                 .is_some_and(|pos| !panel.contains(pos) && !anchor.contains(pos))
         {
-            self.track_menu = None;
+            self.player.track_menu = None;
         }
     }
 

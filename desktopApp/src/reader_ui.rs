@@ -62,7 +62,7 @@ impl App {
         }
         if mal_clicked && let Some(id) = mal_id {
             if let Err(e) = auth::open_url(&mal_url(true, id)) {
-                self.player_error = Some(format!("abrir no MyAnimeList: {e}"));
+                self.player.error = Some(format!("abrir no MyAnimeList: {e}"));
             }
         }
         if mode_clicked {
