@@ -218,7 +218,7 @@ impl App {
 
 
     pub(crate) fn table(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
-        let height = 44.5 + 49.0 * files.len() as f32;
+        let height = table_height(files.len());
         self.content_h = height;
         self.handle_scroll(ui, clip, (height - clip.height()).max(0.0));
         let outer = Rect::from_min_size(pos2(clip.left(), clip.top() - self.scroll), vec2(clip.width(), height));
@@ -235,51 +235,10 @@ impl App {
         p.rect_stroke(outer, radius, Stroke::new(1.0, outline), StrokeKind::Inside);
 
         let inner_left = outer.left() + 1.0;
-        let inner_right = outer.right() - 1.0;
-        let inner_w = inner_right - inner_left;
-        let check_w = 48.0;
-        let action_w = 72.0;
-        let [name_w, size_w, date_w] = fit_table_cols(self.table_cols, inner_w, check_w, action_w);
-
-        let head = Rect::from_min_size(pos2(inner_left, outer.top()), vec2(inner_w, 44.5));
-        let all_selected = !files.is_empty() && files.iter().all(|f| self.selected.contains(&f.name));
-        let hdr_chk_hit = Rect::from_min_size(pos2(inner_left + 8.0, head.center().y - 16.0), vec2(32.0, 32.0));
-        let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(20.0, 20.0));
-        if draw_checkbox(ui, p, hdr_chk_hit, hdr_chk_vis, ui.scope_id().with("tbl-chk-all"), all_selected) {
-            if all_selected {
-                self.selected.clear();
-            } else {
-                for f in files {
-                    self.selected.insert(f.name.clone());
-                }
-            }
-        }
-        paint_checkbox(p, hdr_chk_vis, all_selected);
-
-        let headers = [("Nome", name_w), ("Tamanho", size_w), ("Modificado", date_w), ("Ações", action_w)];
-        let mut hx = inner_left + check_w;
-        for (label, cw) in headers {
-            text(p, pos2(hx + 8.0, head.center().y - 9.0), label, font(14.0, 500), MUTED());
-            hx += cw;
-        }
-        p.hline(inner_left..=inner_right, head.bottom(), Stroke::new(1.0, BORDER_THIRD()));
-
-        // Divisórias arrastáveis (estilo Explorer): 8 px sobre a borda, cursor de resize.
-        // A última (Modificado|Ações) fica fixa: a largura de Ações vem da direita.
-        let cols = [name_w, size_w, date_w];
-        let mut bx = inner_left + check_w;
-        for i in 0..2 {
-            bx += cols[i];
-            let hit = Rect::from_min_size(pos2(bx - 4.0, head.top()), vec2(8.0, head.height())).intersect(clip);
-            let resp = ui.interact(hit, ui.scope_id().with(("col-resize", i)), Sense::drag());
-            if resp.hovered() || resp.dragged() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            }
-            let dx = resp.drag_delta().x;
-            if resp.dragged() && dx != 0.0 {
-                self.table_cols = Some(drag_col(cols, i, dx));
-            }
-        }
+        let inner_w = outer.right() - 1.0 - inner_left;
+        let cols = table_cols(self.table_cols, inner_w);
+        let head = Rect::from_min_size(pos2(inner_left, outer.top()), vec2(inner_w, TABLE_HEAD_H));
+        self.table_head(ui, p, files, head, cols, clip);
 
         let mut navigate = None;
         let mut download = None;
@@ -287,99 +246,39 @@ impl App {
         let now = ui.input(|i| i.time);
 
         for (i, entry) in files.iter().enumerate() {
-            let y = head.bottom() + i as f32 * 49.0;
-            let row = Rect::from_min_size(pos2(inner_left, y), vec2(inner_w, 49.0));
+            let row = table_row_rect(inner_left, inner_w, head.bottom(), i);
             if !clip.intersects(row) {
                 continue;
             }
-            let is_selected = self.selected.contains(&entry.name);
-            let chk_hit = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 16.0), vec2(32.0, 32.0));
-            let chk_vis = Rect::from_center_size(chk_hit.center(), vec2(20.0, 20.0));
-            let act_btn = Rect::from_min_size(pos2(row.right() - action_w + 16.0, row.center().y - 16.0), vec2(32.0, 32.0));
-            let row_hit = Rect::from_min_max(pos2(chk_hit.right(), row.top()), pos2(act_btn.left(), row.bottom()));
-
-            // Recorte no `clip`: linha fora da área visível não pode roubar o clique do cabeçalho.
-            let resp = ui.interact(row_hit.intersect(clip), ui.scope_id().with(("row", i)), Sense::click());
-            let hovered = ui.rect_contains_pointer(row.intersect(clip));
-            if hovered || is_selected {
-                p.rect_filled(row, CornerRadius::same(0), SECONDARY_HALF());
-            }
-            if i > 0 {
-                p.hline(inner_left..=inner_right, y, Stroke::new(1.0, BORDER_THIRD()));
-            }
-            draw_focus_ring(p, row, 0, resp.has_focus());
-
-            if draw_checkbox(ui, p, chk_hit, chk_vis, ui.scope_id().with(("tbl-chk", i)), is_selected) {
-                if is_selected {
-                    self.selected.remove(&entry.name);
-                } else {
-                    self.selected.insert(entry.name.clone());
-                }
-            }
-            paint_checkbox(p, chk_vis, is_selected);
-
-            icons::draw(
-                p,
-                Rect::from_min_size(pos2(row.left() + check_w + 8.0, row.center().y - 10.0), vec2(20.0, 20.0)),
-                if entry.is_directory { Icon::Folder } else { Icon::File },
-                if entry.is_directory { PRIMARY() } else { MUTED() },
-                2.0,
-            );
-            explorer_entry_name(
-                p,
-                pos2(row.left() + check_w + 38.0, row.center().y - 11.0),
-                name_w - 44.0,
-                entry,
-                font(16.0, 500),
-                FOREGROUND(),
-            );
-            let size = if entry.is_directory { "—".to_owned() } else { format_size(entry.size) };
-            text(p, pos2(row.left() + check_w + name_w + 8.0, row.center().y - 9.0), &size, font(14.0, 400), MUTED());
-            text(
-                p,
-                pos2(row.left() + check_w + name_w + size_w + 8.0, row.center().y - 9.0),
-                &format_date(&entry.modified),
-                font(14.0, 400),
-                MUTED(),
-            );
-
-            let act_icon = if entry.is_directory { Icon::ChevronRight } else { Icon::Download };
-            let act_tip = if entry.is_directory { "Abrir pasta" } else { "Baixar arquivo" };
-            let act_resp = icon_button(ui, p, act_btn, ui.scope_id().with(("tbl-act", i)), act_icon, MUTED(), true, act_tip);
-
-            if act_resp.clicked() {
-                // Botão de ação: baixar arquivo ou abrir pasta.
-                if entry.is_directory {
-                    navigate = Some(join_path(&self.path, &entry.name));
-                } else {
-                    download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size));
-                }
-            } else if resp.double_clicked() && !entry.is_directory {
-                self.play_click = None;
-                download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size));
-            } else if resp.clicked() {
-                let remote = join_path(&self.path, &entry.name);
-                if entry.is_directory {
+            match self.table_row(ui, p, row, entry, i, cols) {
+                RowAction::None => {}
+                RowAction::Open => navigate = Some(join_path(&self.path, &entry.name)),
+                RowAction::OpenClick => {
+                    let remote = join_path(&self.path, &entry.name);
                     self.folder_click = Some((now, remote.clone(), entry.name.clone()));
                     navigate = Some(remote);
-                } else {
-                    self.play_click = Some((now + PLAY_CLICK_DELAY, remote, entry.name.clone()));
                 }
-            }
-            if resp.secondary_clicked() {
-                let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(row.center());
-                menu = Some((
-                    pos,
-                    if entry.is_directory {
-                        CtxTarget::Folder { path: join_path(&self.path, &entry.name), name: entry.name.clone() }
-                    } else {
-                        CtxTarget::File {
-                            remote: join_path(&self.path, &entry.name),
-                            name: entry.name.clone(),
-                            size: entry.size,
-                        }
-                    },
-                ));
+                RowAction::Download => {
+                    download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size))
+                }
+                RowAction::Play => {
+                    self.play_click =
+                        Some((now + PLAY_CLICK_DELAY, join_path(&self.path, &entry.name), entry.name.clone()))
+                }
+                RowAction::Menu(pos) => {
+                    menu = Some((
+                        pos,
+                        if entry.is_directory {
+                            CtxTarget::Folder { path: join_path(&self.path, &entry.name), name: entry.name.clone() }
+                        } else {
+                            CtxTarget::File {
+                                remote: join_path(&self.path, &entry.name),
+                                name: entry.name.clone(),
+                                size: entry.size,
+                            }
+                        },
+                    ));
+                }
             }
         }
 
@@ -394,6 +293,190 @@ impl App {
         }
     }
 
+    /// Faixa de títulos da lista: marcar todos, nome das colunas e as divisórias arrastáveis.
+    fn table_head(&mut self, ui: &mut egui::Ui, p: &egui::Painter, files: &[FileInfo], head: Rect, cols: TableCols, clip: Rect) {
+        let all_selected = !files.is_empty() && files.iter().all(|f| self.selected.contains(&f.name));
+        let hdr_chk_hit = Rect::from_min_size(pos2(head.left() + 8.0, head.center().y - 16.0), vec2(32.0, 32.0));
+        let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(20.0, 20.0));
+        if draw_checkbox(ui, p, hdr_chk_hit, hdr_chk_vis, ui.scope_id().with("tbl-chk-all"), all_selected) {
+            if all_selected {
+                self.selected.clear();
+            } else {
+                for f in files {
+                    self.selected.insert(f.name.clone());
+                }
+            }
+        }
+        paint_checkbox(p, hdr_chk_vis, all_selected);
+
+        let headers = [
+            ("Nome", cols.name_w),
+            ("Tamanho", cols.size_w),
+            ("Modificado", cols.date_w),
+            ("Ações", cols.action_w),
+        ];
+        let mut hx = head.left() + cols.check_w;
+        for (label, cw) in headers {
+            text(p, pos2(hx + 8.0, head.center().y - 9.0), label, font(14.0, 500), MUTED());
+            hx += cw;
+        }
+        p.hline(head.left()..=head.right(), head.bottom(), Stroke::new(1.0, BORDER_THIRD()));
+
+        // Divisórias arrastáveis (estilo Explorer): 8 px sobre a borda, cursor de resize.
+        // A última (Modificado|Ações) fica fixa: a largura de Ações vem da direita.
+        let widths = [cols.name_w, cols.size_w, cols.date_w];
+        let mut bx = head.left() + cols.check_w;
+        for i in 0..2 {
+            bx += widths[i];
+            let hit = Rect::from_min_size(pos2(bx - 4.0, head.top()), vec2(8.0, head.height())).intersect(clip);
+            let resp = ui.interact(hit, ui.scope_id().with(("col-resize", i)), Sense::drag());
+            if resp.hovered() || resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            let dx = resp.drag_delta().x;
+            if resp.dragged() && dx != 0.0 {
+                self.table_cols = Some(drag_col(widths, i, dx));
+            }
+        }
+    }
+
+    /// Uma linha da lista: marcação, ícone, nome, tamanho, data e o botão de ação.
+    fn table_row(&mut self, ui: &mut egui::Ui, p: &egui::Painter, row: Rect, entry: &FileInfo, i: usize, cols: TableCols) -> RowAction {
+        let is_selected = self.selected.contains(&entry.name);
+        let chk_hit = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 16.0), vec2(32.0, 32.0));
+        let chk_vis = Rect::from_center_size(chk_hit.center(), vec2(20.0, 20.0));
+        let act_btn = Rect::from_min_size(pos2(row.right() - cols.action_w + 16.0, row.center().y - 16.0), vec2(32.0, 32.0));
+        let row_hit = Rect::from_min_max(pos2(chk_hit.right(), row.top()), pos2(act_btn.left(), row.bottom()));
+        let clip = p.clip_rect();
+
+        // Recorte no `clip`: linha fora da área visível não pode roubar o clique do cabeçalho.
+        let resp = ui.interact(row_hit.intersect(clip), ui.scope_id().with(("row", i)), Sense::click());
+        let hovered = ui.rect_contains_pointer(row.intersect(clip));
+        if hovered || is_selected {
+            p.rect_filled(row, CornerRadius::same(0), SECONDARY_HALF());
+        }
+        if i > 0 {
+            p.hline(row.left()..=row.right(), row.top(), Stroke::new(1.0, BORDER_THIRD()));
+        }
+        draw_focus_ring(p, row, 0, resp.has_focus());
+
+        if draw_checkbox(ui, p, chk_hit, chk_vis, ui.scope_id().with(("tbl-chk", i)), is_selected) {
+            if is_selected {
+                self.selected.remove(&entry.name);
+            } else {
+                self.selected.insert(entry.name.clone());
+            }
+        }
+        paint_checkbox(p, chk_vis, is_selected);
+
+        icons::draw(
+            p,
+            Rect::from_min_size(pos2(row.left() + cols.check_w + 8.0, row.center().y - 10.0), vec2(20.0, 20.0)),
+            if entry.is_directory { Icon::Folder } else { Icon::File },
+            if entry.is_directory { PRIMARY() } else { MUTED() },
+            2.0,
+        );
+        explorer_entry_name(
+            p,
+            pos2(row.left() + cols.check_w + 38.0, row.center().y - 11.0),
+            cols.name_w - 44.0,
+            entry,
+            font(16.0, 500),
+            FOREGROUND(),
+        );
+        text(
+            p,
+            pos2(row.left() + cols.check_w + cols.name_w + 8.0, row.center().y - 9.0),
+            &table_size_label(entry),
+            font(14.0, 400),
+            MUTED(),
+        );
+        text(
+            p,
+            pos2(row.left() + cols.check_w + cols.name_w + cols.size_w + 8.0, row.center().y - 9.0),
+            &format_date(&entry.modified),
+            font(14.0, 400),
+            MUTED(),
+        );
+
+        let act_icon = if entry.is_directory { Icon::ChevronRight } else { Icon::Download };
+        let act_tip = if entry.is_directory { "Abrir pasta" } else { "Baixar arquivo" };
+        let act_resp = icon_button(ui, p, act_btn, ui.scope_id().with(("tbl-act", i)), act_icon, MUTED(), true, act_tip);
+
+        if act_resp.clicked() {
+            // Botão de ação: baixar arquivo ou abrir pasta.
+            return if entry.is_directory { RowAction::Open } else { RowAction::Download };
+        }
+        if resp.double_clicked() && !entry.is_directory {
+            self.play_click = None;
+            return RowAction::Download;
+        }
+        if resp.clicked() {
+            return if entry.is_directory { RowAction::OpenClick } else { RowAction::Play };
+        }
+        if resp.secondary_clicked() {
+            let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(row.center());
+            return RowAction::Menu(pos);
+        }
+        RowAction::None
+    }
+
+}
+
+/// Altura da faixa de títulos e de uma linha da lista.
+const TABLE_HEAD_H: f32 = 44.5;
+const TABLE_ROW_H: f32 = 49.0;
+
+/// Largura das colunas fixas da lista: marcação e botão de ação.
+#[derive(Clone, Copy)]
+struct TableCols {
+    check_w: f32,
+    name_w: f32,
+    size_w: f32,
+    date_w: f32,
+    action_w: f32,
+}
+
+/// O que a linha pediu neste quadro.
+enum RowAction {
+    None,
+    /// Botão de ação numa pasta: abrir sem registrar o clique no caminho.
+    Open,
+    /// Clique numa pasta.
+    OpenClick,
+    /// Baixar o arquivo.
+    Download,
+    /// Reproduzir o arquivo, com o atraso do clique simples.
+    Play,
+    /// Menu de contexto na posição do rato.
+    Menu(Pos2),
+}
+
+/// Altura total da lista.
+fn table_height(n: usize) -> f32 {
+    TABLE_HEAD_H + TABLE_ROW_H * n as f32
+}
+
+/// Colunas da lista: as duas fixas e as três que dividem o que sobra.
+fn table_cols(pref: Option<[f32; 3]>, inner_w: f32) -> TableCols {
+    let check_w = 48.0;
+    let action_w = 72.0;
+    let [name_w, size_w, date_w] = fit_table_cols(pref, inner_w, check_w, action_w);
+    TableCols { check_w, name_w, size_w, date_w, action_w }
+}
+
+/// Retângulo da linha `i`, logo abaixo da faixa de títulos.
+fn table_row_rect(inner_left: f32, inner_w: f32, head_bottom: f32, i: usize) -> Rect {
+    Rect::from_min_size(pos2(inner_left, head_bottom + i as f32 * TABLE_ROW_H), vec2(inner_w, TABLE_ROW_H))
+}
+
+/// Coluna de tamanho: travessão para pasta, tamanho por extenso para arquivo.
+fn table_size_label(entry: &FileInfo) -> String {
+    if entry.is_directory {
+        "—".to_owned()
+    } else {
+        format_size(entry.size)
+    }
 }
 
 /// Altura fixa de um cartão da grade.
@@ -738,5 +821,41 @@ mod tests {
             format!("{tamanho} • {data_arquivo}"),
             "arquivo não muda o rótulo entre os temas"
         );
+    }
+
+    #[test]
+    fn a_altura_da_lista_e_a_faixa_de_titulos_mais_as_linhas() {
+        assert_eq!(table_height(0), TABLE_HEAD_H);
+        assert_eq!(table_height(1) - table_height(0), TABLE_ROW_H);
+        assert_eq!(table_height(7), TABLE_HEAD_H + 7.0 * TABLE_ROW_H);
+    }
+
+    #[test]
+    fn as_linhas_da_lista_encostam_uma_na_outra() {
+        let primeira = table_row_rect(21.0, 900.0, 60.0, 0);
+        assert_eq!(primeira.min, pos2(21.0, 60.0));
+        assert_eq!(primeira.size(), vec2(900.0, TABLE_ROW_H));
+        assert_eq!(table_row_rect(21.0, 900.0, 60.0, 1).top() - primeira.top(), TABLE_ROW_H);
+        assert_eq!(table_row_rect(21.0, 900.0, 60.0, 3).top(), 60.0 + 3.0 * TABLE_ROW_H);
+    }
+
+    #[test]
+    fn a_coluna_de_tamanho_da_lista_diz_travessao_para_pasta() {
+        assert_eq!(table_size_label(&pasta("Animes")), "—");
+        assert_eq!(table_size_label(&arquivo("a.mkv", 123456789)), format_size(123456789));
+    }
+
+    #[test]
+    fn as_colunas_fixas_saem_do_que_sobra() {
+        let cols = table_cols(None, 1000.0);
+        assert_eq!(cols.check_w, 48.0);
+        assert_eq!(cols.action_w, 72.0);
+        // As três colunas elásticas mais as duas fixas preenchem a largura interna.
+        assert_eq!(cols.name_w + cols.size_w + cols.date_w + cols.check_w + cols.action_w, 1000.0);
+
+        // O que veio do arrasto é respeitado no tamanho e na data; o nome fica com o resto.
+        let arrastadas = table_cols(Some([1.0, 120.0, 150.0]), 1000.0);
+        assert_eq!((arrastadas.size_w, arrastadas.date_w), (120.0, 150.0));
+        assert_eq!(arrastadas.name_w, 1000.0 - 48.0 - 72.0 - 120.0 - 150.0);
     }
 }
