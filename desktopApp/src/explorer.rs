@@ -85,7 +85,7 @@ impl App {
 
 
     pub(crate) fn container_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let Some(container) = self.container.clone() else { return };
+        let Some(container) = self.reader.container.clone() else { return };
         let header_h = 58.0;
         let row_h = 44.0;
         let height = header_h + container.chapters.len() as f32 * row_h + 8.0;
