@@ -14,6 +14,30 @@ const PAD: f32 = 24.0;
 const FIELD_H: f32 = 36.0;
 const CHIP_H: f32 = 34.0;
 
+/// O que o modal pediu, para aplicar depois de desenhar. Os campos de texto e os chips devolvem o
+/// valor novo em vez de gravar em `settings.current`.
+#[derive(Default)]
+struct ModalAction {
+    /// Texto novo de um campo, quando ele mudou.
+    download_dir: Option<String>,
+    mpv_path: Option<String>,
+    vlc_path: Option<String>,
+    /// Threads por arquivo e downloads simultâneos, depois do menos e do mais.
+    threads: Option<u32>,
+    concurrency: Option<u32>,
+    /// Tema escolhido e onde o clique caiu, para a transição sair do lugar certo.
+    theme: Option<(String, Pos2)>,
+    notice_period: Option<String>,
+    presence: Option<bool>,
+    presence_style: Option<String>,
+    player: Option<String>,
+    /// Botões do pé e o X do canto.
+    cancel: bool,
+    save: bool,
+    /// O "Fechar" do sobre, que só fecha o modal.
+    close: bool,
+}
+
 /// Card do modal, centrado e encolhido para caber na janela.
 fn modal_card(modal: Modal, full: Rect) -> Rect {
     let w = MODAL_W.min(full.width() - 32.0);
@@ -121,33 +145,86 @@ fn about_footer(p: &egui::Painter, card: Rect, y: f32) {
 impl App {
     /// Fundo escurecido, card, botão de fechar e o corpo do modal escolhido.
     pub(crate) fn other_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect, modal: Modal) {
+        let action = self.modal_draw(ui, p, full, modal);
+        self.apply_modal(ui.ctx(), action);
+    }
+
+    /// Executa o que o modal pediu. Só aqui as preferências mudam.
+    fn apply_modal(&mut self, ctx: &egui::Context, action: ModalAction) {
+        if let Some(value) = action.download_dir {
+            self.settings.current.download_dir = value;
+        }
+        if let Some(value) = action.mpv_path {
+            self.settings.current.mpv_path = value;
+        }
+        if let Some(value) = action.vlc_path {
+            self.settings.current.vlc_path = value;
+        }
+        if let Some(value) = action.threads {
+            self.settings.current.threads = value;
+        }
+        if let Some(value) = action.concurrency {
+            self.settings.current.concurrency = value;
+        }
+        if let Some((value, origin)) = action.theme {
+            self.settings.select_theme(ctx, &value, origin);
+        }
+        if let Some(value) = action.notice_period {
+            self.settings.current.acervo_notice_period = value;
+        }
+        if let Some(value) = action.presence {
+            self.settings.current.discord_presence = value;
+        }
+        if let Some(value) = action.presence_style {
+            self.settings.current.discord_presence_style = value;
+        }
+        if let Some(value) = action.player {
+            self.settings.current.player = value;
+        }
+        if action.cancel {
+            self.settings.cancel(ctx);
+        }
+        if action.save {
+            self.settings.save(ctx);
+        }
+        if action.close {
+            self.settings.modal = None;
+        }
+    }
+
+    /// Fundo escurecido, card, botão de fechar e o corpo do modal escolhido. Só lê estado e devolve
+    /// o que os cliques pediram.
+    fn modal_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect, modal: Modal) -> ModalAction {
+        let mut action = ModalAction::default();
         p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
         let card = modal_card(modal, full);
         draw_panel(p, card, RADIUS_CARD);
 
         let close_btn = Rect::from_min_size(pos2(card.right() - 48.0, card.top() + 16.0), vec2(32.0, 32.0));
         if icon_button(ui, p, close_btn, ui.scope_id().with("modal-close-x"), Icon::X, MUTED(), true, "Fechar").clicked() {
-            self.settings.cancel(ui.ctx());
-            return;
+            action.cancel = true;
+            return action;
         }
 
         match modal {
-            Modal::Settings => self.settings_modal(ui, p, card),
-            Modal::About => self.about_modal(ui, p, card),
+            Modal::Settings => self.settings_modal(ui, p, card, &mut action),
+            Modal::About => self.about_modal(ui, p, card, &mut action),
         }
+
+        action
     }
 
     /// Configurações, de cima para baixo, na ordem em que o formulário é preenchido.
-    fn settings_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect) {
+    fn settings_modal(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, action: &mut ModalAction) {
         text(p, pos2(card.left() + PAD, card.top() + 20.0), "Configurações", font(20.0, 600), FOREGROUND());
         let mut y = card.top() + 64.0;
-        y = self.settings_dest(ui, p, card, y);
-        y = self.settings_limits(ui, p, card, y);
-        y = self.settings_themes(ui, p, card, y);
-        y = self.settings_notice(ui, p, card, y);
-        y = self.settings_presence(ui, p, card, y);
-        y = self.settings_player(ui, p, card, y);
-        let y = self.settings_paths(ui, p, card, y);
+        y = self.settings_dest(ui, p, card, y, action);
+        y = self.settings_limits(ui, p, card, y, action);
+        y = self.settings_themes(ui, p, card, y, action);
+        y = self.settings_notice(ui, p, card, y, action);
+        y = self.settings_presence(ui, p, card, y, action);
+        y = self.settings_player(ui, p, card, y, action);
+        let y = self.settings_paths(ui, p, card, y, action);
 
         if let Some(err) = &self.settings.error {
             text(p, pos2(card.left() + PAD, y), &truncate(err, 60), font(12.0, 400), DESTRUCTIVE());
@@ -155,28 +232,33 @@ impl App {
 
         let cancel_btn = Rect::from_min_size(pos2(card.right() - 236.0, card.bottom() - 56.0), vec2(100.0, 36.0));
         if secondary_button(ui, p, cancel_btn, ui.scope_id().with("settings-cancel"), "Cancelar", true, "Descartar").clicked() {
-            self.settings.cancel(ui.ctx());
+            action.cancel = true;
         }
         let save_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
         if primary_button(ui, p, save_btn, ui.scope_id().with("settings-save"), "Salvar", true, "Salvar preferências").clicked() {
-            self.settings.save(ui.ctx());
+            action.save = true;
         }
     }
 
     /// Onde os downloads vão parar.
-    fn settings_dest(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32) -> f32 {
+    fn settings_dest(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
         text(p, pos2(card.left() + PAD, y), "Destino dos downloads", font(13.0, 500), FOREGROUND());
         let r = Rect::from_min_size(pos2(card.left() + PAD, y + 22.0), vec2(card.width() - 48.0, FIELD_H));
-        field_box(ui, p, r, &mut self.settings.current.download_dir, 13.0, vec2(10.0, 7.0));
+        // O campo desenha o texto que está digitando; quem guarda é o apply.
+        let mut dir = self.settings.current.download_dir.clone();
+        field_box(ui, p, r, &mut dir, 13.0, vec2(10.0, 7.0));
+        if dir != self.settings.current.download_dir {
+            action.download_dir = Some(dir);
+        }
         y + 74.0
     }
 
     /// Threads por arquivo e downloads simultâneos, com menos e mais em cada um.
-    fn settings_limits(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32) -> f32 {
+    fn settings_limits(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
         let col_w = two_cols(card);
-        for (i, (label, value, min)) in [
-            ("Threads por arquivo", &mut self.settings.current.threads, 1u32),
-            ("Downloads simultâneos", &mut self.settings.current.concurrency, 1u32),
+        for (i, (label, value, min, slot)) in [
+            ("Threads por arquivo", self.settings.current.threads, 1u32, &mut action.threads),
+            ("Downloads simultâneos", self.settings.current.concurrency, 1u32, &mut action.concurrency),
         ]
         .into_iter()
         .enumerate()
@@ -197,7 +279,7 @@ impl App {
                 let sw = text_width_p(p, sym, font(14.0, 600));
                 text(p, pos2(rect.center().x - sw / 2.0, rect.center().y - 9.0), sym, font(14.0, 600), FOREGROUND());
                 if resp.clicked() {
-                    *value = (*value as i32 + delta).clamp(min as i32, 4) as u32;
+                    *slot = Some((value as i32 + delta).clamp(min as i32, 4) as u32);
                 }
             }
         }
@@ -205,7 +287,7 @@ impl App {
     }
 
     /// Tema: os dois padrão e as duas variantes da Galeria TWICE.
-    fn settings_themes(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32) -> f32 {
+    fn settings_themes(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
         text(p, pos2(card.left() + PAD, y), "Tema", font(13.0, 500), FOREGROUND());
         let themes = [
             ("Escuro", "dark"),
@@ -231,14 +313,14 @@ impl App {
             let tw = text_width_p(p, label, font(13.0, 500));
             text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
             if resp.clicked() {
-                self.settings.select_theme(ui.ctx(), value, resp.interact_pointer_pos().unwrap_or(r.center()));
+                action.theme = Some((value.to_owned(), resp.interact_pointer_pos().unwrap_or(r.center())));
             }
         }
         y + 66.0
     }
 
     /// De quanto em quanto tempo o aviso para abrir o acervo volta.
-    fn settings_notice(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32) -> f32 {
+    fn settings_notice(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
         text(p, pos2(card.left() + PAD, y), "Aviso do acervo", font(13.0, 500), FOREGROUND());
         let nw = three_cols(card);
         for (i, (label, value)) in [("1 semana", "week"), ("2 semanas", "fortnight"), ("1 mês", "month")]
@@ -249,14 +331,14 @@ impl App {
             let active = self.settings.current.acervo_notice_period == value;
             let id = ui.scope_id().with(("acervo-notice", value));
             if chip(ui, p, r, id, label, active, 12.0).clicked() {
-                self.settings.current.acervo_notice_period = value.to_owned();
+                action.notice_period = Some(value.to_owned());
             }
         }
         y + 66.0
     }
 
     /// Discord Rich Presence (ligado por padrão) e o estilo do cartão.
-    fn settings_presence(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32) -> f32 {
+    fn settings_presence(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
         let col_w = two_cols(card);
         text(p, pos2(card.left() + PAD, y), "Discord Rich Presence", font(13.0, 500), FOREGROUND());
         for (i, (label, value)) in [("Ligado", true), ("Desligado", false)].into_iter().enumerate() {
@@ -264,7 +346,7 @@ impl App {
             let active = self.settings.current.discord_presence == value;
             let id = ui.scope_id().with(("discord-rpc", value));
             if chip(ui, p, r, id, label, active, 13.0).clicked() {
-                self.settings.current.discord_presence = value;
+                action.presence = Some(value);
             }
         }
         // Com a marca do AniGUI ou só o que está tocando.
@@ -273,14 +355,14 @@ impl App {
             let active = self.settings.current.discord_presence_style == value;
             let id = ui.scope_id().with(("discord-style", value));
             if chip(ui, p, r, id, label, active, 13.0).clicked() {
-                self.settings.current.discord_presence_style = value.to_owned();
+                action.presence_style = Some(value.to_owned());
             }
         }
         y + 106.0
     }
 
     /// Player: embutido (libmpv) ou executáveis externos.
-    fn settings_player(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32) -> f32 {
+    fn settings_player(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
         text(p, pos2(card.left() + PAD, y), "Player", font(13.0, 500), FOREGROUND());
         let pw = three_cols(card);
         for (i, (label, value)) in [("Embutido", "embedded"), ("MPV externo", "mpv"), ("VLC", "vlc")]
@@ -291,18 +373,18 @@ impl App {
             let active = self.settings.current.player == value;
             let id = ui.scope_id().with(("player", value));
             if chip(ui, p, r, id, label, active, 12.0).clicked() {
-                self.settings.current.player = value.to_owned();
+                action.player = Some(value.to_owned());
             }
         }
         y + 66.0
     }
 
     /// Caminhos dos executáveis externos (vazio = procurar no PATH).
-    fn settings_paths(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32) -> f32 {
+    fn settings_paths(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
         let col_w = two_cols(card);
-        for (i, (label, value)) in [
-            ("Executável do MPV (vazio = PATH)", &mut self.settings.current.mpv_path),
-            ("Executável do VLC (vazio = padrão)", &mut self.settings.current.vlc_path),
+        for (i, (label, value, slot)) in [
+            ("Executável do MPV (vazio = PATH)", self.settings.current.mpv_path.clone(), &mut action.mpv_path),
+            ("Executável do VLC (vazio = padrão)", self.settings.current.vlc_path.clone(), &mut action.vlc_path),
         ]
         .into_iter()
         .enumerate()
@@ -310,13 +392,18 @@ impl App {
             let x = card.left() + PAD + i as f32 * (col_w + 12.0);
             text(p, pos2(x, y), label, font(11.0, 500), MUTED());
             let r = Rect::from_min_size(pos2(x, y + 18.0), vec2(col_w, CHIP_H));
-            field_box(ui, p, r, value, 12.0, vec2(8.0, 6.0));
+            let original = value.clone();
+            let mut buf = value;
+            field_box(ui, p, r, &mut buf, 12.0, vec2(8.0, 6.0));
+            if buf != original {
+                *slot = Some(buf);
+            }
         }
         y + 62.0
     }
 
     /// Sobre: marca, versão, créditos e a assinatura do Anitsu Cloud.
-    fn about_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect) {
+    fn about_modal(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, action: &mut ModalAction) {
         let mut bx = card.left() + PAD;
         bx += text(p, pos2(bx, card.top() + 20.0), "Ani", font(22.0, 700), FOREGROUND());
         text(p, pos2(bx, card.top() + 20.0), "GUI", font(22.0, 700), PRIMARY());
@@ -333,7 +420,7 @@ impl App {
 
         let ok_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
         if primary_button(ui, p, ok_btn, ui.scope_id().with("about-ok"), "Fechar", true, "Fechar").clicked() {
-            self.settings.modal = None;
+            action.close = true;
         }
     }
 }
