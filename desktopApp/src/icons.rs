@@ -579,4 +579,31 @@ mod tests {
         println!("folder bounds: {minx} {maxx} {miny} {maxy}");
         assert!(minx > 1.0 && maxx < 23.0 && miny > 2.0 && maxy < 21.0);
     }
+    #[test]
+    fn arco_degenerado_devolve_so_o_destino() {
+        let fim = pos2(10.0, 0.0);
+        assert_eq!(arc(pos2(0.0, 0.0), 0.0, 5.0, 0.0, false, true, fim), vec![fim]);
+        assert_eq!(arc(pos2(0.0, 0.0), 5.0, 0.0, 0.0, false, true, fim), vec![fim]);
+    }
+
+    #[test]
+    fn arco_valido_sai_do_ponto_inicial_e_chega_no_final() {
+        // 24 amostras: o ponto de partida não entra (quem chama já está nele) e o final entra.
+        let (inicio, fim) = (pos2(0.0, 0.0), pos2(10.0, 0.0));
+        let pts = arc(inicio, 5.0, 5.0, 0.0, false, true, fim);
+        assert_eq!(pts.len(), 24);
+        assert!(pts.iter().all(|q| q.x.is_finite() && q.y.is_finite()));
+        let primeiro = pts[0];
+        let ultimo = *pts.last().unwrap();
+        assert!(
+            (primeiro.x - inicio.x).abs() < 1.0 && (primeiro.y - inicio.y).abs() < 1.0,
+            "a primeira amostra fica colada no ponto de partida: {primeiro:?}"
+        );
+        assert!(
+            (ultimo.x - fim.x).abs() < 1e-3 && (ultimo.y - fim.y).abs() < 1e-3,
+            "a última amostra é o ponto pedido: {ultimo:?}"
+        );
+        // Semicírculo de raio 5 entre (0,0) e (10,0): o meio do arco fica a 5 px do eixo.
+        assert!(pts.iter().any(|q| q.y.abs() > 4.9));
+    }
 }

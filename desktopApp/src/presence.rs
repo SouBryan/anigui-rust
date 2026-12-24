@@ -779,4 +779,12 @@ mod tests {
         assert!(info.cover.is_none(), "imagem vazia não vira capa");
         assert!(info.mal_id.is_none());
     }
+    #[test]
+    fn texto_do_cartao_respeita_o_minimo_e_o_maximo_do_discord() {
+        // O Discord recusa menos de 2 e mais de 128 caracteres.
+        assert_eq!(clip(""), "  ");
+        assert_eq!(clip("A"), "A  ");
+        assert_eq!(clip("Bocchi"), "Bocchi");
+        assert_eq!(clip(&"x".repeat(200)).chars().count(), 120);
+    }
 }

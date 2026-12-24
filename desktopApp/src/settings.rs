@@ -306,4 +306,19 @@ mod tests {
         st.cancel(&ctx);
         assert_eq!(st.current.theme, "dark", "o tema aplicado na hora volta no cancelar");
     }
+    #[test]
+    fn json_antigo_recebe_os_padroes_que_faltam() {
+        // `download_dir`, `threads` e `concurrency` são obrigatórios no JSON; o resto tem default.
+        let s: Settings = serde_json::from_str(
+            r#"{"download_dir":"D:/AniGUI","threads":2,"concurrency":1}"#,
+        )
+        .unwrap();
+        let padrao = Settings::default();
+        assert_eq!(s.theme, padrao.theme);
+        assert_eq!(s.player, padrao.player);
+        assert_eq!(s.volume_video, 70);
+        assert_eq!(s.volume_audio, 70);
+        assert_eq!(s.reader_mode, "ltr");
+        assert_eq!(s.acervo_notice_period, "fortnight");
+    }
 }
