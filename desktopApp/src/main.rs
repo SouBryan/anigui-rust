@@ -4389,6 +4389,15 @@ impl eframe::App for App {
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(if self.demo { 120 } else { 240 });
+            // Posição fixa no vídeo para a captura do player: quarenta quadros antes do disparo, para
+            // a imagem cair no instante pedido sem depender de quanto o mpv andou até ali.
+            if let Ok(secs) = std::env::var("ANIGUI_SHOT_SEEK").map(|v| v.parse::<f64>().unwrap_or(0.0))
+                && *left == shot_at + 40
+                && let Some(jogador) = &self.player
+                && let Ok(p) = jogador.lock()
+            {
+                p.seek_exact(secs);
+            }
             if *left == shot_at && !self.screenshot_sent {
                 self.screenshot_sent = true;
                 if std::env::var_os("ANIGUI_SCREENSHOT").is_some() {
