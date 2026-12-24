@@ -1,6 +1,15 @@
 //! Preferências não secretas. Ficam ao lado do cofre, em JSON.
+//!
+//! O estado do modal também mora aqui (`SettingsState`): o que está salvo, o rascunho
+//! do formulário, a cópia para o cancelar, o erro do último salvar e a transição
+//! de tema. O desenho das telas fica em `modals.rs`.
 
+use eframe::egui::{self, Pos2};
 use serde::{Deserialize, Serialize};
+
+use crate::Modal;
+use crate::theme;
+use crate::theme_transition;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
@@ -75,6 +84,73 @@ fn default_theme() -> String {
 
 fn default_player() -> String {
     "embedded".to_owned()
+}
+
+
+/// Estado das preferências: o que está salvo, o que o formulário está editando, o modal aberto
+/// (configurações ou sobre) e a transição de tema que o modal dispara na hora.
+pub struct SettingsState {
+    pub current: Settings,
+    /// Cópia do salvo quando o modal abriu: é para ela que o cancelar volta.
+    pub backup: Option<Settings>,
+    pub transition: theme_transition::Transition,
+    pub error: Option<String>,
+    pub modal: Option<Modal>,
+}
+
+impl SettingsState {
+    pub(crate) fn new(current: Settings) -> Self {
+        Self {
+            current,
+            backup: None,
+            transition: Default::default(),
+            error: None,
+            modal: None,
+        }
+    }
+
+    pub(crate) fn save(&mut self, ctx: &egui::Context) {
+        let clamped = self.current.clone().clamped();
+        if let Err(e) = std::fs::create_dir_all(&clamped.download_dir) {
+            self.error = Some(format!("destino inválido: {e}"));
+            return;
+        }
+        match save(&clamped) {
+            Ok(()) => {
+                theme::set_mode(theme::Mode::parse(&clamped.theme));
+                ctx.set_visuals(theme::visuals());
+                self.current = clamped;
+                self.backup = None;
+                self.error = None;
+                self.modal = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        if let Some(backup) = self.backup.take() {
+            self.current = backup;
+        }
+        self.error = None;
+        self.modal = None;
+    }
+
+    pub(crate) fn select_theme(&mut self, ctx: &egui::Context, value: &str, origin: Pos2) {
+        if self.current.theme == value {
+            return;
+        }
+        // O tema é imediato. Os demais campos do formulário ainda são rascunhos.
+        let mut saved = self.backup.as_ref().unwrap_or(&self.current).clone();
+        saved.theme = value.to_owned();
+        if let Err(error) = save(&saved) {
+            self.error = Some(error);
+            return;
+        }
+        self.backup = Some(saved);
+        self.current.theme = value.to_owned();
+        self.transition.start(ctx, origin, theme::Mode::parse(value));
+    }
 }
 
 impl Default for Settings {
@@ -196,5 +272,29 @@ mod tests {
         let s = Settings { volume_video: 130, volume_audio: 0, ..Settings::default() }.clamped();
         assert_eq!(s.volume_video, 100);
         assert_eq!(s.volume_audio, 0);
+    }
+    #[test]
+    fn cancelar_o_modal_volta_para_o_que_estava_salvo() {
+        let mut st = SettingsState::new(Settings::default());
+        st.backup = Some(Settings { threads: 8, ..Settings::default() });
+        st.current.threads = 3;
+        st.error = Some("destino inválido".to_owned());
+        st.modal = Some(Modal::Settings);
+        st.cancel();
+        assert_eq!(st.current.threads, 8, "cancelar devolve o que estava salvo");
+        assert!(st.backup.is_none());
+        assert!(st.error.is_none(), "o aviso de erro some junto com o modal");
+        assert!(st.modal.is_none());
+    }
+
+    #[test]
+    fn cancelar_sem_copia_deixa_o_que_esta_na_tela() {
+        let mut st = SettingsState::new(Settings::default());
+        st.current.threads = 3;
+        st.modal = Some(Modal::About);
+        st.cancel();
+        assert!(st.modal.is_none());
+        assert!(st.error.is_none());
+        assert_eq!(st.current.threads, 3, "sem cópia não há para onde voltar");
     }
 }
