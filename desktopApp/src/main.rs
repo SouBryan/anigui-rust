@@ -2565,8 +2565,30 @@ impl App {
                         ContainerSource::File(container) => chapter::extract(container, &name, &file)?,
                         ContainerSource::Remote(container) => {
                             let (_, client) = session_client(session)?;
-                            let mut source = RemoteZip::open(&client, container.clone())?;
-                            chapter::extract_from(&mut source, &name, &file)?;
+                            // Zip se lê pelo diretório central, sem baixar o contêiner. Rar não tem
+                            // índice remoto, então baixa uma vez para o cache e extrai dali, que é o
+                            // mesmo caminho de quando o contêiner já estava em disco.
+                            if chapter::kind_of(&container) == chapter::Kind::Zip {
+                                let mut source = RemoteZip::open(&client, container.clone())?;
+                                chapter::extract_from(&mut source, &name, &file)?;
+                            } else {
+                                let nome = std::path::Path::new(&container)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("container")
+                                    .to_owned();
+                                let baixado = reader_cache_file(&container, &nome);
+                                if !baixado.exists() {
+                                    std::fs::create_dir_all(reader_cache_dir())
+                                        .map_err(|e| format!("pasta do leitor: {e}"))?;
+                                    let parar = std::sync::atomic::AtomicBool::new(false);
+                                    let pausa = std::sync::atomic::AtomicBool::new(false);
+                                    client
+                                        .download(&container, &baixado, &mut |_, _| {}, &parar, &pausa)
+                                        .map_err(|e| e.to_string())?;
+                                }
+                                chapter::extract(&baixado, &name, &file)?;
+                            }
                         }
                     }
                 }
