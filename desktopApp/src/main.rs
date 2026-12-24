@@ -243,6 +243,8 @@ struct App {
     track_menu: Option<String>,
     pending_play: Option<String>,
     pending_read: Option<String>,
+    /// Capítulo de dentro de um contêiner remoto, aberto pelo `--cbz-chapter` (captura e teste).
+    pending_container: Option<(String, String)>,
     /// Pasta pedida por `--folder`, aberta assim que a sessão carregar.
     pending_folder: Option<String>,
     reader: Option<Reader>,
@@ -366,6 +368,7 @@ impl App {
             track_menu: None,
             pending_play: None,
             pending_read: None,
+            pending_container: None,
             pending_folder: None,
             reader: None,
             reader_seq: 0,
@@ -404,6 +407,12 @@ impl App {
         }
         if let Some(path) = arg_value(&args, "--cbz") {
             app.pending_read = Some(path);
+        }
+        if let Some(spec) = arg_value(&args, "--cbz-chapter")
+            && let Some((container, name)) = spec.split_once('|')
+        {
+            // Mesmo caminho do clique na linha do contêiner, sem precisar de mouse.
+            app.pending_container = Some((container.to_owned(), name.to_owned()));
         }
         if let Some(path) = arg_value(&args, "--folder") {
             app.pending_folder = Some(path);
@@ -1642,6 +1651,13 @@ impl App {
                 if let Some(remote) = self.pending_read.take() {
                     let title = remote.rsplit('/').next().unwrap_or("Mangá").to_owned();
                     self.open_reader(ctx, remote, title);
+                }
+                if let Some((container, name)) = self.pending_container.take() {
+                    let source = match container.strip_prefix("file:") {
+                        Some(path) => ContainerSource::File(std::path::PathBuf::from(path)),
+                        None => ContainerSource::Remote(container),
+                    };
+                    self.reader_open_inner(ctx, source, name);
                 }
                 if !self.demo && self.catalog.is_none() {
                     self.load_catalog(ctx);
