@@ -37,7 +37,7 @@ mod vault;
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
 use downloads::*;
 use eframe::egui::{
@@ -166,7 +166,6 @@ struct App {
     /// Larguras [nome, tamanho, modificado] arrastadas no cabeçalho da lista; `None` = padrão proporcional.
     table_cols: Option<[f32; 3]>,
     sidebar_scroll: f32,
-    transfer_scroll: f32,
     selected: BTreeSet<String>,
     favorites: Vec<String>,
     favorites_open: bool,
@@ -194,8 +193,6 @@ struct App {
     folder_click: Option<(f64, String, String)>,
     /// Menu de botão direito: posição, alvo e quando abriu.
     ctx_menu: Option<(Pos2, CtxTarget, f64)>,
-    /// Pasta aguardando confirmação de download (duplo clique).
-    folder_confirm: Option<(String, String)>,
     /// Contêiner aberto no acervo: um `.zip`/`.rar` que guarda capítulos, não páginas. Os capítulos
     /// aparecem como arquivos comuns e só eles vão para o leitor.
     container: Option<Container>,
@@ -203,18 +200,14 @@ struct App {
     reader_progress: progress::Store,
     /// Playlist aguardando confirmação de exclusão.
     pl_delete: Option<u64>,
-    /// Pasta sendo mapeada na nuvem e quantos itens já foram vistos.
-    folder_plan: Option<String>,
-    plan_seen: Arc<std::sync::atomic::AtomicUsize>,
     scan_rx: Option<Receiver<Msg>>,
     modal: Option<Modal>,
     profile_menu: bool,
     profile_anchor: Option<Rect>,
     discord_name: Option<String>,
     rx: Option<Receiver<Msg>>,
-    jobs: Jobs,
+    downloads: DownloadsState,
     queue_at: f64,
-    gate: Gate,
     avatar: Option<egui::TextureHandle>,
     settings: settings::Settings,
     settings_backup: Option<settings::Settings>,
@@ -315,7 +308,6 @@ impl App {
             content_h: 0.0,
             table_cols: None,
             sidebar_scroll: 0.0,
-            transfer_scroll: 0.0,
             selected: BTreeSet::new(),
             favorites: if demo { vec!["Animes".to_owned()] } else { load_favorites() },
             favorites_open: true,
@@ -338,25 +330,17 @@ impl App {
             play_click: None,
             folder_click: None,
             ctx_menu: None,
-            folder_confirm: None,
             container: None,
             reader_progress: if demo { progress::Store::new() } else { progress::load() },
             pl_delete: None,
-            folder_plan: None,
-            plan_seen: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             scan_rx: None,
             modal: None,
             profile_menu: false,
             profile_anchor: None,
             discord_name: None,
             rx: None,
-            jobs: Arc::new(Mutex::new(if demo {
-                Vec::new()
-            } else {
-                load_queue(std::path::Path::new(&settings.download_dir))
-            })),
+            downloads: DownloadsState::new(demo, std::path::Path::new(&settings.download_dir)),
             queue_at: 0.0,
-            gate: Arc::new((Mutex::new(0), Condvar::new())),
             avatar: None,
             settings,
             settings_backup: None,
@@ -486,7 +470,7 @@ impl App {
             return;
         }
         let added = {
-            let mut jobs = self.jobs.lock().unwrap();
+            let mut jobs = self.downloads.jobs.lock().unwrap();
             enqueue_download(&mut jobs, &dir, remote, name, size)
         };
         if added {
@@ -499,7 +483,7 @@ impl App {
         let limit = self.settings.concurrency.max(1) as usize;
         let mut start = Vec::new();
         {
-            let Ok(jobs) = self.jobs.lock() else { return };
+            let Ok(jobs) = self.downloads.jobs.lock() else { return };
             let mut running = jobs
                 .iter()
                 .filter(|j| j.started && !j.finished && !j.cancelled && j.error.is_none())
@@ -530,7 +514,7 @@ impl App {
     fn start_job(&mut self, ctx: &egui::Context, id: u64) {
         let Some(session) = self.session.clone() else { return };
         let (remote, dest, cancel, pause) = {
-            let jobs = self.jobs.lock().unwrap();
+            let jobs = self.downloads.jobs.lock().unwrap();
             let Some(job) = jobs.iter().find(|j| j.id == id) else { return };
             if job.started {
                 return;
@@ -538,8 +522,8 @@ impl App {
             (job.remote.clone(), job.dest.clone(), job.cancel.clone(), job.pause.clone())
         };
         let settings = self.settings.clone();
-        let gate = self.gate.clone();
-        let jobs = self.jobs.clone();
+        let gate = self.downloads.gate.clone();
+        let jobs = self.downloads.jobs.clone();
         if let Ok(mut jobs) = jobs.lock() {
             if let Some(job) = find_job_mut(&mut jobs, id) {
                 job.started = true;
@@ -925,35 +909,6 @@ impl App {
         }
     }
 
-    fn save_queue(&self) {
-        let items: Vec<QueueItem> = self
-            .jobs
-            .lock()
-            .map(|jobs| {
-                jobs.iter()
-                    .filter(|j| j.is_active())
-                    .map(|j| QueueItem {
-                        name: j.name.clone(),
-                        remote: j.remote.clone(),
-                        dest: j.dest.display().to_string(),
-                        done: j.done,
-                        total: j.total,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let file = queue_file();
-        if items.is_empty() {
-            let _ = std::fs::remove_file(file);
-            return;
-        }
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Ok(text) = serde_json::to_string(&items) {
-            let _ = std::fs::write(file, text);
-        }
-    }
 
     fn load_start(&mut self, ctx: &egui::Context) {
         self.phase = Phase::Loading;
@@ -1065,7 +1020,7 @@ impl App {
     /// qualquer clique logo depois de abrir a pasta conta como duplo clique nela.
     fn check_folder_double(&mut self, ctx: &egui::Context) {
         let Some((at, path, name)) = self.folder_click.clone() else { return };
-        if self.folder_confirm.is_some() {
+        if self.downloads.confirm.is_some() {
             self.folder_click = None;
             return;
         }
@@ -1077,16 +1032,16 @@ impl App {
         // Só conta enquanto a pasta ainda está abrindo; depois disso um clique é um clique.
         if matches!(self.phase, Phase::Loading) && is_folder_double(now - at, ctx.input(|i| i.pointer.any_click())) {
             self.folder_click = None;
-            self.folder_confirm = Some((path, name));
+            self.downloads.confirm = Some((path, name));
         }
     }
 
     /// Lê a árvore da pasta na nuvem em thread própria (uma request por subpasta).
     fn start_folder_scan(&mut self, ctx: &egui::Context, root: String, name: String, dirs_only: bool) {
         let Some(session) = self.session.clone() else { return };
-        self.plan_seen.store(0, std::sync::atomic::Ordering::Relaxed);
-        self.folder_plan = Some(name.clone());
-        let seen = self.plan_seen.clone();
+        self.downloads.plan_seen.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.downloads.plan = Some(name.clone());
+        let seen = self.downloads.plan_seen.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         self.scan_rx = Some(rx);
         let ctx = ctx.clone();
@@ -1108,7 +1063,7 @@ impl App {
         match rx.try_recv() {
             Ok(Msg::Failed(e)) => {
                 self.scan_rx = None;
-                self.folder_plan = None;
+                self.downloads.plan = None;
                 // O aviso do rodapé é o único lugar do app que mostra erro fora de modal.
                 self.player_error = Some(format!("não mapeou a pasta: {e}"));
             }
@@ -1119,7 +1074,7 @@ impl App {
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
                 self.scan_rx = None;
-                self.folder_plan = None;
+                self.downloads.plan = None;
             }
         }
     }
@@ -1138,7 +1093,7 @@ impl App {
             return;
         }
         {
-            let mut jobs = self.jobs.lock().unwrap();
+            let mut jobs = self.downloads.jobs.lock().unwrap();
             enqueue_plan_files(&mut jobs, &base, files);
         }
         self.pump_queue(ctx);
@@ -1219,10 +1174,10 @@ impl App {
 
     /// Confirmações: baixar pasta por duplo clique e excluir playlist.
     fn pending_confirm(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        if let Some((path, name)) = self.folder_confirm.clone() {
+        if let Some((path, name)) = self.downloads.confirm.clone() {
             let body = format!("«{name}» e todas as subpastas dentro dela. Só os vídeos; o que já existe é pulado.");
             if let Some(ok) = confirm_card(ui, p, full, "Baixar a pasta?", &body, "Baixar") {
-                self.folder_confirm = None;
+                self.downloads.confirm = None;
                 if ok {
                     self.start_folder_scan(ui.ctx(), path, name, false);
                 }
@@ -1770,7 +1725,7 @@ impl App {
                 self.mangas_error = Some(e);
             }
             Msg::FolderPlan { name, dirs_only, dirs, files } => {
-                self.folder_plan = None;
+                self.downloads.plan = None;
                 self.queue_plan(ctx, name, dirs_only, dirs, files);
             }
         }
@@ -1912,7 +1867,7 @@ impl App {
         let player_open = self.player.is_some() && !self.player_hidden;
         let has_overlay = self.show_connect_modal()
             || self.modal.is_some()
-            || self.folder_confirm.is_some()
+            || self.downloads.confirm.is_some()
             || self.pl_delete.is_some()
             || player_open
             || self.reader.is_some();
@@ -4360,12 +4315,13 @@ impl eframe::App for App {
         let now = ui.input(|i| i.time);
         if now >= self.queue_at {
             let active = self
+                .downloads
                 .jobs
                 .lock()
                 .map(|j| j.iter().any(|job| job.started || job.waiting || (job.pause.load(std::sync::atomic::Ordering::Relaxed) && job.error.is_none())))
                 .unwrap_or(false);
             if active {
-                self.save_queue();
+                self.downloads.save_queue();
                 self.queue_at = now + 2.0;
             }
         }
