@@ -7,7 +7,7 @@ use super::*;
 
 impl App {
     pub(crate) fn reader_overlay(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        let Some(view) = self.reader.as_ref().map(ReaderView::of) else { return };
+        let Some(view) = self.reader.current.as_ref().map(ReaderView::of) else { return };
         p.rect_filled(full, CornerRadius::ZERO, Color32::from_rgb(9, 9, 12));
 
         let bar = Rect::from_min_size(full.min, vec2(full.width(), 46.0));
@@ -75,7 +75,7 @@ impl App {
             self.reader_reset_zoom();
         }
         if close_clicked {
-            self.close_reader();
+            self.reader.close();
         }
     }
 
@@ -118,7 +118,7 @@ impl App {
         let area = ui.interact(body, ui.scope_id().with("reader-body"), Sense::click_and_drag());
         if area.dragged() {
             let moved = clamp_pan(view.pan + area.drag_delta(), scaled.unwrap_or(body.size()), body.size());
-            if let Some(reader) = &mut self.reader {
+            if let Some(reader) = &mut self.reader.current {
                 reader.pan = moved;
             }
         }
@@ -181,7 +181,7 @@ impl App {
 
         // O contador segue a página que ocupa o centro da janela: é o que se está lendo.
         let index = webtoon_page_at(&tops, scroll + body.height() * 0.5);
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             reader.webtoon_scroll = scroll;
             reader.webtoon_step = body.height();
             reader.webtoon_anchor = None;

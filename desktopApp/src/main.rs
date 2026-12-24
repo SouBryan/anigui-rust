@@ -26,6 +26,7 @@ mod playlist;
 mod playlist_ui;
 mod presence;
 mod progress;
+mod reader;
 mod reader_ui;
 mod sidebar;
 mod settings;
@@ -40,6 +41,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use downloads::*;
+use reader::*;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
 };
@@ -195,9 +197,7 @@ struct App {
     ctx_menu: Option<(Pos2, CtxTarget, f64)>,
     /// Contêiner aberto no acervo: um `.zip`/`.rar` que guarda capítulos, não páginas. Os capítulos
     /// aparecem como arquivos comuns e só eles vão para o leitor.
-    container: Option<Container>,
     /// Página em que cada capítulo parou, por caminho remoto. Reabrir volta onde estava.
-    reader_progress: progress::Store,
     /// Playlist aguardando confirmação de exclusão.
     pl_delete: Option<u64>,
     scan_rx: Option<Receiver<Msg>>,
@@ -247,11 +247,9 @@ struct App {
     pending_container: Option<(String, String)>,
     /// Pasta pedida por `--folder`, aberta assim que a sessão carregar.
     pending_folder: Option<String>,
-    reader: Option<Reader>,
-    reader_seq: u64,
+    /// Capítulo aberto, contêiner e progresso de leitura.
+    reader: ReaderState,
     presence: presence::Presence,
-    reader_tx: std::sync::mpsc::Sender<ReaderMsg>,
-    reader_rx: std::sync::mpsc::Receiver<ReaderMsg>,
     streams: Vec<external::Stream>,
     player_proxy: Option<external::ProxyHandle>,
     session_rx: Option<std::sync::mpsc::Receiver<Msg>>,
@@ -270,7 +268,6 @@ impl App {
         install(&cc.egui_ctx);
         let catalog_mode = settings.catalog;
         let (cover_tx, cover_rx) = std::sync::mpsc::channel();
-        let (reader_tx, reader_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             frames_left,
             screenshot_sent: false,
@@ -332,8 +329,6 @@ impl App {
             play_click: None,
             folder_click: None,
             ctx_menu: None,
-            container: None,
-            reader_progress: if demo { progress::Store::new() } else { progress::load() },
             pl_delete: None,
             scan_rx: None,
             modal: None,
@@ -370,11 +365,8 @@ impl App {
             pending_read: None,
             pending_container: None,
             pending_folder: None,
-            reader: None,
-            reader_seq: 0,
-            presence: presence::Presence::start(),
-            reader_tx,
-            reader_rx,
+                    reader: ReaderState::new(demo),
+                    presence: presence::Presence::start(),
             streams: Vec::new(),
             player_proxy: None,
             session_rx: None,
@@ -1487,7 +1479,7 @@ impl App {
         };
         self.phase = Phase::Loading;
         self.scroll = 0.0;
-        self.container = None;
+        self.reader.container = None;
         self.search_page = false;
         self.catalog_mode = false;
         self.mangas_mode = false;
@@ -1515,7 +1507,7 @@ impl App {
     }
 
     fn go_back(&mut self, ctx: &egui::Context) {
-        if self.container.take().is_some() {
+        if self.reader.container.take().is_some() {
             self.scroll = 0.0;
             return;
         }
@@ -1527,7 +1519,7 @@ impl App {
     }
 
     fn go_forward(&mut self, ctx: &egui::Context) {
-        if self.container.take().is_some() {
+        if self.reader.container.take().is_some() {
             self.scroll = 0.0;
             return;
         }
@@ -1540,7 +1532,7 @@ impl App {
 
     fn go_up(&mut self, ctx: &egui::Context) {
         // Sair do contêiner volta para a pasta dele, sem recarregar nada.
-        if self.container.take().is_some() {
+        if self.reader.container.take().is_some() {
             self.scroll = 0.0;
             return;
         }
@@ -1797,7 +1789,7 @@ impl App {
     /// telas de catálogo, da busca e do contêiner de capítulos, onde `self.path` não é a pasta do título.
     /// Conta só [`is_volume`]: pasta guardada em contêiner fica sem selo, porque o número mentiria.
     fn manga_volume_gap(&self) -> Option<(usize, usize)> {
-        if self.catalog_mode || self.mangas_mode || self.search_page || self.container.is_some() {
+        if self.catalog_mode || self.mangas_mode || self.search_page || self.reader.container.is_some() {
             return None;
         }
         let entries = self.mangas.as_deref()?;
@@ -1821,7 +1813,7 @@ impl App {
 
         // Leitor de mangá: teclado. Setas/PageUp/PageDown respeitam o modo de leitura; espaço
         // avança, Home/End vão às pontas, F alterna o encaixe, +/- o zoom e 0 volta a 100%.
-        if self.reader.is_some() {
+        if self.reader.current.is_some() {
             let mode = ReaderMode::of(&self.settings);
             let (esc, zoom_in, zoom_out, reset, fit, nav) = ui.input(|i| {
                 let nav = [
@@ -1849,11 +1841,12 @@ impl App {
             });
             let (index, last) = self
                 .reader
+                .current
                 .as_ref()
                 .map(|r| (r.index, r.pages.len().saturating_sub(1)))
                 .unwrap_or((0, 0));
             if esc {
-                self.close_reader();
+                self.reader.close();
             } else {
                 match nav {
                     Some(nav) if mode.is_webtoon() => self.reader_scroll_nav(nav),
@@ -1886,7 +1879,7 @@ impl App {
             || self.downloads.confirm.is_some()
             || self.pl_delete.is_some()
             || player_open
-            || self.reader.is_some();
+            || self.reader.current.is_some();
 
         let (browser_rect, transfer_rect) = if full.width() < 960.0 {
             let transfer_h = 200.0_f32.min((full.height() - 48.0) * 0.35).max(140.0);
@@ -2198,7 +2191,7 @@ impl App {
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
-        if self.container.is_some() {
+        if self.reader.container.is_some() {
             self.container_view(ui, p, inner);
             self.explorer_scrollbar(ui, p, inner);
             return;
@@ -2457,14 +2450,13 @@ impl App {
         };
         self.player = None;
         self.player_proxy = None;
-        self.close_reader();
-        self.reader_seq += 1;
-        let id = self.reader_seq;
+        self.reader.close();
+        let id = self.reader.next_seq();
         // shortcut: o cache guarda o arquivo inteiro do capítulo e nunca é limpo; limpar quando começar a incomodar.
         let file = reader_cache_file(&remote, &title);
-        let start = self.reader_progress.get(&remote).copied().unwrap_or(0);
+        let start = self.reader.start_page(&remote);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.reader = Some(Reader {
+        self.reader.current = Some(Reader {
             id,
             title: title.clone(),
             remote: remote.clone(),
@@ -2487,8 +2479,8 @@ impl App {
             started: presence::now(),
             cancel: cancel.clone(),
         });
-        prune_reader_cache(self.reader.as_ref().map(|reader| reader.file.as_path()));
-        let tx = self.reader_tx.clone();
+        prune_reader_cache(self.reader.current.as_ref().map(|reader| reader.file.as_path()));
+        let tx = self.reader.tx.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             let msg = (|| -> Result<ReaderMsg, String> {
@@ -2527,12 +2519,11 @@ impl App {
             ContainerSource::Remote(remote) => format!("{remote}/{name}"),
             ContainerSource::File(path) => format!("{}/{name}", path.display()),
         };
-        let start = self.reader_progress.get(&remote).copied().unwrap_or(0);
+        let start = self.reader.start_page(&remote);
         let file = reader_cache_file(&remote, &name);
-        self.close_reader();
-        self.reader_seq += 1;
-        let id = self.reader_seq;
-        self.reader = Some(Reader {
+        self.reader.close();
+        let id = self.reader.next_seq();
+        self.reader.current = Some(Reader {
             id,
             title: name.clone(),
             remote,
@@ -2555,12 +2546,15 @@ impl App {
             started: presence::now(),
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
-        prune_reader_cache(self.reader.as_ref().map(|reader| reader.file.as_path()));
-        let tx = self.reader_tx.clone();
+        prune_reader_cache(self.reader.current.as_ref().map(|reader| reader.file.as_path()));
+        let tx = self.reader.tx.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             let msg = (|| -> Result<ReaderMsg, String> {
                 if !file.exists() {
+                    // Sem a pasta do cache, extrair de um contêiner falha com "caminho não encontrado".
+                    std::fs::create_dir_all(reader_cache_dir())
+                        .map_err(|e| format!("pasta do leitor: {e}"))?;
                     match &source {
                         ContainerSource::File(container) => chapter::extract(container, &name, &file)?,
                         ContainerSource::Remote(container) => {
@@ -2579,8 +2573,6 @@ impl App {
                                     .to_owned();
                                 let baixado = reader_cache_file(&container, &nome);
                                 if !baixado.exists() {
-                                    std::fs::create_dir_all(reader_cache_dir())
-                                        .map_err(|e| format!("pasta do leitor: {e}"))?;
                                     let parar = std::sync::atomic::AtomicBool::new(false);
                                     let pausa = std::sync::atomic::AtomicBool::new(false);
                                     client
@@ -2616,7 +2608,7 @@ impl App {
             }
         }
         let catalog = self.catalog.as_deref();
-        let state = if let Some(r) = &self.reader {
+        let state = if let Some(r) = &self.reader.current {
             let series = self.mangas.as_deref().and_then(|entries| manga::series_for(entries, &r.remote));
             let cover = series.map(|entry| entry.image.clone()).filter(|image| !image.is_empty());
             let series = series.map(|entry| entry.title.clone());
@@ -2682,27 +2674,11 @@ impl App {
 
     /// Guarda em que página o capítulo aberto está. Só escreve quando muda de verdade: no contínuo o
     /// índice anda enquanto rola, e regravar a cada quadro seria I/O à toa.
-    fn save_reader_progress(&mut self) {
-        let Some(reader) = &self.reader else { return };
-        if reader.pages.is_empty() {
-            return;
-        }
-        let index = reader.index.min(reader.pages.len() - 1);
-        if self.reader_progress.get(&reader.remote) == Some(&index) {
-            return;
-        }
-        self.reader_progress.insert(reader.remote.clone(), index);
-        if let Err(e) = progress::save(&self.reader_progress) {
-            if cfg!(debug_assertions) {
-                eprintln!("progresso: {e}");
-            }
-        }
-    }
 
     /// Última página pediu a próxima: abre o capítulo seguinte da mesma pasta, ou o próximo capítulo
     /// guardado no contêiner aberto.
     fn reader_next_chapter(&mut self, ctx: &egui::Context) {
-        let Some(reader) = &self.reader else { return };
+        let Some(reader) = &self.reader.current else { return };
         if reader.pages.is_empty() {
             return;
         }
@@ -2711,7 +2687,7 @@ impl App {
         // continua no arquivo seguinte da pasta (o acervo põe `Caps. 1-100.zip` e `Caps. 101-200.zip`
         // lado a lado) em vez de parar no fim do primeiro.
         let mut from = name.clone();
-        if let Some(container) = self.container.clone()
+        if let Some(container) = self.reader.container.clone()
             && container.chapters.iter().any(|chapter| *chapter == name)
         {
             if let Some(next) = next_chapter(container.chapters.iter().map(String::as_str), &name) {
@@ -2738,10 +2714,10 @@ impl App {
         if !is_title_folder(parent.rsplit('/').next().unwrap_or_default()) {
             return;
         }
-        let Some(reader) = self.reader.as_ref().filter(|reader| !reader.pages.is_empty()) else { return };
+        let Some(reader) = self.reader.current.as_ref().filter(|reader| !reader.pages.is_empty()) else { return };
         let id = reader.id;
         let (parent, folder) = (parent.to_owned(), folder.to_owned());
-        let tx = self.reader_tx.clone();
+        let tx = self.reader.tx.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             let found = (|| -> Result<Option<(String, String)>, String> {
@@ -2769,35 +2745,28 @@ impl App {
         });
     }
 
-    fn close_reader(&mut self) {
-        self.save_reader_progress();
-        if let Some(reader) = self.reader.take() {
-            reader.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        prune_reader_cache(None);
-    }
 
     fn reader_zoom_by(&mut self, delta: f32) {
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             reader.zoom = reader_zoom_step(reader.zoom, delta);
         }
     }
 
     fn reader_zoom_scale(&mut self, factor: f32) {
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             reader.zoom = reader_zoom_mul(reader.zoom, factor);
         }
     }
 
     fn reader_reset_zoom(&mut self) {
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             reader.zoom = 1.0;
             reader.pan = egui::Vec2::ZERO;
         }
     }
 
     fn reader_toggle_fit(&mut self) {
-        let fit = match &mut self.reader {
+        let fit = match &mut self.reader.current {
             Some(reader) => {
                 reader.fit_width = !reader.fit_width;
                 reader.pan = egui::Vec2::ZERO;
@@ -2811,7 +2780,7 @@ impl App {
 
     /// Id no MyAnimeList da série que está aberta no leitor, achada pela pasta do arquivo.
     fn reader_mal_id(&self) -> Option<i64> {
-        let remote = &self.reader.as_ref()?.remote;
+        let remote = &self.reader.current.as_ref()?.remote;
         manga::series_for(self.mangas.as_deref().unwrap_or(&[]), remote)?.mal_id
     }
 
@@ -2819,7 +2788,7 @@ impl App {
         let mode = ReaderMode::of(&self.settings).next();
         self.settings.reader_mode = mode.as_str().to_owned();
         let _ = settings::save(&self.settings);
-        let Some(reader) = &mut self.reader else { return };
+        let Some(reader) = &mut self.reader.current else { return };
         reader.mode = mode;
         reader.pan = egui::Vec2::ZERO;
         if mode.is_webtoon() {
@@ -2842,7 +2811,7 @@ impl App {
     /// último quadro; o fim real só é conhecido no desenho, então `Last` fica em `f32::MAX` e é
     /// preso lá.
     fn reader_scroll_nav(&mut self, nav: ReaderNav) {
-        let Some(reader) = &mut self.reader else { return };
+        let Some(reader) = &mut self.reader.current else { return };
         let step = reader.webtoon_step.max(80.0) * 0.85;
         reader.webtoon_scroll = match nav {
             ReaderNav::Prev => (reader.webtoon_scroll - step).max(0.0),
@@ -2853,7 +2822,7 @@ impl App {
     }
 
     fn reader_goto(&mut self, ctx: &egui::Context, index: usize) {
-        let Some(reader) = &mut self.reader else { return };
+        let Some(reader) = &mut self.reader.current else { return };
         if reader.pages.is_empty() || index >= reader.pages.len() || index == reader.index {
             return;
         }
@@ -2876,7 +2845,7 @@ impl App {
                 reader.status = ReaderStatus::Loading;
             }
         }
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             trim_reader_cache(reader);
         }
         self.reader_prefetch(ctx);
@@ -2884,10 +2853,10 @@ impl App {
 
     fn poll_reader(&mut self, ctx: &egui::Context) {
         let mut changed = false;
-        while let Ok(msg) = self.reader_rx.try_recv() {
+        while let Ok(msg) = self.reader.rx.try_recv() {
             // Contêiner não é capítulo: o leitor sai de cena e o acervo lista os capítulos de dentro.
             if let ReaderMsg::Chapters { id, chapters } = &msg
-                && let Some(reader) = self.reader.as_ref().filter(|reader| reader.id == *id)
+                && let Some(reader) = self.reader.current.as_ref().filter(|reader| reader.id == *id)
             {
                 let source = if reader.file.exists() {
                     ContainerSource::File(reader.file.clone())
@@ -2895,39 +2864,39 @@ impl App {
                     ContainerSource::Remote(reader.remote.clone())
                 };
                 let container = Container { source, title: reader.title.clone(), chapters: chapters.clone() };
-                self.close_reader();
-                self.container = Some(container);
+                self.reader.close();
+                self.reader.container = Some(container);
                 self.scroll = 0.0;
                 changed = true;
                 continue;
             }
             // A pasta acabou e o próximo capítulo já veio resolvido da outra versão do título.
             if let ReaderMsg::NextChapter { id, remote, title } = &msg
-                && self.reader.as_ref().is_some_and(|reader| reader.id == *id)
+                && self.reader.current.as_ref().is_some_and(|reader| reader.id == *id)
             {
                 self.open_reader(ctx, remote.clone(), title.clone());
                 changed = true;
                 continue;
             }
-            let Some(reader) = &mut self.reader else { continue };
+            let Some(reader) = &mut self.reader.current else { continue };
             changed |= apply_reader_msg(reader, msg, |name, img| Some(texture_from(ctx, name, img)));
         }
         if changed {
             ctx.request_repaint();
         }
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             trim_reader_cache(reader);
         }
         // Preenche o que faltar (página atual e vizinhas); sem nada faltando, não faz nada.
         self.reader_prefetch(ctx);
-        self.save_reader_progress();
+        self.reader.save_progress();
     }
 
     /// Decodifica em segundo plano a página atual e as vizinhas (`atual ± PREFETCH`), para a virada
     /// não pagar decode. Medido nos volumes do acervo: abrir o arquivo custa ~7 ms e decodificar
     /// domina (10–45 ms por página), então vale decodificar adiantado.
     fn reader_prefetch(&mut self, ctx: &egui::Context) {
-        let Some(reader) = &mut self.reader else { return };
+        let Some(reader) = &mut self.reader.current else { return };
         if reader.pages.is_empty() {
             return;
         }
@@ -2950,7 +2919,7 @@ impl App {
         }
         let id = reader.id;
         let file = reader.file.clone();
-        let tx = self.reader_tx.clone();
+        let tx = self.reader.tx.clone();
         for index in wanted {
             reader.pending.insert(index);
             let name = reader.pages[index].clone();
@@ -3080,7 +3049,7 @@ impl App {
             }
         }
 
-        if let Some(container) = &self.container {
+        if let Some(container) = &self.reader.container {
             let cy = rect.center().y;
             let count = container.chapters.len().to_string();
             draw_badge(p, pos2(rect.left() + 14.0, cy - 15.0), &count, "capítulos", Icon::File);
