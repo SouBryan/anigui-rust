@@ -750,6 +750,8 @@ impl App {
 
     /// Menu da engrenagem no desenho do player de referência: cartão de 320 px colado acima da
     /// barra, linhas de 50 px, valor em cinza à direita e a lista de opções no lugar das linhas.
+    /// Menu da engrenagem: o nível aberto (`player` é a raiz), o painel e as linhas. Só lê estado e
+    /// devolve o que o clique pediu.
     fn player_menu_ui(
         &self,
         ui: &mut egui::Ui,
@@ -759,111 +761,12 @@ impl App {
         anchor: Rect,
         bounds: Rect,
     ) -> MenuAction {
-        const W: f32 = 320.0;
-        const ROW: f32 = 50.0;
-
-        struct Row {
-            label: String,
-            value: String,
-            selected: bool,
-            disabled: bool,
-            act: MenuAction,
-        }
-
         let (tracks, speed) = match player.lock() {
             Ok(pl) => (pl.tracks(), pl.speed()),
             Err(_) => (Vec::new(), 1.0),
         };
-        let current = |k: &str| {
-            tracks
-                .iter()
-                .find(|t| t.kind == k && t.selected)
-                .map(|t| t.label())
-                .unwrap_or_else(|| "Nenhum".to_owned())
-        };
-
-        let sub_title = match kind {
-            "audio" => Some("Áudio"),
-            "sub" => Some("Legendas/CC"),
-            "speed" => Some("Velocidade"),
-            _ => None,
-        };
-        let mut rows: Vec<Row> = Vec::new();
-        if let Some(title) = sub_title {
-            rows.push(Row {
-                label: title.to_owned(),
-                value: String::new(),
-                selected: false,
-                disabled: false,
-                act: MenuAction::Voltar,
-            });
-            match kind {
-                "speed" => {
-                    for s in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] {
-                        rows.push(Row {
-                            label: format!("{s}x"),
-                            value: String::new(),
-                            selected: (speed - s).abs() < 0.01,
-                            disabled: false,
-                            act: MenuAction::Escolher(s),
-                        });
-                    }
-                }
-                _ => {
-                    if kind == "sub" {
-                        rows.push(Row {
-                            label: "Desativadas".to_owned(),
-                            value: String::new(),
-                            selected: !tracks.iter().any(|t| t.kind == "sub" && t.selected),
-                            disabled: false,
-                            act: MenuAction::Escolher(-1.0),
-                        });
-                    }
-                    for t in tracks.iter().filter(|t| t.kind == kind) {
-                        rows.push(Row {
-                            label: t.label(),
-                            value: String::new(),
-                            selected: t.selected,
-                            disabled: false,
-                            act: MenuAction::Escolher(t.id as f64),
-                        });
-                    }
-                    if rows.len() == 1 {
-                        rows.push(Row {
-                            label: "Nenhuma faixa disponível".to_owned(),
-                            value: String::new(),
-                            selected: false,
-                            disabled: true,
-                            act: MenuAction::Escolher(-2.0),
-                        });
-                    }
-                }
-            }
-        } else {
-            for (label, value, target) in [
-                ("Áudio".to_owned(), current("audio"), "audio"),
-                ("Legendas/CC".to_owned(), current("sub"), "sub"),
-                ("Velocidade de reprodução".to_owned(), format!("{speed}x"), "speed"),
-            ] {
-                rows.push(Row { label, value, selected: false, disabled: false, act: MenuAction::Abrir(target) });
-            }
-            // O player de referência não tem botão de episódio anterior; aqui a ação mora no menu
-            // para não perder o recurso da fila.
-            if self.queue_pos > 0 {
-                rows.push(Row {
-                    label: "Episódio anterior".to_owned(),
-                    value: String::new(),
-                    selected: false,
-                    disabled: false,
-                    act: MenuAction::Anterior,
-                });
-            }
-        }
-
-        let h = rows.len() as f32 * ROW;
-        let x = (anchor.right() - W).clamp(bounds.left() + 8.0, (bounds.right() - W - 8.0).max(bounds.left() + 8.0));
-        let y = (anchor.top() - h).clamp(bounds.top() + 8.0, (bounds.bottom() - h - 8.0).max(bounds.top() + 8.0));
-        let panel = Rect::from_min_size(pos2(x, y), vec2(W, h));
+        let rows = self.menu_rows(kind, &tracks, speed);
+        let panel = menu_panel(anchor, bounds, rows.len());
         p.rect_filled(panel, CornerRadius::same(8), player_panel());
         p.rect_stroke(
             panel,
@@ -874,56 +777,11 @@ impl App {
 
         let mut clicado: Option<MenuAction> = None;
         for (i, row) in rows.iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(panel.left(), panel.top() + i as f32 * ROW), vec2(W, ROW));
-            let resp = ui.interact(rect, ui.scope_id().with(("pm", kind, i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(14));
-            }
-            let cy = rect.center().y;
-            let tx = if matches!(row.act, MenuAction::Voltar) {
-                icons::draw(
-                    p,
-                    Rect::from_center_size(pos2(rect.left() + 20.0, cy), vec2(16.0, 16.0)),
-                    Icon::ArrowLeft,
-                    MUTED(),
-                    2.0,
-                );
-                rect.left() + 44.0
-            } else {
-                rect.left() + 20.0
-            };
-            let label_color = if row.disabled { MUTED() } else { WHITE() };
-            text(p, pos2(tx, cy - 9.0), &truncate(&row.label, 34), font(14.0, 500), label_color);
-            if !row.value.is_empty() {
-                let v = truncate(&row.value, 24);
-                let vw = text_width_p(p, &v, font(14.0, 400));
-                text(
-                    p,
-                    pos2(rect.right() - 20.0 - 20.0 - vw, cy - 9.0),
-                    &v,
-                    font(14.0, 400),
-                    Color32::from_rgb(0xbb, 0xbb, 0xbb),
-                );
-            }
-            if matches!(row.act, MenuAction::Abrir(_)) {
-                icons::draw(
-                    p,
-                    Rect::from_center_size(pos2(rect.right() - 26.0, cy), vec2(16.0, 16.0)),
-                    Icon::ChevronRight,
-                    Color32::from_rgb(0xbb, 0xbb, 0xbb),
-                    2.0,
-                );
-            }
-            if row.selected {
-                icons::draw(
-                    p,
-                    Rect::from_center_size(pos2(rect.right() - 22.0, cy), vec2(16.0, 16.0)),
-                    Icon::Check,
-                    player_accent(),
-                    2.0,
-                );
-            }
-            if resp.clicked() && !row.disabled {
+            let rect = Rect::from_min_size(
+                pos2(panel.left(), panel.top() + i as f32 * MENU_ROW_H),
+                vec2(MENU_W, MENU_ROW_H),
+            );
+            if self.menu_row_draw(ui, p, row, rect, ui.scope_id().with(("pm", kind, i))) {
                 clicado = Some(row.act);
             }
         }
@@ -937,6 +795,152 @@ impl App {
         }
 
         clicado.unwrap_or(MenuAction::Nada)
+    }
+
+    /// As linhas do nível aberto: a raiz (áudio, legendas, velocidade e o episódio anterior) ou o
+    /// submenu das faixas. `speed` e as faixas vêm do mpv, lidas uma vez pelo chamador.
+    fn menu_rows(&self, kind: &str, tracks: &[player::Track], speed: f64) -> Vec<MenuRow> {
+        let current = |k: &str| {
+            tracks
+                .iter()
+                .find(|t| t.kind == k && t.selected)
+                .map(|t| t.label())
+                .unwrap_or_else(|| "Nenhum".to_owned())
+        };
+        let sub_title = match kind {
+            "audio" => Some("Áudio"),
+            "sub" => Some("Legendas/CC"),
+            "speed" => Some("Velocidade"),
+            _ => None,
+        };
+
+        let mut rows: Vec<MenuRow> = Vec::new();
+        let Some(title) = sub_title else {
+            for (label, value, target) in [
+                ("Áudio".to_owned(), current("audio"), "audio"),
+                ("Legendas/CC".to_owned(), current("sub"), "sub"),
+                ("Velocidade de reprodução".to_owned(), format!("{speed}x"), "speed"),
+            ] {
+                rows.push(MenuRow { label, value, selected: false, disabled: false, act: MenuAction::Abrir(target) });
+            }
+            // O player de referência não tem botão de episódio anterior; aqui a ação mora no menu
+            // para não perder o recurso da fila.
+            if self.queue_pos > 0 {
+                rows.push(MenuRow {
+                    label: "Episódio anterior".to_owned(),
+                    value: String::new(),
+                    selected: false,
+                    disabled: false,
+                    act: MenuAction::Anterior,
+                });
+            }
+            return rows;
+        };
+
+        rows.push(MenuRow {
+            label: title.to_owned(),
+            value: String::new(),
+            selected: false,
+            disabled: false,
+            act: MenuAction::Voltar,
+        });
+        match kind {
+            "speed" => {
+                for s in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] {
+                    rows.push(MenuRow {
+                        label: format!("{s}x"),
+                        value: String::new(),
+                        selected: (speed - s).abs() < 0.01,
+                        disabled: false,
+                        act: MenuAction::Escolher(s),
+                    });
+                }
+            }
+            _ => {
+                if kind == "sub" {
+                    rows.push(MenuRow {
+                        label: "Desativadas".to_owned(),
+                        value: String::new(),
+                        selected: !tracks.iter().any(|t| t.kind == "sub" && t.selected),
+                        disabled: false,
+                        act: MenuAction::Escolher(-1.0),
+                    });
+                }
+                for t in tracks.iter().filter(|t| t.kind == kind) {
+                    rows.push(MenuRow {
+                        label: t.label(),
+                        value: String::new(),
+                        selected: t.selected,
+                        disabled: false,
+                        act: MenuAction::Escolher(t.id as f64),
+                    });
+                }
+                if rows.len() == 1 {
+                    rows.push(MenuRow {
+                        label: "Nenhuma faixa disponível".to_owned(),
+                        value: String::new(),
+                        selected: false,
+                        disabled: true,
+                        act: MenuAction::Escolher(-2.0),
+                    });
+                }
+            }
+        }
+        rows
+    }
+
+    /// Uma linha do menu: fundo do hover, rótulo (com a seta do voltar), valor à direita, o chevron
+    /// do submenu e o check do escolhido. Devolve `true` quando a linha foi clicada.
+    fn menu_row_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, row: &MenuRow, rect: Rect, id: egui::Id) -> bool {
+        let resp = ui.interact(rect, id, Sense::click());
+        if resp.hovered() {
+            p.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(14));
+        }
+        let cy = rect.center().y;
+        let tx = if matches!(row.act, MenuAction::Voltar) {
+            icons::draw(
+                p,
+                Rect::from_center_size(pos2(rect.left() + 20.0, cy), vec2(16.0, 16.0)),
+                Icon::ArrowLeft,
+                MUTED(),
+                2.0,
+            );
+            rect.left() + 44.0
+        } else {
+            rect.left() + 20.0
+        };
+        let label_color = if row.disabled { MUTED() } else { WHITE() };
+        text(p, pos2(tx, cy - 9.0), &truncate(&row.label, 34), font(14.0, 500), label_color);
+        if !row.value.is_empty() {
+            let v = truncate(&row.value, 24);
+            let vw = text_width_p(p, &v, font(14.0, 400));
+            text(
+                p,
+                pos2(rect.right() - 20.0 - 20.0 - vw, cy - 9.0),
+                &v,
+                font(14.0, 400),
+                Color32::from_rgb(0xbb, 0xbb, 0xbb),
+            );
+        }
+        if matches!(row.act, MenuAction::Abrir(_)) {
+            icons::draw(
+                p,
+                Rect::from_center_size(pos2(rect.right() - 26.0, cy), vec2(16.0, 16.0)),
+                Icon::ChevronRight,
+                Color32::from_rgb(0xbb, 0xbb, 0xbb),
+                2.0,
+            );
+        }
+        if row.selected {
+            icons::draw(
+                p,
+                Rect::from_center_size(pos2(rect.right() - 22.0, cy), vec2(16.0, 16.0)),
+                Icon::Check,
+                player_accent(),
+                2.0,
+            );
+        }
+        resp.clicked() && !row.disabled
     }
 
 }
@@ -1185,6 +1189,29 @@ struct PlayerAction {
     menu: MenuAction,
 }
 
+/// Largura do menu da engrenagem e altura de cada linha dele.
+const MENU_W: f32 = 320.0;
+const MENU_ROW_H: f32 = 50.0;
+
+/// Uma linha do menu da engrenagem: o que mostra, o valor à direita, se está marcada, se está
+/// desabilitada e o que o clique pede.
+struct MenuRow {
+    label: String,
+    value: String,
+    selected: bool,
+    disabled: bool,
+    act: MenuAction,
+}
+
+/// Onde o menu cai: acima da engrenagem, alinhado à direita dela e preso dentro da área do vídeo,
+/// com 8 px de respiro nas bordas.
+fn menu_panel(anchor: Rect, bounds: Rect, rows: usize) -> Rect {
+    let h = rows as f32 * MENU_ROW_H;
+    let x = (anchor.right() - MENU_W).clamp(bounds.left() + 8.0, (bounds.right() - MENU_W - 8.0).max(bounds.left() + 8.0));
+    let y = (anchor.top() - h).clamp(bounds.top() + 8.0, (bounds.bottom() - h - 8.0).max(bounds.top() + 8.0));
+    Rect::from_min_size(pos2(x, y), vec2(MENU_W, h))
+}
+
 /// O que o menu da engrenagem pediu, para o `apply` executar.
 #[derive(Clone, Copy, Default)]
 enum MenuAction {
@@ -1308,6 +1335,29 @@ mod tests {
         let vazio = fit_aspect(janela(0.0, 0.0), ASPECT_16_9);
         assert!(vazio.width() >= 1.0 && vazio.height() >= 1.0);
     }
+    #[test]
+    fn o_menu_do_player_cai_acima_da_engrenagem_e_dentro_do_video() {
+        let video = janela(1889.0, 816.0);
+        let anchor = player_gear_rect(player_bar_geom(video));
+        let painel = menu_panel(anchor, video, 5);
+
+        assert_eq!(painel.width(), MENU_W);
+        assert_eq!(painel.height(), 5.0 * MENU_ROW_H);
+        assert_eq!(painel.bottom(), anchor.top(), "nasce acima da engrenagem");
+        assert_eq!(painel.right(), anchor.right(), "alinhado com ela");
+        assert!(video.contains_rect(painel));
+    }
+
+    #[test]
+    fn menu_colado_no_topo_do_video_encosta_no_respiro_de_oito() {
+        let video = janela(800.0, 400.0);
+        let anchor = Rect::from_min_size(pos2(700.0, 4.0), vec2(44.0, 44.0));
+        let painel = menu_panel(anchor, video, 6);
+
+        assert_eq!(painel.top(), video.top() + 8.0, "não sai por cima");
+        assert!(video.contains_rect(painel));
+    }
+
     #[test]
     fn a_engrenagem_fica_no_canto_direito_da_fileira_de_botoes() {
         let bars = player_bar_geom(Rect::from_min_size(pos2(0.0, 0.0), vec2(1889.0, 816.0)));
