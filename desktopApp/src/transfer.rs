@@ -12,11 +12,27 @@ const LIST_PAD: f32 = 12.0;
 /// Largura do bloco dos dois botões do cartão, descontada do nome.
 const CARD_BUTTONS_W: f32 = 104.0;
 
-/// O que um cartão pediu: retomar o download (quando ainda não começou) ou cancelar.
+/// O que o painel de transferências pediu, para aplicar depois de desenhar. Os cartões que ainda
+/// não começaram entram em `resume`/`cancelled`; os que já começaram, em `toggle_pause`/
+/// `cancel_started`, porque quem manda neles é a thread do download.
 #[derive(Default)]
-struct CardAction {
-    resume: bool,
-    cancel: bool,
+struct TransferAction {
+    /// Limpar os concluídos da fila.
+    clean_done: bool,
+    /// Pausar (true) ou retomar (false) a fila inteira.
+    pause_all: Option<bool>,
+    /// Cancelar todas as transferências.
+    cancel_all: bool,
+    /// Rolagem da lista, já travada no que cabe.
+    scroll: Option<f32>,
+    /// Retomar o download de um item que ainda estava esperando.
+    resume: Option<u64>,
+    /// Cancelar itens que ainda estavam esperando.
+    cancelled: Vec<u64>,
+    /// Pausar ou retomar um download que já começou: (id, estava pausado).
+    toggle_pause: Option<(u64, bool)>,
+    /// Cancelar um download que já começou.
+    cancel_started: Option<u64>,
 }
 
 /// Porcentagem concluída, sem divisão por zero quando o servidor não mandou o tamanho.
@@ -88,18 +104,58 @@ fn card_rect(list: Rect, i: usize, scroll: f32) -> Rect {
 
 impl App {
     pub(crate) fn transfer_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+        let action = self.transfer_draw(ui, p, rect);
+        self.apply_transfer(ui.ctx(), action);
+    }
+
+    /// Executa o que o painel pediu. Só aqui a fila muda.
+    fn apply_transfer(&mut self, ctx: &egui::Context, action: TransferAction) {
+        if action.clean_done {
+            self.downloads.clean_done();
+            self.downloads.save_queue();
+        }
+        if let Some(paused) = action.pause_all {
+            self.downloads.pause_all(paused);
+        }
+        if action.cancel_all {
+            self.downloads.cancel_all();
+            self.downloads.save_queue();
+        }
+        if let Some(scroll) = action.scroll {
+            self.downloads.scroll = scroll;
+        }
+        if let Some((id, paused)) = action.toggle_pause {
+            self.downloads.toggle_pause(id, paused);
+        }
+        if let Some(id) = action.cancel_started {
+            self.downloads.cancel_started(id);
+        }
+        if let Some(id) = action.resume {
+            self.start_job(ctx, id);
+        }
+        if !action.cancelled.is_empty() {
+            self.downloads.mark_cancelled(&action.cancelled);
+            self.downloads.save_queue();
+        }
+    }
+
+    /// O painel desenhado: cabeçalho, fila vazia ou os cartões. Só lê estado e devolve o que os
+    /// cliques pediram.
+    fn transfer_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> TransferAction {
+        let mut action = TransferAction::default();
         draw_panel(p, rect, RADIUS_CARD);
-        let list_rect = self.transfer_header(ui, p, rect);
+        let list_rect = self.transfer_header(ui, p, rect, &mut action);
         let jobs = self.downloads.snapshot();
         if jobs.is_empty() {
-            self.transfer_empty(p, list_rect);
-            return;
+            self.transfer_empty(p, list_rect, &mut action);
+            return action;
         }
-        self.transfer_list(ui, p, list_rect, &jobs);
+        self.transfer_list(ui, p, list_rect, &jobs, &mut action);
+        action
     }
 
     /// Cabeçalho: título e os três botões que agem na fila inteira. Devolve a área da lista.
-    fn transfer_header(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> Rect {
+    fn transfer_header(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, action: &mut TransferAction) -> Rect {
         let header = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_H));
         p.hline(header.left()..=header.right(), header.bottom(), Stroke::new(1.0, BORDER_HALF()));
         let cy = header.center().y;
@@ -132,8 +188,7 @@ impl App {
         )
         .clicked()
         {
-            self.downloads.clean_done();
-            self.downloads.save_queue();
+            action.clean_done = true;
         }
         if icon_button(
             ui,
@@ -147,7 +202,7 @@ impl App {
         )
         .clicked()
         {
-            self.downloads.pause_all(!any_paused);
+            action.pause_all = Some(!any_paused);
         }
         if icon_button(
             ui,
@@ -161,15 +216,14 @@ impl App {
         )
         .clicked()
         {
-            self.downloads.cancel_all();
-            self.downloads.save_queue();
+            action.cancel_all = true;
         }
 
         Rect::from_min_max(pos2(rect.left(), header.bottom()), rect.max).shrink(LIST_PAD)
     }
 
     /// Fila vazia: o convite e, enquanto o mapeamento roda, quantos itens já foram vistos.
-    fn transfer_empty(&mut self, p: &egui::Painter, list_rect: Rect) {
+    fn transfer_empty(&self, p: &egui::Painter, list_rect: Rect, action: &mut TransferAction) {
         icons::draw(
             p,
             Rect::from_center_size(pos2(list_rect.center().x, list_rect.center().y - 22.0), vec2(28.0, 28.0)),
@@ -191,46 +245,31 @@ impl App {
         let hint = p.layout_job(job);
         let y = (list_rect.center().y + 28.0).min(list_rect.bottom() - hint.size().y);
         p.galley(pos2(list_rect.center().x, y), hint, MUTED());
-        self.downloads.scroll = 0.0;
+        action.scroll = Some(0.0);
     }
 
     /// A fila: rolagem, os cartões visíveis e o que eles pediram no fim do quadro.
-    fn transfer_list(&mut self, ui: &mut egui::Ui, p: &egui::Painter, list_rect: Rect, jobs: &[Job]) {
+    fn transfer_list(&self, ui: &mut egui::Ui, p: &egui::Painter, list_rect: Rect, jobs: &[Job], action: &mut TransferAction) {
+        let mut scroll = self.downloads.scroll;
         if ui.rect_contains_pointer(list_rect) {
-            self.downloads.scroll -= ui.input(|i| i.smooth_scroll_delta.y);
+            scroll -= ui.input(|i| i.smooth_scroll_delta.y);
         }
-        self.downloads.scroll =
-            self.downloads.scroll.clamp(0.0, max_scroll(list_total_h(jobs.len()), list_rect.height()));
+        let scroll = scroll.clamp(0.0, max_scroll(list_total_h(jobs.len()), list_rect.height()));
+        action.scroll = Some(scroll);
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(list_rect));
         let tp = &clipped;
-        let mut resume: Option<u64> = None;
-        let mut cancelled_now: Vec<u64> = Vec::new();
         for (i, job) in jobs.iter().enumerate() {
-            let card = card_rect(list_rect, i, self.downloads.scroll);
+            let card = card_rect(list_rect, i, scroll);
             if !list_rect.intersects(card) {
                 continue;
             }
-            let action = self.transfer_card(ui, tp, card, job);
-            if action.resume {
-                resume = Some(job.id);
-            }
-            if action.cancel {
-                cancelled_now.push(job.id);
-            }
-        }
-        if let Some(id) = resume {
-            self.start_job(ui.ctx(), id);
-        }
-        if !cancelled_now.is_empty() {
-            self.downloads.mark_cancelled(&cancelled_now);
-            self.downloads.save_queue();
+            self.transfer_card(ui, tp, card, job, action);
         }
     }
 
     /// Um cartão da fila: nome, estado, detalhe, os dois botões e a barra de progresso.
-    fn transfer_card(&mut self, ui: &mut egui::Ui, tp: &egui::Painter, card: Rect, job: &Job) -> CardAction {
-        let mut action = CardAction::default();
+    fn transfer_card(&self, ui: &mut egui::Ui, tp: &egui::Painter, card: Rect, job: &Job, action: &mut TransferAction) {
         tp.rect_filled(card, CornerRadius::same(RADIUS_TABLE), SECONDARY_HALF());
         tp.rect_stroke(card, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
 
@@ -260,9 +299,9 @@ impl App {
         .clicked()
         {
             if job.started {
-                self.downloads.toggle_pause(job.id, paused);
+                action.toggle_pause = Some((job.id, paused));
             } else {
-                action.resume = true;
+                action.resume = Some(job.id);
             }
         }
 
@@ -280,9 +319,9 @@ impl App {
         .clicked()
         {
             if job.started {
-                self.downloads.cancel_started(job.id);
+                action.cancel_started = Some(job.id);
             } else {
-                action.cancel = true;
+                action.cancelled.push(job.id);
             }
         }
 
@@ -300,7 +339,6 @@ impl App {
         if frac > 0.0 {
             tp.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, 4.0)), CornerRadius::same(2), bar_color);
         }
-        action
     }
 }
 
