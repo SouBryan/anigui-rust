@@ -36,11 +36,12 @@ mod transfer;
 mod ui_kit;
 mod vault;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use downloads::*;
+use catalog::CatalogState;
 use explorer::ExplorerState;
 use player::PlayerState;
 use reader::*;
@@ -138,33 +139,8 @@ struct App {
     /// Explorador: pasta aberta, o que ela tem, histórico, seleção e rolagem.
     explorer: ExplorerState,
     session: Option<Value>,
-    query: String,
-    last_query: String,
-    search_at: f64,
-    search: Option<SearchResponse>,
-    search_hits: Vec<catalog::Entry>,
-    search_page: bool,
-    search_loading: bool,
-    catalog_mode: bool,
-    catalog: Option<Vec<catalog::Entry>>,
-    catalog_progress: Option<(usize, usize)>,
-    catalog_error: Option<String>,
-    catalog_rx: Option<Receiver<Msg>>,
-    catalog_letter: Option<char>,
-    mangas_mode: bool,
-    mangas: Option<Vec<catalog::Entry>>,
-    mangas_progress: Option<(usize, usize)>,
-    mangas_error: Option<String>,
-    mangas_rx: Option<Receiver<Msg>>,
-    mangas_letter: Option<char>,
-    /// Lista já filtrada da tela de mangá e a chave (busca, letra, tamanho do catálogo) que a gerou.
-    /// Sem isso a grade refiltrava e clonava as 1.016 entradas a cada quadro.
-    mangas_filter: Vec<catalog::Entry>,
-    mangas_filter_for: Option<(String, Option<char>, usize)>,
-    covers: CoverCache<egui::TextureHandle>,
-    cover_failed: HashSet<i64>,
-    cover_tx: std::sync::mpsc::Sender<(i64, Option<Vec<u8>>)>,
-    cover_rx: Receiver<(i64, Option<Vec<u8>>)>,
+    /// Catálogo de anime, catálogo de mangá, busca do cabeçalho e cache de capas.
+    catalog: CatalogState,
     favorites: Vec<String>,
     favorites_open: bool,
     playlists: playlist::Store,
@@ -238,7 +214,6 @@ impl App {
         theme::set_mode(theme::Mode::parse(&settings.theme));
         install(&cc.egui_ctx);
         let catalog_mode = settings.catalog;
-        let (cover_tx, cover_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             frames_left,
             screenshot_sent: false,
@@ -246,31 +221,7 @@ impl App {
             phase: Phase::Loading,
             explorer: ExplorerState::new(view),
             session: None,
-            query: String::new(),
-            last_query: String::new(),
-            search_at: 0.0,
-            search: None,
-            search_hits: Vec::new(),
-            search_page: false,
-            search_loading: false,
-            catalog_mode,
-            catalog: if demo { None } else { catalog::load_cache(catalog::CACHE_SECS) },
-            catalog_progress: None,
-            catalog_error: None,
-            catalog_rx: None,
-            catalog_letter: None,
-            mangas_mode: false,
-            mangas: if demo { None } else { manga::load_cache(manga::CACHE_SECS) },
-            mangas_progress: None,
-            mangas_error: None,
-            mangas_rx: None,
-            mangas_letter: None,
-            mangas_filter: Vec::new(),
-            mangas_filter_for: None,
-            covers: CoverCache::new(COVER_BUDGET),
-            cover_failed: HashSet::new(),
-            cover_tx,
-            cover_rx,
+            catalog: CatalogState::new(demo, catalog_mode),
             favorites: if demo { vec!["Animes".to_owned()] } else { load_favorites() },
             favorites_open: true,
             playlists: playlist::load(),
@@ -330,7 +281,7 @@ impl App {
         }
         if !demo {
             // O catálogo alimenta a busca local exata; o cache de 4 h evita repetir.
-            app.load_catalog(&cc.egui_ctx);
+            app.catalog.load_catalog(&cc.egui_ctx);
         }
         let args: Vec<String> = std::env::args().collect();
 
@@ -359,26 +310,26 @@ impl App {
         match std::env::var("ANIGUI_SHOT_STATE").as_deref() {
             Ok("list") => app.explorer.view = View::List,
             Ok("catalog") => {
-                app.catalog_mode = true;
+                app.catalog.catalog_mode = true;
                 app.active_playlist = None;
-                app.load_catalog(&cc.egui_ctx);
+                app.catalog.load_catalog(&cc.egui_ctx);
             }
             Ok("mangas") => {
-                app.mangas_mode = true;
-                app.catalog_mode = false;
+                app.catalog.mangas_mode = true;
+                app.catalog.catalog_mode = false;
                 app.active_playlist = None;
                 if let Ok(q) = std::env::var("ANIGUI_SHOT_QUERY") {
-                    app.query = q;
+                    app.catalog.query = q;
                 }
-                app.load_mangas(&cc.egui_ctx);
+                app.catalog.load_mangas(&cc.egui_ctx);
             }
             Ok("playlist") => {
-                app.catalog_mode = false;
+                app.catalog.catalog_mode = false;
                 app.active_playlist = app.playlists.playlists.first().map(|p| p.id);
             }
             Ok("search") => {
-                app.query = std::env::var("ANIGUI_SHOT_QUERY").unwrap_or_else(|_| "re:zero".to_owned());
-                app.search_page = true;
+                app.catalog.query = std::env::var("ANIGUI_SHOT_QUERY").unwrap_or_else(|_| "re:zero".to_owned());
+                app.catalog.search_page = true;
                 app.explorer.scroll = 0.0;
             }
             Ok("settings") => {
@@ -392,9 +343,9 @@ impl App {
         // primeiro "Voltar" de uma pasta tem que cair no catálogo, não no Acervo.
         app.explorer.history = History::new(match app.active_playlist {
             Some(id) => Spot::Playlist(id),
-            None if app.search_page => Spot::Search(app.query.trim().to_owned()),
-            None if app.catalog_mode => Spot::Catalog,
-            None if app.mangas_mode => Spot::Mangas,
+            None if app.catalog.search_page => Spot::Search(app.catalog.query.trim().to_owned()),
+            None if app.catalog.catalog_mode => Spot::Catalog,
+            None if app.catalog.mangas_mode => Spot::Mangas,
             None => Spot::Folder(String::new()),
         });
         app
@@ -529,33 +480,6 @@ impl App {
         });
     }
 
-    fn load_catalog(&mut self, ctx: &egui::Context) {
-        if self.catalog.is_some() || self.catalog_rx.is_some() {
-            return;
-        }
-        if let Some(entries) = catalog::load_cache(catalog::CACHE_SECS) {
-            self.catalog = Some(entries);
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.catalog_rx = Some(rx);
-        self.catalog_progress = Some((0, 0));
-        self.catalog_error = None;
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let mut report = |done: usize, total: usize| {
-                let _ = tx.send(Msg::CatalogProgress(done, total));
-                ctx.request_repaint();
-            };
-            let msg = match catalog::fetch(&mut report) {
-                Ok(entries) => Msg::CatalogReady(entries),
-                Err(e) => Msg::CatalogFailed(e),
-            };
-            let _ = tx.send(msg);
-            ctx.request_repaint();
-        });
-    }
-
     /// Renova a sessão em segundo plano e devolve o Cookie novo ao proxy.
     /// Quem decide é o servidor (401 no proxy) e não o relógio local: máquina com a hora
     /// errada nunca acharia que o token venceu.
@@ -602,177 +526,64 @@ impl App {
     }
 
     fn poll_catalog(&mut self, _ctx: &egui::Context) {
-        let Some(rx) = self.catalog_rx.take() else { return };
+        let Some(rx) = self.catalog.rx.take() else { return };
         loop {
             match rx.try_recv() {
-                Ok(Msg::CatalogProgress(done, total)) => self.catalog_progress = Some((done, total)),
+                Ok(Msg::CatalogProgress(done, total)) => self.catalog.progress = Some((done, total)),
                 Ok(msg @ Msg::CatalogReady(_)) | Ok(msg @ Msg::CatalogFailed(_)) => {
-                    self.apply_catalog(msg);
+                    self.catalog.apply_catalog(msg);
                     return;
                 }
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => {
-                    self.catalog_rx = Some(rx);
+                    self.catalog.rx = Some(rx);
                     return;
                 }
                 Err(TryRecvError::Disconnected) => {
-                    self.catalog_progress = None;
-                    self.catalog_error = Some("catálogo interrompido".to_owned());
+                    self.catalog.progress = None;
+                    self.catalog.error = Some("catálogo interrompido".to_owned());
                     return;
                 }
             }
         }
-    }
-
-    fn apply_catalog(&mut self, msg: Msg) {
-        match msg {
-            Msg::CatalogReady(entries) => {
-                self.catalog = Some(entries);
-                self.catalog_progress = None;
-                self.catalog_error = None;
-            }
-            Msg::CatalogFailed(e) => {
-                self.catalog_progress = None;
-                self.catalog_error = Some(e);
-            }
-            _ => {}
-        }
-    }
-
-    /// Carrega o catálogo de mangá da API própria. O cache já foi tentado no `new`.
-    fn load_mangas(&mut self, ctx: &egui::Context) {
-        if self.mangas.is_some() || self.mangas_rx.is_some() {
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.mangas_rx = Some(rx);
-        self.mangas_progress = Some((0, 0));
-        self.mangas_error = None;
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let mut report = |done: usize, total: usize| {
-                let _ = tx.send(Msg::MangaProgress(done, total));
-                ctx.request_repaint();
-            };
-            let msg = match manga::fetch(&mut report) {
-                Ok(entries) => Msg::MangaReady(entries),
-                Err(e) => Msg::MangaFailed(e),
-            };
-            let _ = tx.send(msg);
-            ctx.request_repaint();
-        });
     }
 
     fn poll_mangas(&mut self, _ctx: &egui::Context) {
-        let Some(rx) = self.mangas_rx.take() else { return };
+        let Some(rx) = self.catalog.manga_rx.take() else { return };
         loop {
             match rx.try_recv() {
-                Ok(Msg::MangaProgress(done, total)) => self.mangas_progress = Some((done, total)),
+                Ok(Msg::MangaProgress(done, total)) => self.catalog.manga_progress = Some((done, total)),
                 Ok(msg @ Msg::MangaReady(_)) | Ok(msg @ Msg::MangaFailed(_)) => {
-                    self.apply_mangas(msg);
+                    self.catalog.apply_mangas(msg);
                     return;
                 }
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => {
-                    self.mangas_rx = Some(rx);
+                    self.catalog.manga_rx = Some(rx);
                     return;
                 }
                 Err(TryRecvError::Disconnected) => {
-                    self.mangas_progress = None;
-                    self.mangas_error = Some("catálogo de mangá interrompido".to_owned());
+                    self.catalog.manga_progress = None;
+                    self.catalog.manga_error = Some("catálogo de mangá interrompido".to_owned());
                     return;
                 }
             }
         }
     }
 
-    fn apply_mangas(&mut self, msg: Msg) {
-        match msg {
-            Msg::MangaReady(entries) => {
-                self.mangas = Some(entries);
-                self.mangas_filter_for = None;
-                self.mangas_progress = None;
-                self.mangas_error = None;
-            }
-            Msg::MangaFailed(e) => {
-                self.mangas_progress = None;
-                self.mangas_error = Some(e);
-            }
-            _ => {}
-        }
-    }
-
-    /// Cobre a busca: com catálogo em memória a filtragem é exata e local.
-    fn search_hits_now(&self) -> Vec<catalog::Entry> {
-        let Some(entries) = &self.catalog else { return Vec::new() };
-        catalog::search(entries, &self.query).into_iter().take(400).cloned().collect()
-    }
-
     fn open_search_page(&mut self, ctx: &egui::Context) {
-        if self.query.trim().is_empty() {
+        if self.catalog.query.trim().is_empty() {
             return;
         }
-        self.search_page = true;
+        self.catalog.search_page = true;
         self.active_playlist = None;
-        self.catalog_mode = false;
-        self.mangas_mode = false;
+        self.catalog.catalog_mode = false;
+        self.catalog.mangas_mode = false;
         self.explorer.scroll = 0.0;
-        self.explorer.history.push(Spot::Search(self.query.trim().to_owned()));
+        self.explorer.history.push(Spot::Search(self.catalog.query.trim().to_owned()));
         // Se o popover já buscou esta consulta, não repete a chamada.
-        if self.search.is_none() && self.search_hits.is_empty() && !self.search_loading {
+        if self.catalog.search.is_none() && self.catalog.hits.is_empty() && !self.catalog.search_loading {
             self.run_search(ctx);
-        }
-    }
-
-    fn ensure_cover(&mut self, entry: &catalog::Entry) {
-        if entry.image.is_empty()
-            || self.covers.contains(entry.id)
-            || self.cover_failed.contains(&entry.id)
-        {
-            return;
-        }
-        if self.covers.pending_count() >= 4 {
-            return;
-        }
-        self.covers.insert_pending(entry.id);
-        let tx = self.cover_tx.clone();
-        let id = entry.id;
-        let url = entry.image.clone();
-        std::thread::spawn(move || {
-            let file = vault::data_dir().join("covers").join(format!("{id}.jpg"));
-            let bytes = std::fs::read(&file).ok().or_else(|| {
-                let http = reqwest::blocking::Client::builder()
-                    .timeout(std::time::Duration::from_secs(12))
-                    .user_agent("AniGUI/0.3")
-                    .build()
-                    .ok()?;
-                let bytes = http.get(&url).send().ok()?.bytes().ok()?.to_vec();
-                if let Some(dir) = file.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                    let _ = std::fs::write(&file, &bytes);
-                }
-                Some(bytes)
-            });
-            let _ = tx.send((id, bytes));
-        });
-    }
-
-    fn poll_covers(&mut self, ctx: &egui::Context) {
-        while let Ok((id, bytes)) = self.cover_rx.try_recv() {
-            match bytes.and_then(|b| decode_cover(ctx, &b, id)) {
-                Some(tex) => {
-                    let [w, h] = tex.size();
-                    let weight = (w as u64) * (h as u64) * 4;
-                    self.covers.insert_loaded(id, tex, weight);
-                }
-                None => {
-                    self.covers.remove(id);
-                    self.cover_failed.insert(id);
-                }
-            }
-        }
-        if self.covers.has_pending() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(240));
         }
     }
 
@@ -824,16 +635,16 @@ impl App {
     }
 
     fn toggle_catalog(&mut self, ctx: &egui::Context) {
-        self.catalog_mode = !self.catalog_mode;
-        self.settings.catalog = self.catalog_mode;
-        self.mangas_mode = false;
-        self.search_page = false;
+        self.catalog.catalog_mode = !self.catalog.catalog_mode;
+        self.settings.catalog = self.catalog.catalog_mode;
+        self.catalog.mangas_mode = false;
+        self.catalog.search_page = false;
         self.active_playlist = None;
         self.explorer.scroll = 0.0;
         let _ = settings::save(&self.settings);
-        if self.catalog_mode {
+        if self.catalog.catalog_mode {
             self.explorer.history.push(Spot::Catalog);
-            self.load_catalog(ctx);
+            self.catalog.load_catalog(ctx);
         } else {
             // Volta para a pasta que estava aberta; a listagem dela continua na tela.
             self.explorer.history.push(Spot::Folder(self.explorer.path.clone()));
@@ -841,16 +652,16 @@ impl App {
     }
 
     fn toggle_mangas(&mut self, ctx: &egui::Context) {
-        self.mangas_mode = !self.mangas_mode;
-        self.catalog_mode = false;
+        self.catalog.mangas_mode = !self.catalog.mangas_mode;
+        self.catalog.catalog_mode = false;
         self.settings.catalog = false;
-        self.search_page = false;
+        self.catalog.search_page = false;
         self.active_playlist = None;
         self.explorer.scroll = 0.0;
         let _ = settings::save(&self.settings);
-        if self.mangas_mode {
+        if self.catalog.mangas_mode {
             self.explorer.history.push(Spot::Mangas);
-            self.load_mangas(ctx);
+            self.catalog.load_mangas(ctx);
         } else {
             self.explorer.history.push(Spot::Folder(self.explorer.path.clone()));
         }
@@ -1334,10 +1145,10 @@ impl App {
         self.explorer.path.clear();
         self.explorer.history = History::new(Spot::Folder(String::new()));
         self.explorer.selected.clear();
-        self.search = None;
-        self.search_hits.clear();
-        self.search_page = false;
-        self.query.clear();
+        self.catalog.search = None;
+        self.catalog.hits.clear();
+        self.catalog.search_page = false;
+        self.catalog.query.clear();
         self.profile_menu = false;
         self.discord_name = None;
         self.phase = Phase::LoggedOut;
@@ -1356,9 +1167,9 @@ impl App {
         match spot {
             Spot::Folder(path) => {
                 self.active_playlist = None;
-                self.search_page = false;
-                self.catalog_mode = false;
-                self.mangas_mode = false;
+                self.catalog.search_page = false;
+                self.catalog.catalog_mode = false;
+                self.catalog.mangas_mode = false;
                 // A listagem da pasta ainda está na tela: voltar da playlist/catálogo não recarrega.
                 if path == self.explorer.path && self.explorer.listing.is_some() && matches!(self.phase, Phase::Ready) {
                     return true;
@@ -1373,42 +1184,42 @@ impl App {
                 self.active_playlist = Some(id);
                 self.pl_target = Some(id);
                 self.pl_picker = false;
-                self.catalog_mode = false;
-                self.mangas_mode = false;
-                self.search_page = false;
+                self.catalog.catalog_mode = false;
+                self.catalog.mangas_mode = false;
+                self.catalog.search_page = false;
                 self.explorer.scroll = 0.0;
                 true
             }
             Spot::Catalog => {
-                self.catalog_mode = true;
-                self.mangas_mode = false;
-                self.search_page = false;
+                self.catalog.catalog_mode = true;
+                self.catalog.mangas_mode = false;
+                self.catalog.search_page = false;
                 self.active_playlist = None;
                 self.explorer.scroll = 0.0;
-                self.load_catalog(ctx);
+                self.catalog.load_catalog(ctx);
                 true
             }
             Spot::Mangas => {
-                self.mangas_mode = true;
-                self.catalog_mode = false;
-                self.search_page = false;
+                self.catalog.mangas_mode = true;
+                self.catalog.catalog_mode = false;
+                self.catalog.search_page = false;
                 self.active_playlist = None;
                 self.explorer.scroll = 0.0;
-                self.load_mangas(ctx);
+                self.catalog.load_mangas(ctx);
                 true
             }
             Spot::Search(query) => {
                 if query.is_empty() {
                     return false;
                 }
-                self.query = query;
-                self.last_query.clear();
-                self.search = None;
-                self.search_hits.clear();
-                self.search_page = true;
+                self.catalog.query = query;
+                self.catalog.last_query.clear();
+                self.catalog.search = None;
+                self.catalog.hits.clear();
+                self.catalog.search_page = true;
                 self.active_playlist = None;
-                self.catalog_mode = false;
-                self.mangas_mode = false;
+                self.catalog.catalog_mode = false;
+                self.catalog.mangas_mode = false;
                 self.explorer.scroll = 0.0;
                 self.run_search(ctx);
                 true
@@ -1426,15 +1237,15 @@ impl App {
         self.phase = Phase::Loading;
         self.explorer.scroll = 0.0;
         self.reader.container = None;
-        self.search_page = false;
-        self.catalog_mode = false;
-        self.mangas_mode = false;
-        self.search = None;
+        self.catalog.search_page = false;
+        self.catalog.catalog_mode = false;
+        self.catalog.mangas_mode = false;
+        self.catalog.search = None;
         self.explorer.selected.clear();
         // Pasta do acervo de mangá: o catálogo de volumes faz falta aqui (selo de incompleto), então
         // carrega na primeira visita em vez de esperar a tela Mangás.
-        if path.starts_with("Mangás") && self.mangas.is_none() {
-            self.load_mangas(ctx);
+        if path.starts_with("Mangás") && self.catalog.manga_entries.is_none() {
+            self.catalog.load_mangas(ctx);
         }
         let target = path.clone();
         self.spawn(ctx, move || match session_client(session) {
@@ -1534,16 +1345,16 @@ impl App {
         if self.demo {
             return;
         }
-        let q = self.query.trim().to_owned();
+        let q = self.catalog.query.trim().to_owned();
         if q.is_empty() {
             return;
         }
-        self.search_loading = true;
-        self.search_hits.clear();
+        self.catalog.search_loading = true;
+        self.catalog.hits.clear();
         let Some(session) = self.session.clone() else {
-            self.search_hits = self.search_hits_now();
-            self.search = None;
-            self.search_loading = false;
+            self.catalog.hits = self.catalog.search_hits_now();
+            self.catalog.search = None;
+            self.catalog.search_loading = false;
             return;
         };
         self.spawn(ctx, move || match session_client(session) {
@@ -1597,8 +1408,8 @@ impl App {
                     };
                     self.reader_open_inner(ctx, source, name);
                 }
-                if !self.demo && self.catalog.is_none() {
-                    self.load_catalog(ctx);
+                if !self.demo && self.catalog.entries.is_none() {
+                    self.catalog.load_catalog(ctx);
                 }
             }
             Msg::LoggedOut => {
@@ -1642,41 +1453,41 @@ impl App {
             // Chega por `session_rx`, tratado em `poll_session`.
             Msg::Refreshed(_) => {}
             Msg::Searched(result) => {
-                self.search_loading = false;
+                self.catalog.search_loading = false;
                 match result {
                     // Resultado do servidor: guarda cru; a tela separa exatos e aproximados.
                     Ok(s) if !s.results.is_empty() => {
-                        self.search = Some(s);
-                        self.search_hits.clear();
+                        self.catalog.search = Some(s);
+                        self.catalog.hits.clear();
                     }
                     // Vazio ou fora do ar: o catálogo local cobre a consulta.
                     _ => {
-                        self.search_hits = self.search_hits_now();
-                        self.search =
-                            Some(SearchResponse { query: self.query.clone(), results: Vec::new() });
+                        self.catalog.hits = self.catalog.search_hits_now();
+                        self.catalog.search =
+                            Some(SearchResponse { query: self.catalog.query.clone(), results: Vec::new() });
                     }
                 }
                 self.rx = None;
             }
-            Msg::CatalogProgress(done, total) => self.catalog_progress = Some((done, total)),
+            Msg::CatalogProgress(done, total) => self.catalog.progress = Some((done, total)),
             Msg::CatalogReady(entries) => {
-                self.catalog = Some(entries);
-                self.catalog_progress = None;
-                self.catalog_error = None;
+                self.catalog.entries = Some(entries);
+                self.catalog.progress = None;
+                self.catalog.error = None;
             }
             Msg::CatalogFailed(e) => {
-                self.catalog_progress = None;
-                self.catalog_error = Some(e);
+                self.catalog.progress = None;
+                self.catalog.error = Some(e);
             }
-            Msg::MangaProgress(done, total) => self.mangas_progress = Some((done, total)),
+            Msg::MangaProgress(done, total) => self.catalog.manga_progress = Some((done, total)),
             Msg::MangaReady(entries) => {
-                self.mangas = Some(entries);
-                self.mangas_progress = None;
-                self.mangas_error = None;
+                self.catalog.manga_entries = Some(entries);
+                self.catalog.manga_progress = None;
+                self.catalog.manga_error = None;
             }
             Msg::MangaFailed(e) => {
-                self.mangas_progress = None;
-                self.mangas_error = Some(e);
+                self.catalog.manga_progress = None;
+                self.catalog.manga_error = Some(e);
             }
             Msg::FolderPlan { name, dirs_only, dirs, files } => {
                 self.downloads.plan = None;
@@ -1725,10 +1536,10 @@ impl App {
     /// telas de catálogo, da busca e do contêiner de capítulos, onde `self.explorer.path` não é a pasta do título.
     /// Conta só [`is_volume`]: pasta guardada em contêiner fica sem selo, porque o número mentiria.
     fn manga_volume_gap(&self) -> Option<(usize, usize)> {
-        if self.catalog_mode || self.mangas_mode || self.search_page || self.reader.container.is_some() {
+        if self.catalog.catalog_mode || self.catalog.mangas_mode || self.catalog.search_page || self.reader.container.is_some() {
             return None;
         }
-        let entries = self.mangas.as_deref()?;
+        let entries = self.catalog.manga_entries.as_deref()?;
         let listing = self.explorer.listing.as_ref()?;
         let chapters = listing.files.iter().filter(|f| !f.is_directory && is_volume(&f.name)).count();
         manga::volume_gap(entries, &self.explorer.path, chapters)
@@ -2091,17 +1902,17 @@ impl App {
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
-        if self.search_page {
+        if self.catalog.search_page {
             self.search_results(ui, p, inner);
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
-        if self.catalog_mode {
+        if self.catalog.catalog_mode {
             self.catalog_content(ui, p, inner);
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
-        if self.mangas_mode {
+        if self.catalog.mangas_mode {
             self.mangas_content(ui, p, inner);
             self.explorer_scrollbar(ui, p, inner);
             return;
@@ -2135,37 +1946,37 @@ impl App {
     }
 
     fn catalog_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        if let Some((done, total)) = self.catalog_progress {
+        if let Some((done, total)) = self.catalog.progress {
             self.explorer.content_h = 0.0;
             centered(p, rect.center().x, rect.center().y - 10.0, &format!("Carregando catálogo… {done}/{total}"));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             return;
         }
-        if let Some(err) = &self.catalog_error {
+        if let Some(err) = &self.catalog.error {
             self.explorer.content_h = 0.0;
             let msg = format!("Catálogo indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
             let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
             if secondary_button(ui, p, btn, ui.scope_id().with("catalog-retry"), "Tentar de novo", true, "Recarregar catálogo").clicked() {
-                self.catalog_error = None;
-                self.load_catalog(ui.ctx());
+                self.catalog.error = None;
+                self.catalog.load_catalog(ui.ctx());
             }
             return;
         }
-        let Some(entries) = self.catalog.clone() else {
+        let Some(entries) = self.catalog.entries.clone() else {
             centered(p, rect.center().x, rect.center().y - 10.0, "Catálogo indisponível");
             return;
         };
 
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
-        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog_letter) {
-            self.catalog_letter = value;
+        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog.letter) {
+            self.catalog.letter = value;
             self.explorer.scroll = 0.0;
         }
 
         let filtered: Vec<catalog::Entry> = entries
             .into_iter()
-            .filter(|e| match self.catalog_letter {
+            .filter(|e| match self.catalog.letter {
                 None => true,
                 Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
             })
@@ -2221,61 +2032,61 @@ impl App {
     /// Catálogo de mangá: mesma grade do catálogo de anime, lendo a API própria. A contagem na
     /// tarja é de volumes, não de episódios.
     fn mangas_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        if let Some((done, total)) = self.mangas_progress {
+        if let Some((done, total)) = self.catalog.manga_progress {
             self.explorer.content_h = 0.0;
             centered(p, rect.center().x, rect.center().y - 10.0, &format!("Carregando mangás… {done}/{total}"));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             return;
         }
-        if let Some(err) = &self.mangas_error {
+        if let Some(err) = &self.catalog.manga_error {
             self.explorer.content_h = 0.0;
             let msg = format!("Catálogo de mangá indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
             let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
             if secondary_button(ui, p, btn, ui.scope_id().with("mangas-retry"), "Tentar de novo", true, "Recarregar catálogo de mangá").clicked() {
-                self.mangas_error = None;
-                self.load_mangas(ui.ctx());
+                self.catalog.manga_error = None;
+                self.catalog.load_mangas(ui.ctx());
             }
             return;
         }
-        if self.mangas.is_none() {
+        if self.catalog.manga_entries.is_none() {
             centered(p, rect.center().x, rect.center().y - 10.0, "Carregando mangás…");
-            self.load_mangas(ui.ctx());
+            self.catalog.load_mangas(ui.ctx());
             return;
         }
 
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
-        if let Some(value) = self.letter_bar(ui, p, bar, self.mangas_letter) {
-            self.mangas_letter = value;
+        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog.manga_letter) {
+            self.catalog.manga_letter = value;
             self.explorer.scroll = 0.0;
         }
 
         // Busca própria: a caixa do topo filtra este catálogo (não consulta o acervo) e a barra de
         // letras recorta por inicial. A lista é memoizada pela chave abaixo: refiltrar 1.016 entradas
         // a cada quadro é desperdício num app que repinta enquanto o mouse anda.
-        let key = (self.query.trim().to_owned(), self.mangas_letter, self.mangas.as_ref().map_or(0, Vec::len));
-        if self.mangas_filter_for.as_ref() != Some(&key) {
-            self.mangas_filter = filter_mangas(self.mangas.as_deref().unwrap_or(&[]), &key.0, key.1);
-            self.mangas_filter_for = Some(key);
+        let key = (self.catalog.query.trim().to_owned(), self.catalog.manga_letter, self.catalog.manga_entries.as_ref().map_or(0, Vec::len));
+        if self.catalog.manga_filter_for.as_ref() != Some(&key) {
+            self.catalog.manga_filter = filter_mangas(self.catalog.manga_entries.as_deref().unwrap_or(&[]), &key.0, key.1);
+            self.catalog.manga_filter_for = Some(key);
         }
         // `catalog_grid` precisa de `&mut self`: a lista sai e volta, sem clonar.
-        let filtered = std::mem::take(&mut self.mangas_filter);
+        let filtered = std::mem::take(&mut self.catalog.manga_filter);
         let grid = Rect::from_min_max(pos2(rect.left(), bar.bottom() + 10.0), rect.max);
         self.catalog_grid(ui, p, grid, &filtered, "vols");
-        self.mangas_filter = filtered;
+        self.catalog.manga_filter = filtered;
     }
 
     fn search_results(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let q = self.query.trim().to_owned();
+        let q = self.catalog.query.trim().to_owned();
         let back = Rect::from_min_size(pos2(rect.right() - 132.0, rect.top()), vec2(132.0, 30.0));
         if secondary_button(ui, p, back, ui.scope_id().with("search-back"), "Voltar às pastas", true, "Limpar busca").clicked() {
-            self.search_page = false;
+            self.catalog.search_page = false;
             return;
         }
 
         // Fallback do catálogo local: grade com capas, como sempre foi.
-        if !self.search_hits.is_empty() {
-            let hits = self.search_hits.clone();
+        if !self.catalog.hits.is_empty() {
+            let hits = self.catalog.hits.clone();
             let label = format!("{} no catálogo local para \"{q}\"", hits.len());
             text(p, pos2(rect.left(), rect.top() + 4.0), &label, font(13.0, 500), MUTED());
             let grid = Rect::from_min_max(pos2(rect.left(), rect.top() + 42.0), rect.max);
@@ -2284,7 +2095,7 @@ impl App {
         }
 
         // Resultado do servidor: linha por pasta, com o tipo, exatos primeiro.
-        let (rows, split): (Vec<(String, String, String, bool)>, usize) = match &self.search {
+        let (rows, split): (Vec<(String, String, String, bool)>, usize) = match &self.catalog.search {
             Some(server) => {
                 let (matched, others) = split_hits(&server.results, &q);
                 let rows = matched
@@ -2298,7 +2109,7 @@ impl App {
         };
 
         if rows.is_empty() {
-            let msg = if self.search_loading { "Buscando…" } else { "Nenhum resultado encontrado" };
+            let msg = if self.catalog.search_loading { "Buscando…" } else { "Nenhum resultado encontrado" };
             centered(p, rect.center().x, rect.top() + 60.0, msg);
             return;
         }
@@ -2508,7 +2319,7 @@ impl App {
 
     /// Id no MyAnimeList da série que está no player, pela mesma resolução que o presence usa.
     fn player_mal_id(&self) -> Option<i64> {
-        presence::resolve_media(self.player.remote.as_deref(), &self.player.title, self.catalog.as_deref()).mal_id
+        presence::resolve_media(self.player.remote.as_deref(), &self.player.title, self.catalog.entries.as_deref()).mal_id
     }
 
     fn update_presence(&mut self) {
@@ -2522,9 +2333,9 @@ impl App {
                 self.external_proc = None;
             }
         }
-        let catalog = self.catalog.as_deref();
+        let catalog = self.catalog.entries.as_deref();
         let state = if let Some(r) = &self.reader.current {
-            let series = self.mangas.as_deref().and_then(|entries| manga::series_for(entries, &r.remote));
+            let series = self.catalog.manga_entries.as_deref().and_then(|entries| manga::series_for(entries, &r.remote));
             let cover = series.map(|entry| entry.image.clone()).filter(|image| !image.is_empty());
             let series = series.map(|entry| entry.title.clone());
             let link = self.reader_mal_id().map(|id| mal_url(true, id));
@@ -2573,11 +2384,11 @@ impl App {
         } else {
             let area = if self.active_playlist.is_some() {
                 presence::IdleArea::Playlist
-            } else if self.search_page {
+            } else if self.catalog.search_page {
                 presence::IdleArea::Busca
-            } else if self.catalog_mode {
+            } else if self.catalog.catalog_mode {
                 presence::IdleArea::Catalogo
-            } else if self.mangas_mode {
+            } else if self.catalog.mangas_mode {
                 presence::IdleArea::Mangas
             } else {
                 presence::IdleArea::Acervo
@@ -2696,7 +2507,7 @@ impl App {
     /// Id no MyAnimeList da série que está aberta no leitor, achada pela pasta do arquivo.
     fn reader_mal_id(&self) -> Option<i64> {
         let remote = &self.reader.current.as_ref()?.remote;
-        manga::series_for(self.mangas.as_deref().unwrap_or(&[]), remote)?.mal_id
+        manga::series_for(self.catalog.manga_entries.as_deref().unwrap_or(&[]), remote)?.mal_id
     }
 
     fn reader_cycle_mode(&mut self) {
@@ -2885,7 +2696,7 @@ impl App {
             if !clip.intersects(card) {
                 continue;
             }
-            self.ensure_cover(entry);
+            self.catalog.ensure_cover(entry);
             // Recorte no `clip`: card rolado para fora não pode roubar o clique da barra de letras.
             let resp = ui.interact(card.intersect(clip), ui.scope_id().with(("catalog-card", entry.id, i)), Sense::click());
             let hovered = resp.hovered();
@@ -2897,7 +2708,7 @@ impl App {
                 StrokeKind::Inside,
             );
             let cover = Rect::from_min_size(card.min, vec2(card_w, cover_h));
-            match self.covers.get(entry.id) {
+            match self.catalog.covers.get(entry.id) {
                 Some(tex) => draw_cover(cp, tex, cover),
                 None => {
                     cp.rect_filled(cover, CornerRadius { nw: RADIUS_CARD, ne: RADIUS_CARD, sw: 0, se: 0 }, SURFACE_ELEVATED());
@@ -2940,8 +2751,8 @@ impl App {
             }
         }
         if let Some(target) = navigate {
-            self.catalog_mode = false;
-            self.mangas_mode = false;
+            self.catalog.catalog_mode = false;
+            self.catalog.mangas_mode = false;
             self.settings.catalog = false;
             let _ = settings::save(&self.settings);
             self.go(ui.ctx(), target);
@@ -4186,7 +3997,7 @@ impl eframe::App for App {
         self.poll(ui.ctx());
         self.poll_catalog(ui.ctx());
         self.poll_mangas(ui.ctx());
-        self.poll_covers(ui.ctx());
+        self.catalog.poll_covers(ui.ctx());
         self.poll_queue_end(ui.ctx());
         self.poll_scan(ui.ctx());
         self.flush_play_click(ui.ctx());
@@ -4208,13 +4019,13 @@ impl eframe::App for App {
         }
 
         if matches!(self.phase, Phase::Ready)
-            && !self.mangas_mode
-            && !self.query.trim().is_empty()
-            && self.query != self.last_query
-            && ui.input(|i| i.time) >= self.search_at
+            && !self.catalog.mangas_mode
+            && !self.catalog.query.trim().is_empty()
+            && self.catalog.query != self.catalog.last_query
+            && ui.input(|i| i.time) >= self.catalog.search_at
             && self.rx.is_none()
         {
-            self.last_query = self.query.clone();
+            self.catalog.last_query = self.catalog.query.clone();
             self.run_search(ui.ctx());
         }
 

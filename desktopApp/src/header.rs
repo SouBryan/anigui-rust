@@ -173,7 +173,7 @@ impl App {
             let mag_resp = ui
                 .interact(mag_btn, ui.scope_id().with("btn-mangas"), Sense::click())
                 .on_hover_text("Catálogo de mangá");
-            if self.mangas_mode {
+            if self.catalog.mangas_mode {
                 p.rect_filled(mag_btn, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
                 p.rect_stroke(mag_btn, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
             } else if mag_resp.hovered() {
@@ -187,7 +187,7 @@ impl App {
                 pos2(mag_btn.center().x - mw / 2.0, cy - 8.0),
                 mlabel,
                 font(12.0, 600),
-                if self.mangas_mode { PRIMARY() } else { FOREGROUND() },
+                if self.catalog.mangas_mode { PRIMARY() } else { FOREGROUND() },
             );
             if mag_resp.clicked() {
                 self.toggle_mangas(ui.ctx());
@@ -200,7 +200,7 @@ impl App {
             let cat_resp = ui
                 .interact(cat_btn, ui.scope_id().with("btn-catalog"), Sense::click())
                 .on_hover_text("Modo catálogo");
-            if self.catalog_mode {
+            if self.catalog.catalog_mode {
                 p.rect_filled(cat_btn, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
                 p.rect_stroke(cat_btn, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
             } else if cat_resp.hovered() {
@@ -214,7 +214,7 @@ impl App {
                 pos2(cat_btn.center().x - cw / 2.0, cy - 8.0),
                 clabel,
                 font(12.0, 600),
-                if self.catalog_mode { PRIMARY() } else { FOREGROUND() },
+                if self.catalog.catalog_mode { PRIMARY() } else { FOREGROUND() },
             );
             if cat_resp.clicked() {
                 self.toggle_catalog(ui.ctx());
@@ -232,7 +232,7 @@ impl App {
                 p.rect_stroke(toggle_box, CornerRadius::same(box_rad), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
             }
             let (grid_btn, list_btn) = view_toggle_buttons(toggle_box);
-            let locked = self.catalog_mode || self.mangas_mode;
+            let locked = self.catalog.catalog_mode || self.catalog.mangas_mode;
             let grid_resp = ui
                 .interact(grid_btn, ui.scope_id().with("view-grid"), Sense::click())
                 .on_hover_text(if locked { "Grade travada no modo catálogo" } else { "Modo Grade" });
@@ -305,14 +305,14 @@ impl App {
             MUTED(),
             2.0,
         );
-        let clear_space = if self.query.is_empty() { 8.0 } else { 32.0 };
+        let clear_space = if self.catalog.query.is_empty() { 8.0 } else { 32.0 };
         let edit_rect = Rect::from_min_size(
             pos2(search_rect.left() + 32.0, search_rect.top() + 7.0),
             vec2((search_rect.width() - 32.0 - clear_space).max(40.0), 22.0),
         );
         let edit_resp = ui.put(
             edit_rect,
-            egui::TextEdit::singleline(&mut self.query)
+            egui::TextEdit::singleline(&mut self.catalog.query)
                 .hint_text("Buscar pastas…")
                 .frame(egui::Frame::NONE)
                 .font(font(14.0, 400))
@@ -322,18 +322,18 @@ impl App {
         if edit_resp.has_focus() {
             p.rect_stroke(search_rect, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY()), StrokeKind::Inside);
         }
-        if edit_resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.mangas_mode {
+        if edit_resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.catalog.mangas_mode {
             self.open_search_page(ui.ctx());
         }
         if edit_resp.changed() {
             let now = ui.input(|i| i.time);
-            self.search_at = now + 0.35;
-            if self.query.trim().is_empty() {
-                self.search = None;
-                self.last_query.clear();
+            self.catalog.search_at = now + 0.35;
+            if self.catalog.query.trim().is_empty() {
+                self.catalog.search = None;
+                self.catalog.last_query.clear();
             }
         }
-        if !self.query.is_empty() {
+        if !self.catalog.query.is_empty() {
             let clear_r = Rect::from_min_size(pos2(search_rect.right() - 30.0, cy - 15.0), vec2(28.0, 30.0));
             let clr = ui.interact(clear_r, ui.scope_id().with("search-clear"), Sense::click()).on_hover_text("Limpar busca");
             icons::draw(
@@ -344,11 +344,11 @@ impl App {
                 2.0,
             );
             if clr.clicked() {
-                self.query.clear();
-                self.last_query.clear();
-                self.search = None;
-                self.search_hits.clear();
-                self.search_page = false;
+                self.catalog.query.clear();
+                self.catalog.last_query.clear();
+                self.catalog.search = None;
+                self.catalog.hits.clear();
+                self.catalog.search_page = false;
             }
         }
 
@@ -433,18 +433,18 @@ impl App {
 
 
     pub(crate) fn search_popover(&mut self, ui: &mut egui::Ui, p: &egui::Painter, anchor: Rect) {
-        if self.query.trim().is_empty() || self.search_page {
+        if self.catalog.query.trim().is_empty() || self.catalog.search_page {
             return;
         }
         // Servidor primeiro (o nome da pasta é o que existe); o catálogo local só no fallback.
-        let rows: Vec<(String, String, String)> = if !self.search_hits.is_empty() {
-            self.search_hits
+        let rows: Vec<(String, String, String)> = if !self.catalog.hits.is_empty() {
+            self.catalog.hits
                 .iter()
                 .take(6)
                 .map(|e| (e.name.clone(), e.folder(), "catálogo".to_owned()))
                 .collect()
-        } else if let Some(results) = &self.search {
-            let (matched, others) = split_hits(&results.results, self.query.trim());
+        } else if let Some(results) = &self.catalog.search {
+            let (matched, others) = split_hits(&results.results, self.catalog.query.trim());
             matched
                 .iter()
                 .chain(others.iter())
@@ -461,13 +461,13 @@ impl App {
 
         if rows.is_empty() {
             // Sem resultado e sem busca em andamento: ainda no debounce, não abre painel.
-            if !self.search_loading && self.search.is_none() {
+            if !self.catalog.search_loading && self.catalog.search.is_none() {
                 return;
             }
             let panel = Rect::from_min_size(pos2(px, py), vec2(pw, 48.0));
             p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
             p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
-            let msg = if self.search_loading {
+            let msg = if self.catalog.search_loading {
                 "Buscando…"
             } else {
                 "Nenhum resultado. Enter abre a busca completa."

@@ -42,16 +42,16 @@ impl App {
     /// abre o seletor. Devolve o quadrado da capa.
     fn playlist_cover(&mut self, ui: &mut egui::Ui, p: &egui::Painter, outer: Rect, pl: &playlist::Playlist) -> Rect {
         let chosen = if pl.cover.is_none() {
-            self.catalog.as_ref().and_then(|c| {
+            self.catalog.entries.as_ref().and_then(|c| {
                 pl.items.iter().find_map(|item| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned())
             })
         } else {
             cover_anime_id(pl.cover.as_deref())
-                .and_then(|want| self.catalog.as_ref().and_then(|c| c.iter().find(|e| e.id == want).cloned()))
+                .and_then(|want| self.catalog.entries.as_ref().and_then(|c| c.iter().find(|e| e.id == want).cloned()))
         };
         let local = cover_local_file(pl.cover.as_deref());
         if let Some(e) = &chosen {
-            self.ensure_cover(e);
+            self.catalog.ensure_cover(e);
         }
         if let Some(name) = &local {
             self.ensure_pl_cover(ui.ctx(), name);
@@ -61,7 +61,7 @@ impl App {
         let cover_tex = local
             .as_ref()
             .and_then(|n| self.pl_custom.as_ref().filter(|(k, _)| k == n).and_then(|(_, t)| t.as_ref()))
-            .or_else(|| chosen.as_ref().and_then(|e| self.covers.get(e.id)))
+            .or_else(|| chosen.as_ref().and_then(|e| self.catalog.covers.get(e.id)))
             .cloned();
         match &cover_tex {
             Some(tex) => draw_cover(p, tex, mosaic.shrink(4.0)),
@@ -195,13 +195,14 @@ impl App {
             // Cada linha usa a capa do próprio anime, não a do primeiro item.
             let row_entry = self
                 .catalog
+                .entries
                 .as_ref()
                 .and_then(|c| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned());
             if let Some(e) = &row_entry {
-                self.ensure_cover(e);
+                self.catalog.ensure_cover(e);
             }
             let thumb = Rect::from_min_size(pos2(row.left() + 34.0, row.top() + 10.0), vec2(64.0, 36.0));
-            match row_entry.as_ref().and_then(|e| self.covers.get(e.id)) {
+            match row_entry.as_ref().and_then(|e| self.catalog.covers.get(e.id)) {
                 Some(tex) => draw_cover(p, tex, thumb),
                 None => {
                     p.rect_filled(thumb, CornerRadius::same(4), SURFACE());
@@ -271,7 +272,7 @@ impl App {
         };
 
         let mut picks: Vec<catalog::Entry> = Vec::new();
-        if let Some(cat) = &self.catalog {
+        if let Some(cat) = &self.catalog.entries {
             for item in &pl.items {
                 if let Some(e) = cat.iter().find(|e| !e.image.is_empty() && item.path.starts_with(&e.folder())) {
                     if !picks.iter().any(|q| q.id == e.id) {
@@ -284,7 +285,7 @@ impl App {
             }
         }
         for e in &picks {
-            self.ensure_cover(e);
+            self.catalog.ensure_cover(e);
         }
 
         let custom = pl.cover.is_some();
@@ -316,7 +317,7 @@ impl App {
                 p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
             }
             let thumb = Rect::from_min_size(pos2(row.left() + 4.0, row.top() + 4.0), vec2(28.0, 32.0));
-            match self.covers.get(e.id) {
+            match self.catalog.covers.get(e.id) {
                 Some(tex) => draw_cover(p, tex, thumb),
                 None => {
                     p.rect_filled(thumb, CornerRadius::same(4), SURFACE_ELEVATED());
