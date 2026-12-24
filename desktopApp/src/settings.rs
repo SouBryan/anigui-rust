@@ -13,8 +13,11 @@ use crate::theme_transition;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default = "default_download_dir")]
     pub download_dir: String,
+    #[serde(default = "default_threads")]
     pub threads: u32,
+    #[serde(default = "default_concurrency")]
     pub concurrency: u32,
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -64,6 +67,20 @@ fn default_acervo_notice() -> String {
 
 fn default_reader_mode() -> String {
     "ltr".to_owned()
+}
+
+/// O destino de download é o que o `Default` também usa: sem ele no JSON, o parse antigo falhava
+/// inteiro e o app voltava a todas as preferências de fábrica.
+fn default_download_dir() -> String {
+    crate::downloads_dir().display().to_string()
+}
+
+fn default_threads() -> u32 {
+    1
+}
+
+fn default_concurrency() -> u32 {
+    2
 }
 
 fn default_discord_presence() -> bool {
@@ -156,9 +173,9 @@ impl SettingsState {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            download_dir: crate::downloads_dir().display().to_string(),
-            threads: 1,
-            concurrency: 2,
+            download_dir: default_download_dir(),
+            threads: default_threads(),
+            concurrency: default_concurrency(),
             theme: default_theme(),
             player: default_player(),
             mpv_path: String::new(),
@@ -308,7 +325,6 @@ mod tests {
     }
     #[test]
     fn json_antigo_recebe_os_padroes_que_faltam() {
-        // `download_dir`, `threads` e `concurrency` são obrigatórios no JSON; o resto tem default.
         let s: Settings = serde_json::from_str(
             r#"{"download_dir":"D:/AniGUI","threads":2,"concurrency":1}"#,
         )
@@ -320,5 +336,17 @@ mod tests {
         assert_eq!(s.volume_audio, 70);
         assert_eq!(s.reader_mode, "ltr");
         assert_eq!(s.acervo_notice_period, "fortnight");
+    }
+
+    #[test]
+    fn json_sem_os_tres_campos_antigos_nao_perde_o_resto() {
+        // Sem default, faltar um destes fazia o parse falhar e o app voltava ao de fábrica todo.
+        let s: Settings =
+            serde_json::from_str(r#"{"theme":"twice","volume_video":40,"reader_mode":"rtl"}"#).unwrap();
+        assert_eq!(s.theme, "twice", "o que estava no JSON sobrevive");
+        assert_eq!(s.volume_video, 40);
+        assert_eq!(s.reader_mode, "rtl");
+        assert_eq!(s.download_dir, Settings::default().download_dir);
+        assert_eq!((s.threads, s.concurrency), (1, 2));
     }
 }
