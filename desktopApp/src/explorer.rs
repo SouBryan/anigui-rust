@@ -84,11 +84,12 @@ impl ExplorerState {
         items
     }
 
-    /// Roda do mouse e arrasto com o botão do meio (como no navegador).
-    pub(crate) fn handle_scroll(&mut self, ui: &egui::Ui, rect: Rect, max_scroll: f32) {
-        self.scroll = self.scroll.clamp(0.0, max_scroll);
+    /// Rolagem com a roda ou o botão do meio: devolve o valor novo, travado no que cabe, sem gravar.
+    /// Quem só desenha usa esta forma e devolve o valor na ação da tela.
+    pub(crate) fn scrolled(&self, ui: &egui::Ui, rect: Rect, max_scroll: f32) -> f32 {
+        let mut scroll = self.scroll.clamp(0.0, max_scroll);
         if !ui.rect_contains_pointer(rect) {
-            return;
+            return scroll;
         }
         let (wheel, middle, delta) = ui.input(|i| {
             (
@@ -98,11 +99,17 @@ impl ExplorerState {
             )
         });
         if middle && delta != 0.0 {
-            self.scroll = (self.scroll - delta).clamp(0.0, max_scroll);
+            scroll = (scroll - delta).clamp(0.0, max_scroll);
         }
         if wheel != 0.0 {
-            self.scroll = (self.scroll - wheel).clamp(0.0, max_scroll);
+            scroll = (scroll - wheel).clamp(0.0, max_scroll);
         }
+        scroll
+    }
+
+    /// Roda do mouse e arrasto com o botão do meio (como no navegador).
+    pub(crate) fn handle_scroll(&mut self, ui: &egui::Ui, rect: Rect, max_scroll: f32) {
+        self.scroll = self.scrolled(ui, rect, max_scroll);
     }
 }
 
@@ -1014,5 +1021,16 @@ mod tests {
         let mut out = ctx.run_ui(Default::default(), |ui| em_cima.handle_scroll(ui, Rect::NOTHING, 120.0));
         out.textures_delta.clear();
         assert_eq!(em_cima.scroll, 0.0);
+    }
+
+    #[test]
+    fn a_rolagem_de_quem_so_desenha_devolve_o_valor_e_nao_grava() {
+        let ctx = egui::Context::default();
+        let st = ExplorerState { scroll: 500.0, ..ExplorerState::default() };
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            assert_eq!(st.scrolled(ui, Rect::NOTHING, 120.0), 120.0, "já vem travada no que cabe");
+        });
+        out.textures_delta.clear();
+        assert_eq!(st.scroll, 500.0, "quem só desenha não mexe no estado");
     }
 }

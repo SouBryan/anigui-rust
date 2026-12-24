@@ -12,35 +12,119 @@ const PL_ROWS_TOP: f32 = 26.0;
 impl App {
     /// Capítulos guardados no contêiner, listados como arquivos: clicar abre no leitor de mangá.
     pub(crate) fn playlist_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let Some(id) = self.playlists.active else { return };
-        let Some(pl) = self.playlists.store.get(id).cloned() else {
+        let action = self.playlist_draw(ui, p, rect);
+        self.apply_playlist(ui.ctx(), action);
+    }
+
+    /// Executa o que a tela da playlist pediu. Só aqui o estado muda.
+    fn apply_playlist(&mut self, ctx: &egui::Context, action: PlaylistAction) {
+        if let Some(height) = action.content_h {
+            self.explorer.content_h = height;
+        }
+        if let Some(scroll) = action.scroll {
+            self.explorer.scroll = scroll;
+        }
+        for entry in &action.covers {
+            self.catalog.ensure_cover(entry);
+        }
+        if let Some(name) = &action.cover_file {
+            let ja_estava = self.playlists.custom.as_ref().is_some_and(|(k, _)| k == name);
+            self.playlists.ensure_cover(ctx, name);
+            if !ja_estava {
+                // A textura chegou neste quadro: sem o pedido, a capa só apareceria no próximo
+                // evento do mouse.
+                ctx.request_repaint();
+            }
+        }
+        if action.close {
             self.playlists.active = None;
             return;
+        }
+        if let Some(anchor) = action.open_cover_picker {
+            self.playlists.cover_picker = true;
+            self.playlists.cover_anchor = Some(anchor);
+            self.playlists.cover_error = None;
+        }
+        if let Some(name) = action.start_rename {
+            self.playlists.rename = Some(name);
+            self.playlists.rename_fresh = true;
+        }
+        if let Some(buf) = action.rename_buf {
+            self.playlists.rename = Some(buf);
+        }
+        if action.rename_fresh_used {
+            self.playlists.rename_fresh = false;
+        }
+        if let Some(name) = action.rename_to {
+            if let Some(id) = self.playlists.active {
+                if let Some(pl) = self.playlists.store.get_mut(id) {
+                    pl.name = name;
+                }
+                self.playlists.save();
+            }
+        }
+        if action.rename_finish {
+            self.playlists.rename = None;
+        }
+        if let Some(i) = action.remove_item {
+            if let Some(id) = self.playlists.active {
+                self.playlists.store.remove_item(id, i);
+                self.playlists.save();
+            }
+        }
+        if let Some((i, shuffle)) = action.play {
+            if let Some(id) = self.playlists.active {
+                self.play_playlist(ctx, id, i, shuffle);
+            }
+        }
+        if action.leave {
+            self.playlists.active = None;
+            self.go(ctx, String::new());
+        }
+    }
+
+    /// A tela da playlist: capa, título, ações e as linhas. Só lê estado e devolve o que os cliques
+    /// pediram.
+    fn playlist_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> PlaylistAction {
+        let mut action = PlaylistAction::default();
+        let Some(id) = self.playlists.active else { return action };
+        let Some(pl) = self.playlists.store.get(id) else {
+            action.close = true;
+            return action;
         };
 
         let height = playlist_height(pl.items.len());
-        self.explorer.content_h = height;
-        self.explorer.handle_scroll(ui, rect, (height - rect.height()).max(0.0));
-        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - self.explorer.scroll), vec2(rect.width(), height));
+        action.content_h = Some(height);
+        let scroll = self.explorer.scrolled(ui, rect, (height - rect.height()).max(0.0));
+        action.scroll = Some(scroll);
+        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - scroll), vec2(rect.width(), height));
 
-        let mosaic = self.playlist_cover(ui, p, outer, &pl);
-        self.playlist_title(ui, p, mosaic, &pl, id);
+        let mosaic = self.playlist_cover(ui, p, outer, pl, &mut action);
+        self.playlist_title(ui, p, mosaic, pl, &mut action);
         let has_items = !pl.items.is_empty();
-        self.playlist_actions(ui, p, mosaic, id, has_items);
+        self.playlist_actions(ui, p, mosaic, has_items, &mut action);
 
         let head_y = outer.top() + PL_HEADER_H + 20.0;
         playlist_table_head(p, outer, head_y);
 
         if !has_items {
             centered(p, rect.center().x, head_y + 80.0, "Playlist vazia: adicione episódios pelo acervo");
-            return;
+            return action;
         }
-        self.playlist_rows(ui, p, outer, rect, &pl, head_y, id);
+        self.playlist_rows(ui, p, outer, rect, pl, head_y, &mut action);
+        action
     }
 
     /// Capa: a escolhida pelo usuário, senão a do primeiro episódio que exista no catálogo. Clicar
     /// abre o seletor. Devolve o quadrado da capa.
-    fn playlist_cover(&mut self, ui: &mut egui::Ui, p: &egui::Painter, outer: Rect, pl: &playlist::Playlist) -> Rect {
+    fn playlist_cover(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        outer: Rect,
+        pl: &playlist::Playlist,
+        action: &mut PlaylistAction,
+    ) -> Rect {
         let chosen = if pl.cover.is_none() {
             self.catalog.entries.as_ref().and_then(|c| {
                 pl.items.iter().find_map(|item| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned())
@@ -51,10 +135,10 @@ impl App {
         };
         let local = cover_local_file(pl.cover.as_deref());
         if let Some(e) = &chosen {
-            self.catalog.ensure_cover(e);
+            action.covers.push(e.clone());
         }
         if let Some(name) = &local {
-            self.playlists.ensure_cover(ui.ctx(), name);
+            action.cover_file = Some(name.clone());
         }
         let mosaic = Rect::from_min_size(outer.min, vec2(PL_HEADER_H, PL_HEADER_H));
         p.rect_filled(mosaic, CornerRadius::same(12), SURFACE_ELEVATED());
@@ -83,35 +167,45 @@ impl App {
             text(p, pos2(pill.left() + 26.0, pill.center().y - 8.0), "Trocar capa", font(12.0, 600), WHITE());
         }
         if cover_resp.clicked() {
-            self.playlists.cover_picker = true;
-            self.playlists.cover_anchor = Some(mosaic);
-            self.playlists.cover_error = None;
+            action.open_cover_picker = Some(mosaic);
         }
         mosaic
     }
 
     /// Rótulo, nome com o lápis (ou o campo de edição no lugar) e a linha de números da playlist.
-    fn playlist_title(&mut self, ui: &mut egui::Ui, p: &egui::Painter, mosaic: Rect, pl: &playlist::Playlist, id: u64) {
+    fn playlist_title(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        mosaic: Rect,
+        pl: &playlist::Playlist,
+        action: &mut PlaylistAction,
+    ) {
         let tx = mosaic.right() + 22.0;
         text(p, pos2(tx, mosaic.top() + 4.0), "PLAYLIST", font(11.0, 700), PRIMARY());
 
         let mut rename_to: Option<(String, bool)> = None;
-        if let Some(buf) = self.playlists.rename.as_mut() {
+        if let Some(atual) = &self.playlists.rename {
+            // O campo desenha o texto que está digitando; quem guarda é o apply.
+            let mut buf = atual.clone();
             let field = Rect::from_min_size(pos2(tx - 6.0, mosaic.top() + 20.0), vec2(360.0, 36.0));
             p.rect_filled(field, CornerRadius::same(RADIUS_CONTROL), SURFACE_ELEVATED());
             p.rect_stroke(field, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY()), StrokeKind::Inside);
             let resp = ui.put(
                 field.shrink2(vec2(8.0, 2.0)),
-                egui::TextEdit::singleline(buf)
+                egui::TextEdit::singleline(&mut buf)
                     .id(ui.scope_id().with("pl-rename-field"))
                     .font(font(24.0, 700))
                     .text_color(FOREGROUND())
                     .frame(egui::Frame::NONE)
                     .align(egui::Align2::LEFT_CENTER),
             );
+            if resp.changed() {
+                action.rename_buf = Some(buf.clone());
+            }
             if self.playlists.rename_fresh {
                 resp.request_focus();
-                self.playlists.rename_fresh = false;
+                action.rename_fresh_used = true;
             }
             let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
             if esc || resp.lost_focus() {
@@ -130,36 +224,39 @@ impl App {
                 2.0,
             );
             if pen_resp.clicked() {
-                self.playlists.rename = Some(pl.name.clone());
-                self.playlists.rename_fresh = true;
+                action.start_rename = Some(pl.name.clone());
             }
         }
         if let Some((name, cancelled)) = rename_to {
+            action.rename_finish = true;
             if !cancelled && !name.is_empty() && name != pl.name {
-                if let Some(p2) = self.playlists.store.get_mut(id) {
-                    p2.name = name;
-                }
-                self.playlists.save();
+                action.rename_to = Some(name);
             }
-            self.playlists.rename = None;
         }
 
         text(p, pos2(tx, mosaic.top() + 62.0), &playlist_meta(&pl.items), font(13.0, 400), MUTED());
     }
 
     /// Reproduzir, aleatório e o atalho para voltar ao acervo e escolher mais episódios.
-    fn playlist_actions(&mut self, ui: &mut egui::Ui, p: &egui::Painter, mosaic: Rect, id: u64, has_items: bool) {
+    fn playlist_actions(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        mosaic: Rect,
+        has_items: bool,
+        action: &mut PlaylistAction,
+    ) {
         let tx = mosaic.right() + 22.0;
         let by = mosaic.bottom() - 42.0;
         if primary_button(ui, p, Rect::from_min_size(pos2(tx, by), vec2(148.0, 42.0)), ui.scope_id().with("pl-play"), "Reproduzir", has_items, "Tocar a playlist").clicked()
             && has_items
         {
-            self.play_playlist(ui.ctx(), id, 0, false);
+            action.play = Some((0, false));
         }
         if secondary_button(ui, p, Rect::from_min_size(pos2(tx + 160.0, by), vec2(118.0, 42.0)), ui.scope_id().with("pl-shuffle"), "Aleatório", has_items, "Ordem aleatória").clicked()
             && has_items
         {
-            self.play_playlist(ui.ctx(), id, 0, true);
+            action.play = Some((0, true));
         }
         if secondary_button(
             ui,
@@ -172,13 +269,21 @@ impl App {
         )
         .clicked()
         {
-            self.playlists.active = None;
-            self.go(ui.ctx(), String::new());
+            action.leave = true;
         }
     }
 
     /// As linhas da playlist: numeração, capa, título, anime e tamanho, cada uma com o X de remover.
-    fn playlist_rows(&mut self, ui: &mut egui::Ui, p: &egui::Painter, outer: Rect, clip: Rect, pl: &playlist::Playlist, head_y: f32, id: u64) {
+    fn playlist_rows(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        outer: Rect,
+        clip: Rect,
+        pl: &playlist::Playlist,
+        head_y: f32,
+        action: &mut PlaylistAction,
+    ) {
         let mut play = None;
         let mut remove = None;
         for (i, item) in pl.items.iter().enumerate() {
@@ -199,7 +304,7 @@ impl App {
                 .as_ref()
                 .and_then(|c| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned());
             if let Some(e) = &row_entry {
-                self.catalog.ensure_cover(e);
+                action.covers.push(e.clone());
             }
             let thumb = Rect::from_min_size(pos2(row.left() + 34.0, row.top() + 10.0), vec2(64.0, 36.0));
             match row_entry.as_ref().and_then(|e| self.catalog.covers.get(e.id)) {
@@ -250,25 +355,52 @@ impl App {
         }
 
         if let Some(i) = remove {
-            self.playlists.store.remove_item(id, i);
-            self.playlists.save();
+            action.remove_item = Some(i);
         } else if let Some(i) = play {
-            self.play_playlist(ui.ctx(), id, i, false);
+            action.play = Some((i, false));
         }
     }
 
     /// Seletor de capa: um anime da playlist (capa do catálogo) ou imagem do computador.
     pub(crate) fn pl_cover_picker_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter) {
+        let action = self.cover_picker_draw(ui, p);
+        self.apply_cover_picker(action);
+    }
+
+    /// Executa o que o seletor de capa pediu.
+    fn apply_cover_picker(&mut self, action: CoverPickerAction) {
+        for entry in &action.covers {
+            self.catalog.ensure_cover(entry);
+        }
+        if action.close {
+            self.playlists.cover_picker = false;
+        }
+        if action.pick_file {
+            if let Some(id) = self.playlists.active {
+                self.pick_cover_file(id);
+            }
+        }
+        if let Some(spec) = action.set_cover {
+            if let Some(id) = self.playlists.active {
+                self.set_cover(id, spec);
+            }
+            self.playlists.cover_picker = false;
+        }
+    }
+
+    /// O seletor de capa desenhado ao lado do quadrado da capa.
+    fn cover_picker_draw(&self, ui: &mut egui::Ui, p: &egui::Painter) -> CoverPickerAction {
+        let mut action = CoverPickerAction::default();
         if !self.playlists.cover_picker {
-            return;
+            return action;
         }
         let (Some(anchor), Some(id)) = (self.playlists.cover_anchor, self.playlists.active) else {
-            self.playlists.cover_picker = false;
-            return;
+            action.close = true;
+            return action;
         };
-        let Some(pl) = self.playlists.store.get(id).cloned() else {
-            self.playlists.cover_picker = false;
-            return;
+        let Some(pl) = self.playlists.store.get(id) else {
+            action.close = true;
+            return action;
         };
 
         let mut picks: Vec<catalog::Entry> = Vec::new();
@@ -284,9 +416,7 @@ impl App {
                 }
             }
         }
-        for e in &picks {
-            self.catalog.ensure_cover(e);
-        }
+        action.covers.extend(picks.iter().cloned());
 
         let custom = pl.cover.is_some();
         let w = 300.0;
@@ -299,8 +429,8 @@ impl App {
         if ui.input(|i| i.pointer.any_click())
             && pointer.map(|q| !panel.contains(q) && !anchor.contains(q)).unwrap_or(false)
         {
-            self.playlists.cover_picker = false;
-            return;
+            action.close = true;
+            return action;
         }
 
         p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
@@ -352,8 +482,8 @@ impl App {
         )
         .clicked()
         {
-            self.pick_cover_file(id);
-            return;
+            action.pick_file = true;
+            return action;
         }
         y += 40.0;
 
@@ -379,18 +509,49 @@ impl App {
         }
 
         if let Some(spec) = set {
-            self.set_cover(id, spec);
-            self.playlists.cover_picker = false;
+            action.set_cover = Some(spec);
         }
+        action
     }
 
     pub(crate) fn playlist_picker_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter) {
-        if !self.playlists.picker {
+        let action = self.picker_draw(ui, p);
+        self.apply_playlist_picker(action);
+    }
+
+    /// Executa o que o seletor de adicionar pediu.
+    fn apply_playlist_picker(&mut self, action: PickerAction) {
+        if action.close {
+            self.playlists.picker = false;
+            if action.drop_pending {
+                self.playlists.pending.clear();
+            }
             return;
         }
-        let Some(anchor) = self.playlists.picker_anchor else {
-            self.playlists.picker = false;
+        if action.target.is_none() && !action.create_new {
             return;
+        }
+        let id = match action.target {
+            Some(id) => id,
+            None => self.playlists.store.create(""),
+        };
+        let items = std::mem::take(&mut self.playlists.pending);
+        if self.playlists.store.add(id, items) > 0 {
+            self.playlists.save();
+        }
+        self.playlists.target = Some(id);
+        self.playlists.picker = false;
+    }
+
+    /// O seletor de adicionar: as playlists que existem e a linha de criar uma nova.
+    fn picker_draw(&self, ui: &mut egui::Ui, p: &egui::Painter) -> PickerAction {
+        let mut action = PickerAction::default();
+        if !self.playlists.picker {
+            return action;
+        }
+        let Some(anchor) = self.playlists.picker_anchor else {
+            action.close = true;
+            return action;
         };
         let row_h = 36.0;
         let shown = self.playlists.store.playlists.len().min(6);
@@ -403,9 +564,9 @@ impl App {
         if ui.input(|i| i.pointer.any_click())
             && pointer.map(|pos| !panel.contains(pos) && !anchor.contains(pos)).unwrap_or(false)
         {
-            self.playlists.picker = false;
-            self.playlists.pending.clear();
-            return;
+            action.close = true;
+            action.drop_pending = true;
+            return action;
         }
 
         p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
@@ -447,19 +608,71 @@ impl App {
         text(p, pos2(new_row.left() + 32.0, new_row.center().y - 8.0), "Nova playlist", font(13.0, 500), PRIMARY());
 
         if chosen.is_some() || new_resp.clicked() {
-            let id = match chosen {
-                Some(id) => id,
-                None => self.playlists.store.create(""),
-            };
-            let items = std::mem::take(&mut self.playlists.pending);
-            if self.playlists.store.add(id, items) > 0 {
-                self.playlists.save();
-            }
-            self.playlists.target = Some(id);
-            self.playlists.picker = false;
+            action.target = chosen;
+            action.create_new = new_resp.clicked();
         }
+        action
     }
 
+}
+
+/// O que os cliques da tela da playlist pedem, para aplicar depois de desenhar.
+#[derive(Default)]
+struct PlaylistAction {
+    /// A playlist aberta não existe mais: fecha a tela.
+    close: bool,
+    /// Altura do conteúdo, para a barra de rolagem do explorador.
+    content_h: Option<f32>,
+    /// Rolagem já travada no que cabe.
+    scroll: Option<f32>,
+    /// Capas do catálogo que o desenho viu e precisam ser carregadas.
+    covers: Vec<catalog::Entry>,
+    /// Capa de arquivo local a carregar (nome dentro de `covers/`).
+    cover_file: Option<String>,
+    /// Abrir o seletor de capa, ancorado no quadrado da capa.
+    open_cover_picker: Option<Rect>,
+    /// Começar a renomear, com o nome atual no campo.
+    start_rename: Option<String>,
+    /// Texto digitado no campo de renomear.
+    rename_buf: Option<String>,
+    /// O campo novo já pediu foco (o pedido vale uma vez só).
+    rename_fresh_used: bool,
+    /// Nome novo, quando a edição terminou com um nome válido.
+    rename_to: Option<String>,
+    /// A edição terminou: fecha o campo.
+    rename_finish: bool,
+    /// Índice a remover da playlist aberta.
+    remove_item: Option<usize>,
+    /// Tocar a partir de: (índice, aleatório).
+    play: Option<(usize, bool)>,
+    /// Sair da playlist e voltar ao acervo para escolher mais episódios.
+    leave: bool,
+}
+
+/// O que o seletor de capa pede.
+#[derive(Default)]
+struct CoverPickerAction {
+    /// Fechar o seletor.
+    close: bool,
+    /// Capas do catálogo que faltam carregar.
+    covers: Vec<catalog::Entry>,
+    /// Escolher uma imagem do computador.
+    pick_file: bool,
+    /// Capa escolhida: `Some(None)` volta para a do anime.
+    set_cover: Option<Option<String>>,
+}
+
+/// O que o seletor de adicionar pede.
+#[derive(Default)]
+struct PickerAction {
+    /// Fechar o seletor.
+    close: bool,
+    /// Fechar também descarta o que esperava ser adicionado.
+    drop_pending: bool,
+    /// Playlist escolhida na lista.
+    target: Option<u64>,
+    /// A linha "Nova playlist": cria uma e adiciona nela.
+    create_new: bool,
 }
 
 /// Altura total da playlist aberta: cabeçalho, faixa dos títulos e as linhas.
