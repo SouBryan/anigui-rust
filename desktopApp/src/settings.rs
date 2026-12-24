@@ -128,26 +128,26 @@ impl SettingsState {
         }
     }
 
-    pub(crate) fn cancel(&mut self) {
+    /// Cancelar: volta tudo o que estava salvo, tema incluído, e fecha o modal.
+    pub(crate) fn cancel(&mut self, ctx: &egui::Context) {
         if let Some(backup) = self.backup.take() {
+            let trocou_tema = backup.theme != self.current.theme;
             self.current = backup;
+            if trocou_tema {
+                theme::set_mode(theme::Mode::parse(&self.current.theme));
+                ctx.set_visuals(theme::visuals());
+            }
         }
         self.error = None;
         self.modal = None;
     }
 
+    /// O tema é o único campo que se aplica na hora; os outros continuam rascunho até o salvar.
+    /// Nada é gravado aqui: quem grava é o `save`, então o cancelar desfaz a troca.
     pub(crate) fn select_theme(&mut self, ctx: &egui::Context, value: &str, origin: Pos2) {
         if self.current.theme == value {
             return;
         }
-        // O tema é imediato. Os demais campos do formulário ainda são rascunhos.
-        let mut saved = self.backup.as_ref().unwrap_or(&self.current).clone();
-        saved.theme = value.to_owned();
-        if let Err(error) = save(&saved) {
-            self.error = Some(error);
-            return;
-        }
-        self.backup = Some(saved);
         self.current.theme = value.to_owned();
         self.transition.start(ctx, origin, theme::Mode::parse(value));
     }
@@ -280,7 +280,7 @@ mod tests {
         st.current.threads = 3;
         st.error = Some("destino inválido".to_owned());
         st.modal = Some(Modal::Settings);
-        st.cancel();
+        st.cancel(&egui::Context::default());
         assert_eq!(st.current.threads, 8, "cancelar devolve o que estava salvo");
         assert!(st.backup.is_none());
         assert!(st.error.is_none(), "o aviso de erro some junto com o modal");
@@ -292,9 +292,18 @@ mod tests {
         let mut st = SettingsState::new(Settings::default());
         st.current.threads = 3;
         st.modal = Some(Modal::About);
-        st.cancel();
+        st.cancel(&egui::Context::default());
         assert!(st.modal.is_none());
         assert!(st.error.is_none());
         assert_eq!(st.current.threads, 3, "sem cópia não há para onde voltar");
+    }
+    #[test]
+    fn cancelar_desfaz_a_troca_de_tema() {
+        let ctx = egui::Context::default();
+        let mut st = SettingsState::new(Settings { theme: "dark".to_owned(), ..Settings::default() });
+        st.backup = Some(st.current.clone());
+        st.current.theme = "light".to_owned();
+        st.cancel(&ctx);
+        assert_eq!(st.current.theme, "dark", "o tema aplicado na hora volta no cancelar");
     }
 }
