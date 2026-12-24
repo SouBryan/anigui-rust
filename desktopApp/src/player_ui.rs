@@ -4,9 +4,10 @@
 use super::*;
 
 impl App {
-    /// Formato do vídeo aberto. Enquanto o mpv não informa (arquivo carregando), fica o último
-    /// conhecido: com 16:9 de início, e depois o do vídeo que estava tocando.
-    fn player_aspect(&mut self, player: &player::SharedPlayer) -> f64 {
+    /// Formato do vídeo aberto, buscado uma vez antes de desenhar. Enquanto o mpv não informa
+    /// (arquivo carregando), fica o último conhecido: com 16:9 de início, e depois o do vídeo que
+    /// estava tocando.
+    fn player_sync_aspect(&mut self, player: &player::SharedPlayer) -> f64 {
         if let Some(lido) = player.lock().ok().and_then(|pl| pl.video_aspect()) {
             self.player.video_aspect = lido;
         }
@@ -22,6 +23,7 @@ impl App {
             return;
         }
         let now = ui.input(|i| i.time);
+        // Entrada e ajustes do mpv acontecem aqui; o desenho só lê.
         self.player_track_idle(ui, now);
         let fullscreen = self.player.fullscreen;
         let controls_visible = self.player_controls_visible(ui, now);
@@ -32,44 +34,164 @@ impl App {
 
         // O card tem o formato do próprio vídeo: nada de tarja sobrando em volta, e a barra de
         // controles fica por cima da base da imagem.
-        let aspect = self.player_aspect(&player);
-        let card = fit_aspect(player_area(full, fullscreen), aspect);
+        let aspect = self.player_sync_aspect(&player);
+        let video = fit_aspect(player_area(full, fullscreen), aspect);
+        let snapshot = player_snapshot(&player);
+        self.player_sync_sub_pos(&player, video, controls_visible);
+        self.player_read_chapters(&player, snapshot.dur);
+
+        let frame = PlayerFrame {
+            player: &player,
+            video,
+            fullscreen,
+            controls_visible,
+            snapshot,
+            now,
+        };
+        let action = self.player_draw(ui, p, full, &frame);
+        self.apply_player(ui.ctx(), &frame, action);
+
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+    }
+
+    /// O desenho do player: fundo, vídeo, faixa de cima, barra de controles, transporte, menu e a
+    /// pílula de pular capítulo. Só lê estado e devolve o que os cliques pediram.
+    fn player_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect, frame: &PlayerFrame) -> PlayerAction {
+        let mut action = PlayerAction::default();
+        let video = frame.video;
+        let fullscreen = frame.fullscreen;
+        let controls_visible = frame.controls_visible;
+        let now = frame.now;
+        let player = frame.player;
         if fullscreen {
             p.rect_filled(full, CornerRadius::ZERO, Color32::BLACK);
         } else {
             p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
-            p.rect_filled(card, CornerRadius::same(RADIUS_CARD), Color32::BLACK);
+            p.rect_filled(video, CornerRadius::same(RADIUS_CARD), Color32::BLACK);
         }
-        let video = card;
         let bars = player_bar_geom(video);
 
         // O fundo entra antes do vídeo e dos botões, então clique neles não conta como clique nele.
-        if !fullscreen && self.player_backdrop_closes(ui, full, card) {
-            return;
+        if !fullscreen && self.player_backdrop_closes(ui, full, video) {
+            action.close = true;
+            return action;
         }
-        self.player_video_clicks(ui, &player, video, bars, fullscreen, now);
-        player_render_video(ui, &player, video);
+        self.player_video_clicks(ui, video, bars, fullscreen, now, &mut action);
+        player_render_video(ui, player, video);
 
-        let PlayerSnapshot { pos, dur, paused, err, volume, muted, cache } = player_snapshot(&player);
-        self.player_sync_sub_pos(&player, video, controls_visible);
-        self.player_read_chapters(&player, dur);
+        let PlayerSnapshot { pos, dur, paused, err, volume, muted, cache } = frame.snapshot.clone();
 
         if controls_visible {
-            self.player_top_info(ui, p, video, &err);
-            self.player_bar_draw(ui, p, &player, bars, pos, dur, cache);
-            self.player_transport(ui, p, &player, video, bars, paused, muted, volume, now);
-            if self.player_view_buttons(ui, p, bars, fullscreen) {
-                return;
+            self.player_top_info(ui, p, video, &err, &mut action);
+            self.player_bar_draw(ui, p, bars, pos, dur, cache, &mut action);
+            self.player_transport(ui, p, player, video, bars, paused, muted, volume, now, &mut action);
+            self.player_view_buttons(ui, p, bars, fullscreen, &mut action);
+            if action.close {
+                return action;
             }
-            self.player_skip_chapter(ui, p, &player, bars, dur, pos, now);
+            self.player_skip_chapter(ui, p, bars, dur, pos, now, &mut action);
             if let Some(kind) = self.player.track_menu.clone() {
-                self.player_menu_ui(ui, p, &player, &kind, player_gear_rect(bars), video);
+                action.menu = self.player_menu_ui(ui, p, player, kind.as_str(), player_gear_rect(bars), video);
             }
         } else if fullscreen && ui.input(|i| i.pointer.any_click()) {
-            self.player.controls_at = now;
+            action.controls_at = Some(now);
         }
 
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+        action
+    }
+
+    /// Executa o que o desenho do player pediu. Só aqui o estado muda e o mpv é comandado.
+    fn apply_player(&mut self, ctx: &egui::Context, frame: &PlayerFrame, action: PlayerAction) {
+        let player = frame.player;
+        let now = frame.now;
+        if action.toggle_pause {
+            if let Ok(pl) = player.lock() {
+                pl.toggle_pause();
+            }
+        }
+        if action.toggle_mute {
+            if let Ok(pl) = player.lock() {
+                pl.toggle_mute();
+            }
+        }
+        if let Some(delta) = action.skip {
+            if let Ok(pl) = player.lock() {
+                pl.skip(delta);
+            }
+        }
+        if let Some(time) = action.seek {
+            if let Ok(pl) = player.lock() {
+                pl.seek(time);
+            }
+        }
+        if let Some(time) = action.seek_exact {
+            if let Ok(pl) = player.lock() {
+                pl.seek_exact(time);
+            }
+        }
+        if let Some(value) = action.volume {
+            self.apply_player_volume(player, value, now);
+        }
+        if let Some(open) = action.fullscreen {
+            self.player.set_fullscreen(ctx, open);
+        }
+        if action.open_mal {
+            if let Some(id) = self.player_mal_id() {
+                if let Err(e) = auth::open_url(&mal_url(false, id)) {
+                    self.player.error = Some(format!("abrir no MyAnimeList: {e}"));
+                }
+            }
+        }
+        if let Some(step) = action.queue_step {
+            self.queue_step(ctx, step);
+        }
+        if let Some(at) = action.controls_at {
+            self.player.controls_at = at;
+        }
+        if let Some(at) = action.volume_at {
+            self.player.volume_at = at;
+        }
+        if let Some(drag) = action.volume_drag {
+            self.player.volume_drag = drag;
+        }
+        self.apply_player_menu(ctx, player, action.menu);
+        if action.close {
+            self.player.close(ctx);
+        }
+    }
+
+    /// Executa o que o menu da engrenagem pediu.
+    fn apply_player_menu(&mut self, ctx: &egui::Context, player: &player::SharedPlayer, menu: MenuAction) {
+        match menu {
+            MenuAction::Nada => {}
+            MenuAction::Alternar => {
+                self.player.track_menu = match self.player.track_menu.as_deref() {
+                    Some("player") => None,
+                    _ => Some("player".to_owned()),
+                };
+            }
+            MenuAction::Voltar => self.player.track_menu = Some("player".to_owned()),
+            MenuAction::Abrir(target) => self.player.track_menu = Some(target.to_owned()),
+            MenuAction::Anterior => {
+                self.player.track_menu = None;
+                self.queue_step(ctx, -1);
+            }
+            MenuAction::Escolher(value) => {
+                // O menu está aberto na faixa que pediu o valor: o título aberto diz qual é.
+                let kind = self.player.track_menu.clone().unwrap_or_default();
+                if let Ok(pl) = player.lock() {
+                    if kind == "speed" {
+                        pl.set_speed(value);
+                    } else if value < 0.0 {
+                        pl.disable_track(&kind);
+                    } else {
+                        pl.set_track(&kind, value as i64);
+                    }
+                }
+                self.player.track_menu = Some("player".to_owned());
+            }
+            MenuAction::Fechar => self.player.track_menu = None,
+        }
     }
 
     /// Marca o instante do último movimento do mouse: em tela cheia é ele que conta os três
@@ -84,7 +206,7 @@ impl App {
     }
 
     /// Controles e cursor aparecem com o mouse mexendo ou com o menu de trilhas aberto.
-    fn player_controls_visible(&mut self, ui: &mut egui::Ui, now: f64) -> bool {
+    fn player_controls_visible(&self, ui: &mut egui::Ui, now: f64) -> bool {
         let fullscreen = self.player.fullscreen;
         // Em tela cheia, três segundos com o mouse parado escondem controles e cursor.
         let controls_visible =
@@ -149,47 +271,34 @@ impl App {
     }
 
     /// Clique no fundo escuro, fora do card, fecha o player.
-    fn player_backdrop_closes(
-        &mut self,
-        ui: &mut egui::Ui,
-        full: Rect,
-        card: Rect,
-    ) -> bool {
+    fn player_backdrop_closes(&self, ui: &mut egui::Ui, full: Rect, card: Rect) -> bool {
         let backdrop = ui.interact(full, ui.scope_id().with("player-backdrop"), Sense::click());
         let outside = ui
             .input(|i| i.pointer.interact_pos())
             .is_some_and(|pos| !card.contains(pos));
-        if backdrop.clicked() && outside {
-            self.player.close(ui.ctx());
-            return true;
-        }
-
-        false
+        backdrop.clicked() && outside
     }
 
     /// Clique e duplo clique no vídeo: pausa e entra ou sai da tela cheia.
     fn player_video_clicks(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
-        player: &player::SharedPlayer,
         video: Rect,
         bars: PlayerBar,
         fullscreen: bool,
         now: f64,
+        action: &mut PlayerAction,
     ) {
         let video_resp = ui.interact(video, ui.scope_id().with("player-video"), Sense::click());
         let on_bar = ui
             .input(|i| i.pointer.interact_pos())
             .is_some_and(|pos| bars.bar.contains(pos));
         if !on_bar && video_resp.double_clicked() {
-            self.player.set_fullscreen(ui.ctx(), !fullscreen);
+            action.fullscreen = Some(!fullscreen);
         } else if !on_bar && video_resp.clicked() {
-            if let Ok(pl) = player.lock() {
-                pl.toggle_pause();
-            }
-            self.player.controls_at = now;
+            action.toggle_pause = true;
+            action.controls_at = Some(now);
         }
-
     }
 
     /// Legenda sobe enquanto a barra está na frente dela e volta ao padrão quando a barra some.
@@ -229,7 +338,14 @@ impl App {
     }
 
     /// Faixa de cima: título, botão do MyAnimeList e o recado de erro do mpv.
-    fn player_top_info(&mut self, ui: &mut egui::Ui, p: &egui::Painter, video: Rect, err: &Option<String>) {
+    fn player_top_info(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        video: Rect,
+        err: &Option<String>,
+        action: &mut PlayerAction,
+    ) {
         let top = Rect::from_min_size(
             video.min,
             vec2(video.width(), 92.0_f32.min(video.height() * 0.45)),
@@ -246,10 +362,8 @@ impl App {
         let mal_clicked = mal_id.is_some()
             && reader_pill(ui, p, mal_rect, ui.scope_id().with("player-mal"), "MAL", false, "Abrir no MyAnimeList")
                 .clicked();
-        if mal_clicked && let Some(id) = mal_id {
-            if let Err(e) = auth::open_url(&mal_url(false, id)) {
-                self.player.error = Some(format!("abrir no MyAnimeList: {e}"));
-            }
+        if mal_clicked {
+            action.open_mal = true;
         }
         if let Some(e) = err {
             let msg = truncate(e, 90);
@@ -270,14 +384,14 @@ impl App {
 
     /// Barra de baixo: horários, trilho da linha do tempo e o gradiente que dá contraste.
     fn player_bar_draw(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
-        player: &player::SharedPlayer,
         bars: PlayerBar,
         pos: f64,
         dur: f64,
         cache: f64,
+        action: &mut PlayerAction,
     ) {
         vgradient(p, bars.bar, Color32::TRANSPARENT, Color32::BLACK);
 
@@ -285,13 +399,13 @@ impl App {
         let total = mmss(dur);
         let tw = text_width_p(p, &total, font(14.0, 700));
         text(p, pos2(bars.time_r.right() - tw, bars.time_r.top()), &total, font(14.0, 700), WHITE());
-        self.player_timeline(ui, p, &player, bars.track, pos, dur, pos + cache);
+        self.player_timeline(ui, p, bars.track, pos, dur, pos + cache, action);
 
     }
 
     /// Transporte à esquerda: play/pausa, próximo episódio, volume com o painel e os 10 segundos.
     fn player_transport(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
         player: &player::SharedPlayer,
@@ -301,6 +415,7 @@ impl App {
         muted: bool,
         volume: f64,
         now: f64,
+        action: &mut PlayerAction,
     ) {
         let live = player.lock().is_ok();
         let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(44.0, 44.0));
@@ -318,9 +433,7 @@ impl App {
         )
         .clicked()
         {
-            if let Ok(pl) = player.lock() {
-                pl.toggle_pause();
-            }
+            action.toggle_pause = true;
         }
         let next_r = box_at(bars.row.left() + 44.0);
         let has_next = self.queue_pos + 1 < self.queue.len();
@@ -336,7 +449,7 @@ impl App {
         )
         .clicked()
         {
-            self.queue_step(ui.ctx(), 1);
+            action.queue_step = Some(1 as isize);
         }
         let vol_r = box_at(bars.row.left() + 88.0);
         let vol_panel = volume_panel_rect(vol_r);
@@ -349,15 +462,13 @@ impl App {
             .interact(vol_r, ui.scope_id().with("player-volume"), Sense::click())
             .on_hover_text("Mudo (M) · volume com ↑ ↓");
         if vol_resp.clicked() {
-            if let Ok(pl) = player.lock() {
-                pl.toggle_mute();
-            }
+            action.toggle_mute = true;
         }
         let vol_color = if vol_resp.hovered() { WHITE() } else { Color32::from_white_alpha(235) };
         player_icon(p, vol_r, if muted { Icon::VolumeX } else { Icon::Volume }, vol_color, 22.0);
         let volume_open = pointer_over || self.player.volume_drag || now - self.player.volume_at < 0.4;
         if volume_open {
-            self.player_volume_ui(ui, p, vol_panel, &player, volume, muted);
+            self.player_volume_ui(ui, p, vol_panel, volume, muted, action);
         }
         if now - self.player.volume_hint_at < 1.6 {
             volume_popup(p, vol_r, vol_panel, video, volume, volume_open);
@@ -370,9 +481,7 @@ impl App {
             if player_button(ui, p, r, ui.scope_id().with(("player-skip", label)), icon, 22.0, label, live)
                 .clicked()
             {
-                if let Ok(pl) = player.lock() {
-                    pl.skip(delta);
-                }
+                action.skip = Some(delta);
             }
             player_num(p, r, "10");
         }
@@ -382,12 +491,13 @@ impl App {
     /// Transporte à direita: tela cheia, engrenagem das trilhas e fechar. Devolve `true` quando o
     /// player foi fechado e o resto do quadro não deve ser desenhado.
     fn player_view_buttons(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
         bars: PlayerBar,
         fullscreen: bool,
-    ) -> bool {
+        action: &mut PlayerAction,
+    ) {
         let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(44.0, 44.0));
         let fs_r = box_at(bars.row.right() - 44.0);
         if player_button(
@@ -402,7 +512,7 @@ impl App {
         )
         .clicked()
         {
-            self.player.set_fullscreen(ui.ctx(), !fullscreen);
+            action.fullscreen = Some(!fullscreen);
         }
         let gear_r = box_at(bars.row.right() - 88.0);
         if player_button(
@@ -417,10 +527,7 @@ impl App {
         )
         .clicked()
         {
-            self.player.track_menu = match self.player.track_menu.as_deref() {
-                Some("player") => None,
-                _ => Some("player".to_owned()),
-            };
+            action.menu = MenuAction::Alternar;
         }
         if self.player.track_menu.is_some() {
             p.circle_filled(gear_r.center(), 20.0, Color32::from_white_alpha(26));
@@ -438,24 +545,20 @@ impl App {
         )
         .clicked()
         {
-            self.player.close(ui.ctx());
-            return true;
+            action.close = true;
         }
-
-
-        false
     }
 
     /// Pular abertura/encerramento: o capítulo do arquivo diz onde começa e termina.
     fn player_skip_chapter(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
-        player: &player::SharedPlayer,
         bars: PlayerBar,
         dur: f64,
         pos: f64,
         now: f64,
+        action: &mut PlayerAction,
     ) {
         // Pular abertura/encerramento: o capítulo do arquivo diz onde começa e termina.
         if let Some((kind, target)) = skip_chapter_at(&self.player.chapters, dur, pos) {
@@ -497,10 +600,8 @@ impl App {
                 if resp.hovered() { player_accent() } else { WHITE() },
             );
             if resp.clicked() {
-                if let Ok(pl) = player.lock() {
-                    pl.seek_exact(target);
-                }
-                self.player.controls_at = now;
+                action.seek_exact = Some(target);
+                action.controls_at = Some(now);
             }
         }
 
@@ -509,14 +610,14 @@ impl App {
     /// Linha do tempo: trilho de 4 px (laranja = tocado, cinza claro = em cache, cinza = resto),
     /// bolinha só com o mouse em cima, e clique/arraste busca.
     fn player_timeline(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
-        player: &player::SharedPlayer,
         track: Rect,
         pos: f64,
         dur: f64,
         buffered: f64,
+        action: &mut PlayerAction,
     ) {
         let hit = Rect::from_min_max(
             pos2(track.left(), track.center().y - 22.0),
@@ -574,14 +675,12 @@ impl App {
         if resp.clicked() || resp.dragged() || resp.drag_stopped() {
             if let Some(x) = cursor {
                 let time = ((x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * total;
-                if let Ok(pl) = player.lock() {
-                    // Arrastando: busca por keyframe, que responde na hora; ao soltar ou clicar, a
-                    // posição exata.
-                    if resp.dragged() {
-                        pl.seek(time);
-                    } else {
-                        pl.seek_exact(time);
-                    }
+                // Arrastando: busca por keyframe, que responde na hora; ao soltar ou clicar, a
+                // posição exata.
+                if resp.dragged() {
+                    action.seek = Some(time);
+                } else {
+                    action.seek_exact = Some(time);
                 }
             }
         }
@@ -609,31 +708,31 @@ impl App {
     /// Volume no hover do ícone: controle vertical de 100 px sobre o botão, como no player de
     /// referência (o slider horizontal do app sumiu da barra).
     fn player_volume_ui(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
         panel: Rect,
-        player: &player::SharedPlayer,
         volume: f64,
         muted: bool,
+        action: &mut PlayerAction,
     ) {
         p.rect_filled(panel, CornerRadius::same(8), Color32::from_black_alpha(215));
         let resp = ui.interact(panel, ui.scope_id().with("player-volume-slider"), Sense::click_and_drag());
         let now = ui.input(|i| i.time);
         if resp.hovered() || resp.dragged() {
-            self.player.volume_at = now;
+            action.volume_at = Some(now);
         }
         if resp.drag_started() {
-            self.player.volume_drag = true;
+            action.volume_drag = Some(true);
         }
         if resp.drag_stopped() {
-            self.player.volume_drag = false;
+            action.volume_drag = Some(false);
         }
         let track = Rect::from_center_size(panel.center(), vec2(4.0, panel.height() - 24.0));
         if resp.dragged() || resp.clicked() {
             if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
                 let v = ((track.bottom() - pos.y) / track.height()).clamp(0.0, 1.0) * 100.0;
-                self.apply_player_volume(player, v as f64, now);
+                action.volume = Some(v as f64);
             }
         }
         p.rect_filled(track, CornerRadius::same(2), player_track());
@@ -652,30 +751,23 @@ impl App {
     /// Menu da engrenagem no desenho do player de referência: cartão de 320 px colado acima da
     /// barra, linhas de 50 px, valor em cinza à direita e a lista de opções no lugar das linhas.
     fn player_menu_ui(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
         player: &player::SharedPlayer,
         kind: &str,
         anchor: Rect,
         bounds: Rect,
-    ) {
+    ) -> MenuAction {
         const W: f32 = 320.0;
         const ROW: f32 = 50.0;
 
-        #[derive(Clone)]
-        enum Act {
-            Back,
-            Open(&'static str),
-            Pick(f64),
-            Prev,
-        }
         struct Row {
             label: String,
             value: String,
             selected: bool,
             disabled: bool,
-            act: Act,
+            act: MenuAction,
         }
 
         let (tracks, speed) = match player.lock() {
@@ -703,7 +795,7 @@ impl App {
                 value: String::new(),
                 selected: false,
                 disabled: false,
-                act: Act::Back,
+                act: MenuAction::Voltar,
             });
             match kind {
                 "speed" => {
@@ -713,7 +805,7 @@ impl App {
                             value: String::new(),
                             selected: (speed - s).abs() < 0.01,
                             disabled: false,
-                            act: Act::Pick(s),
+                            act: MenuAction::Escolher(s),
                         });
                     }
                 }
@@ -724,7 +816,7 @@ impl App {
                             value: String::new(),
                             selected: !tracks.iter().any(|t| t.kind == "sub" && t.selected),
                             disabled: false,
-                            act: Act::Pick(-1.0),
+                            act: MenuAction::Escolher(-1.0),
                         });
                     }
                     for t in tracks.iter().filter(|t| t.kind == kind) {
@@ -733,7 +825,7 @@ impl App {
                             value: String::new(),
                             selected: t.selected,
                             disabled: false,
-                            act: Act::Pick(t.id as f64),
+                            act: MenuAction::Escolher(t.id as f64),
                         });
                     }
                     if rows.len() == 1 {
@@ -742,7 +834,7 @@ impl App {
                             value: String::new(),
                             selected: false,
                             disabled: true,
-                            act: Act::Pick(-2.0),
+                            act: MenuAction::Escolher(-2.0),
                         });
                     }
                 }
@@ -753,7 +845,7 @@ impl App {
                 ("Legendas/CC".to_owned(), current("sub"), "sub"),
                 ("Velocidade de reprodução".to_owned(), format!("{speed}x"), "speed"),
             ] {
-                rows.push(Row { label, value, selected: false, disabled: false, act: Act::Open(target) });
+                rows.push(Row { label, value, selected: false, disabled: false, act: MenuAction::Abrir(target) });
             }
             // O player de referência não tem botão de episódio anterior; aqui a ação mora no menu
             // para não perder o recurso da fila.
@@ -763,7 +855,7 @@ impl App {
                     value: String::new(),
                     selected: false,
                     disabled: false,
-                    act: Act::Prev,
+                    act: MenuAction::Anterior,
                 });
             }
         }
@@ -780,7 +872,7 @@ impl App {
             StrokeKind::Inside,
         );
 
-        let mut action: Option<Act> = None;
+        let mut clicado: Option<MenuAction> = None;
         for (i, row) in rows.iter().enumerate() {
             let rect = Rect::from_min_size(pos2(panel.left(), panel.top() + i as f32 * ROW), vec2(W, ROW));
             let resp = ui.interact(rect, ui.scope_id().with(("pm", kind, i)), Sense::click());
@@ -788,7 +880,7 @@ impl App {
                 p.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(14));
             }
             let cy = rect.center().y;
-            let tx = if matches!(row.act, Act::Back) {
+            let tx = if matches!(row.act, MenuAction::Voltar) {
                 icons::draw(
                     p,
                     Rect::from_center_size(pos2(rect.left() + 20.0, cy), vec2(16.0, 16.0)),
@@ -813,7 +905,7 @@ impl App {
                     Color32::from_rgb(0xbb, 0xbb, 0xbb),
                 );
             }
-            if matches!(row.act, Act::Open(_)) {
+            if matches!(row.act, MenuAction::Abrir(_)) {
                 icons::draw(
                     p,
                     Rect::from_center_size(pos2(rect.right() - 26.0, cy), vec2(16.0, 16.0)),
@@ -832,30 +924,8 @@ impl App {
                 );
             }
             if resp.clicked() && !row.disabled {
-                action = Some(row.act.clone());
+                clicado = Some(row.act);
             }
-        }
-
-        match action {
-            Some(Act::Back) => self.player.track_menu = Some("player".to_owned()),
-            Some(Act::Open(target)) => self.player.track_menu = Some(target.to_owned()),
-            Some(Act::Prev) => {
-                self.player.track_menu = None;
-                self.queue_step(ui.ctx(), -1);
-            }
-            Some(Act::Pick(value)) => {
-                if let Ok(pl) = player.lock() {
-                    if kind == "speed" {
-                        pl.set_speed(value);
-                    } else if value < 0.0 {
-                        pl.disable_track(kind);
-                    } else {
-                        pl.set_track(kind, value as i64);
-                    }
-                }
-                self.player.track_menu = Some("player".to_owned());
-            }
-            None => {}
         }
 
         if ui.input(|i| i.pointer.any_click())
@@ -863,8 +933,10 @@ impl App {
                 .input(|i| i.pointer.interact_pos())
                 .is_some_and(|pos| !panel.contains(pos) && !anchor.contains(pos))
         {
-            self.player.track_menu = None;
+            return MenuAction::Fechar;
         }
+
+        clicado.unwrap_or(MenuAction::Nada)
     }
 
 }
@@ -1082,7 +1154,69 @@ fn fit_aspect(area: Rect, aspect: f64) -> Rect {
 
 
 
+/// O que os cliques do player pedem, para aplicar depois de desenhar.
+#[derive(Default)]
+struct PlayerAction {
+    /// Fechar o player (fundo escuro ou o X da barra).
+    close: bool,
+    /// Alternar pausa e mudo, que o mpv guarda.
+    toggle_pause: bool,
+    toggle_mute: bool,
+    /// Entrar ou sair da tela cheia.
+    fullscreen: Option<bool>,
+    /// Pular N segundos: os 10 s dos botões e das setas.
+    skip: Option<f64>,
+    /// Buscar no keyframe (arraste da linha do tempo) ou na posição exata (clique solto).
+    seek: Option<f64>,
+    seek_exact: Option<f64>,
+    /// Volume novo, em 0-100.
+    volume: Option<f64>,
+    /// Passo na fila: 1 próximo episódio, -1 anterior.
+    queue_step: Option<isize>,
+    /// Abrir o anime no MyAnimeList.
+    open_mal: bool,
+    /// Instante do último movimento: é ele que conta os 3 s até esconder os controles.
+    controls_at: Option<f64>,
+    /// Balão do volume aberto por último.
+    volume_at: Option<f64>,
+    /// Arraste do controle de volume em andamento.
+    volume_drag: Option<bool>,
+    /// O que o menu da engrenagem pediu.
+    menu: MenuAction,
+}
+
+/// O que o menu da engrenagem pediu, para o `apply` executar.
+#[derive(Clone, Copy, Default)]
+enum MenuAction {
+    /// Nada foi clicado.
+    #[default]
+    Nada,
+    /// A engrenagem: abre o menu raiz ou fecha o que estiver aberto.
+    Alternar,
+    /// Voltar do submenu para o menu raiz.
+    Voltar,
+    /// Abrir um submenu: "audio", "sub" ou "speed".
+    Abrir(&'static str),
+    /// Escolher um valor do submenu: id da faixa, ou -1 para desativar, ou a velocidade.
+    Escolher(f64),
+    /// Episódio anterior, que só existe no menu raiz.
+    Anterior,
+    /// Clique fora do menu.
+    Fechar,
+}
+
+/// O quadro do player: geometria, estado do mpv e instantes, para o desenho não buscar nada.
+struct PlayerFrame<'a> {
+    player: &'a player::SharedPlayer,
+    video: Rect,
+    fullscreen: bool,
+    controls_visible: bool,
+    snapshot: PlayerSnapshot,
+    now: f64,
+}
+
 /// Foto do mpv num quadro: uma leitura só do cadeado, com o recado de erro quando ele não responde.
+#[derive(Clone)]
 struct PlayerSnapshot {
     pos: f64,
     dur: f64,
