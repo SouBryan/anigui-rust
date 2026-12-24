@@ -19,9 +19,9 @@ impl App {
         };
 
         let height = playlist_height(pl.items.len());
-        self.content_h = height;
-        self.handle_scroll(ui, rect, (height - rect.height()).max(0.0));
-        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - self.scroll), vec2(rect.width(), height));
+        self.explorer.content_h = height;
+        self.explorer.handle_scroll(ui, rect, (height - rect.height()).max(0.0));
+        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - self.explorer.scroll), vec2(rect.width(), height));
 
         let mosaic = self.playlist_cover(ui, p, outer, &pl);
         self.playlist_title(ui, p, mosaic, &pl, id);
