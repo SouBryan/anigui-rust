@@ -40,6 +40,7 @@ use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
+use auth::SessionState;
 use downloads::*;
 use catalog::CatalogState;
 use explorer::ExplorerState;
@@ -140,7 +141,8 @@ struct App {
     phase: Phase,
     /// Explorador: pasta aberta, o que ela tem, histórico, seleção e rolagem.
     explorer: ExplorerState,
-    session: Option<Value>,
+    /// Sessão do provedor (JSON), o perfil e a renovação em andamento.
+    session: SessionState,
     /// Catálogo de anime, catálogo de mangá, busca do cabeçalho e cache de capas.
     catalog: CatalogState,
     favorites: Vec<String>,
@@ -165,11 +167,9 @@ struct App {
     scan_rx: Option<Receiver<Msg>>,
     profile_menu: bool,
     profile_anchor: Option<Rect>,
-    discord_name: Option<String>,
     rx: Option<Receiver<Msg>>,
     downloads: DownloadsState,
     queue_at: f64,
-    avatar: Option<egui::TextureHandle>,
     /// Preferências, o modal aberto (configurações/sobre) e a transição de tema.
     settings: SettingsState,
     /// Player embutido: handle do mpv, o que está tocando e o que a interface mostra.
@@ -186,13 +186,6 @@ struct App {
     reader: ReaderState,
     presence: presence::Presence,
     streams: Vec<external::Stream>,
-    session_rx: Option<std::sync::mpsc::Receiver<Msg>>,
-    /// Antes disso não vale a pena tentar renovar a sessão de novo (evita laço quando a rede caiu).
-    session_retry_at: f64,
-    /// Por que a sessão salva caiu, mostrado na tela de login.
-    login_note: Option<String>,
-    /// URL de autorização em andamento, para copiar se o navegador não abrir.
-    login_url: Option<String>,
 }
 
 impl App {
@@ -207,7 +200,7 @@ impl App {
             demo,
             phase: Phase::Loading,
             explorer: ExplorerState::new(view),
-            session: None,
+            session: SessionState::default(),
             catalog: CatalogState::new(demo, catalog_mode),
             favorites: if demo { vec!["Animes".to_owned()] } else { load_favorites() },
             favorites_open: true,
@@ -223,11 +216,9 @@ impl App {
             scan_rx: None,
             profile_menu: false,
             profile_anchor: None,
-            discord_name: None,
             rx: None,
             downloads: DownloadsState::new(demo, std::path::Path::new(&settings.download_dir)),
             queue_at: 0.0,
-            avatar: None,
             settings: SettingsState::new(settings),
             player: PlayerState::default(),
             external_proc: None,
@@ -238,16 +229,12 @@ impl App {
                     reader: ReaderState::new(demo),
                     presence: presence::Presence::start(),
             streams: Vec::new(),
-            session_rx: None,
-            session_retry_at: 0.0,
-            login_note: None,
-            login_url: None,
         };
         if demo {
             app.phase = Phase::Ready;
             app.explorer.listing = Some(demo_listing());
-            app.session = Some(serde_json::json!({"user": {"id": "demo"}}));
-            app.discord_name = Some("Bryan_".to_owned());
+            app.session.value = Some(serde_json::json!({"user": {"id": "demo"}}));
+            app.session.discord_name = Some("Bryan_".to_owned());
         } else {
             app.load_start(&cc.egui_ctx);
         }
@@ -382,7 +369,7 @@ impl App {
 
     /// Inicia (ou retoma) o download do job. A pausa em andamento só alterna o flag.
     fn start_job(&mut self, ctx: &egui::Context, id: u64) {
-        let Some(session) = self.session.clone() else { return };
+        let Some(session) = self.session.value.clone() else { return };
         let (remote, dest, cancel, pause) = {
             let jobs = self.downloads.jobs.lock().unwrap();
             let Some(job) = jobs.iter().find(|j| j.id == id) else { return };
@@ -452,34 +439,8 @@ impl App {
         });
     }
 
-    /// Renova a sessão em segundo plano e devolve o Cookie novo ao proxy.
-    /// Quem decide é o servidor (401 no proxy) e não o relógio local: máquina com a hora
-    /// errada nunca acharia que o token venceu.
-    fn refresh_session(&mut self, ctx: &egui::Context) {
-        if self.session_rx.is_some() {
-            return;
-        }
-        let now = ctx.input(|i| i.time);
-        if now < self.session_retry_at {
-            return;
-        }
-        let Some(session) = self.session.clone() else { return };
-        self.session_retry_at = now + 30.0;
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.session_rx = Some(rx);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let msg = match refresh_shared(&session) {
-                Ok(fresh) => Msg::Refreshed(Ok(fresh)),
-                Err(e) => Msg::Refreshed(Err(e.to_string())),
-            };
-            let _ = tx.send(msg);
-            ctx.request_repaint();
-        });
-    }
-
     fn poll_session(&mut self, _ctx: &egui::Context) {
-        let Some(rx) = self.session_rx.take() else { return };
+        let Some(rx) = self.session.rx.take() else { return };
         match rx.try_recv() {
             Ok(Msg::Refreshed(Ok(fresh))) => {
                 if let Some(proxy) = &self.player.proxy
@@ -488,11 +449,11 @@ impl App {
                 {
                     *value = cookie;
                 }
-                self.session = Some(fresh);
-                self.session_retry_at = 0.0;
+                self.session.value = Some(fresh);
+                self.session.retry_at = 0.0;
             }
             Ok(_) => {}
-            Err(std::sync::mpsc::TryRecvError::Empty) => self.session_rx = Some(rx),
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.session.rx = Some(rx),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
         }
     }
@@ -637,7 +598,7 @@ impl App {
 
     fn login_start(&mut self, ctx: &egui::Context) {
         self.phase = Phase::LoggingIn;
-        self.login_note = None;
+        self.session.note = None;
         let (listener, url, verifier) = match auth::login_begin() {
             Ok(v) => v,
             Err(e) => {
@@ -646,7 +607,7 @@ impl App {
             }
         };
         // Fica na tela de espera para dar para copiar o link se o navegador não abrir.
-        self.login_url = Some(url.clone());
+        self.session.url = Some(url.clone());
         self.spawn(ctx, move || {
             if let Err(e) = auth::open_url(&url) {
                 eprintln!("login: {e}");
@@ -709,6 +670,7 @@ impl App {
         // pelo reqwest e entrega http para o mpv; de quebra o Cookie da sessão não vai para o player.
         let cookie = self
             .session
+            .value
             .as_ref()
             .and_then(|s| auth::cookie_from_session(s).ok());
         let Some(cookie) = cookie else {
@@ -758,7 +720,7 @@ impl App {
 
     /// Lê a árvore da pasta na nuvem em thread própria (uma request por subpasta).
     fn start_folder_scan(&mut self, ctx: &egui::Context, root: String, name: String, dirs_only: bool) {
-        let Some(session) = self.session.clone() else { return };
+        let Some(session) = self.session.value.clone() else { return };
         self.downloads.plan_seen.store(0, std::sync::atomic::Ordering::Relaxed);
         self.downloads.plan = Some(name.clone());
         let seen = self.downloads.plan_seen.clone();
@@ -1012,7 +974,7 @@ impl App {
     /// Se a preferência for MPV/VLC externo, abre por lá e devolve `true`.
     fn external_play(&mut self, local: Option<&str>, remote: Option<&str>, title: &str) -> bool {
         let Some(kind) = external::Kind::parse(&self.settings.current.player) else { return false };
-        let cookie = self.session.as_ref().and_then(|s| auth::cookie_from_session(s).ok());
+        let cookie = self.session.value.as_ref().and_then(|s| auth::cookie_from_session(s).ok());
         let configured = match kind {
             external::Kind::Mpv => self.settings.current.mpv_path.clone(),
             external::Kind::Vlc => self.settings.current.vlc_path.clone(),
@@ -1074,9 +1036,9 @@ impl App {
 
     fn logout(&mut self) {
         vault::clear();
-        self.session = None;
+        self.session.value = None;
         self.explorer.listing = None;
-        self.avatar = None;
+        self.session.avatar = None;
         self.explorer.path.clear();
         self.explorer.history = History::new(Spot::Folder(String::new()));
         self.explorer.selected.clear();
@@ -1085,7 +1047,7 @@ impl App {
         self.catalog.search_page = false;
         self.catalog.query.clear();
         self.profile_menu = false;
-        self.discord_name = None;
+        self.session.discord_name = None;
         self.phase = Phase::LoggedOut;
         self.settings.modal = None;
     }
@@ -1166,7 +1128,7 @@ impl App {
         if self.demo {
             return;
         }
-        let Some(session) = self.session.clone() else {
+        let Some(session) = self.session.value.clone() else {
             return;
         };
         self.phase = Phase::Loading;
@@ -1249,12 +1211,12 @@ impl App {
     /// A sessão em uso foi recusada: se o cofre tem uma geração mais nova e viva, adota e recarrega
     /// em vez de pedir login. Devolve se deu para resgatar.
     fn adopt_fresher(&mut self, ctx: &egui::Context) -> bool {
-        let Some(saved) = self.session.as_ref().and_then(fresher_saved) else {
+        let Some(saved) = self.session.value.as_ref().and_then(fresher_saved) else {
             return false;
         };
-        self.session = Some(saved);
-        self.login_note = None;
-        self.login_url = None;
+        self.session.value = Some(saved);
+        self.session.note = None;
+        self.session.url = None;
         self.refresh(ctx);
         true
     }
@@ -1286,7 +1248,7 @@ impl App {
         }
         self.catalog.search_loading = true;
         self.catalog.hits.clear();
-        let Some(session) = self.session.clone() else {
+        let Some(session) = self.session.value.clone() else {
             self.catalog.hits = self.catalog.search_hits_now();
             self.catalog.search = None;
             self.catalog.search_loading = false;
@@ -1307,21 +1269,21 @@ impl App {
                 avatar,
                 discord_name,
             } => {
-                self.session = Some(session);
+                self.session.value = Some(session);
                 self.explorer.listing = Some(listing);
                 self.explorer.path = path;
                 self.phase = Phase::Ready;
                 self.rx = None;
-                self.login_note = None;
-                self.login_url = None;
+                self.session.note = None;
+                self.session.url = None;
                 self.explorer.scroll = 0.0;
                 self.explorer.selected.clear();
                 if let Some(name) = discord_name {
-                    self.discord_name = Some(name);
+                    self.session.discord_name = Some(name);
                 }
                 if let Some(bytes) = avatar {
                     if let Some(tex) = decode_avatar(ctx, &bytes) {
-                        self.avatar = Some(tex);
+                        self.session.avatar = Some(tex);
                     }
                 }
                 if let Some(remote) = self.pending_play.take() {
@@ -1348,10 +1310,10 @@ impl App {
                 }
             }
             Msg::LoggedOut => {
-                self.session = None;
+                self.session.value = None;
                 self.explorer.listing = None;
-                self.login_note = None;
-                self.login_url = None;
+                self.session.note = None;
+                self.session.url = None;
                 self.phase = Phase::LoggedOut;
                 self.rx = None;
             }
@@ -1362,15 +1324,15 @@ impl App {
             Msg::SessionExpired(e) => {
                 self.rx = None;
                 if !self.adopt_fresher(ctx) {
-                    self.session = None;
+                    self.session.value = None;
                     self.explorer.listing = None;
-                    self.login_note = Some(e);
-                    self.login_url = None;
+                    self.session.note = Some(e);
+                    self.session.url = None;
                     self.phase = Phase::LoggedOut;
                 }
             }
             Msg::Failed(e) => {
-                self.login_url = None;
+                self.session.url = None;
                 self.rx = None;
                 // Mesmo caso do Token recusado: o 401 pode ser de um token que o cofre já trocou.
                 let vencida = e.contains("HTTP 401");
@@ -1378,7 +1340,7 @@ impl App {
                     return;
                 }
                 if vencida {
-                    self.session = None;
+                    self.session.value = None;
                     self.explorer.listing = None;
                     self.phase = Phase::LoggedOut;
                 } else {
@@ -1444,7 +1406,7 @@ impl App {
             .map(|p| p.denied.swap(false, std::sync::atomic::Ordering::Relaxed))
             .unwrap_or(false);
         if denied {
-            self.refresh_session(ctx);
+            self.session.refresh(ctx);
         }
         self.update_presence();
         // Erro do mpv (link quebrado, TLS, codec) vira aviso: senão o player fica em 00:00 mudo.
@@ -2105,7 +2067,7 @@ impl App {
     /// Abre um capítulo do acervo (`cbz`/`cbr`/`rar`): baixa uma vez para o cache e mostra a
     /// primeira página.
     fn open_reader(&mut self, ctx: &egui::Context, remote: String, title: String) {
-        let Some(session) = self.session.clone() else {
+        let Some(session) = self.session.value.clone() else {
             self.player.error = Some("sessão expirada: entre de novo para abrir o mangá".to_owned());
             return;
         };
@@ -2172,7 +2134,7 @@ impl App {
     /// Abre um capítulo guardado dentro de um contêiner: extrai para o cache (uma vez) e segue como
     /// qualquer outro arquivo local.
     fn reader_open_inner(&mut self, ctx: &egui::Context, source: ContainerSource, name: String) {
-        let Some(session) = self.session.clone() else {
+        let Some(session) = self.session.value.clone() else {
             self.player.error = Some("sessão expirada: entre de novo para abrir o capítulo".to_owned());
             return;
         };
@@ -2369,7 +2331,7 @@ impl App {
     /// Fim da pasta: se ela é uma versão dentro de um título (`Abara (2005)/Versão Chrono`), segue para
     /// o primeiro capítulo da versão seguinte em vez de parar no fim do primeiro volume.
     fn reader_next_folder(&mut self, ctx: &egui::Context) {
-        let Some(session) = self.session.clone() else { return };
+        let Some(session) = self.session.value.clone() else { return };
         let Some((parent, folder)) = self.explorer.path.rsplit_once('/') else { return };
         // Fora de uma pasta de título o vizinho é outro mangá: emendar ali seria ler o título errado.
         if !is_title_folder(parent.rsplit('/').next().unwrap_or_default()) {
@@ -2866,7 +2828,7 @@ impl App {
                 text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Aguardando autorização", font(20.0, 600), FOREGROUND());
                 text(p, pos2(card.left() + 28.0, card.top() + 126.0), "Conclua o login com Discord no navegador.", font(14.0, 400), MUTED());
                 // Navegador que não abre não pode travar o login: o link fica aqui para copiar.
-                if let Some(url) = self.login_url.clone() {
+                if let Some(url) = self.session.url.clone() {
                     text(p, pos2(card.left() + 28.0, card.top() + 156.0), &truncate(&url, 52), font(11.0, 400), MUTED());
                     let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(160.0, 36.0));
                     if primary_button(ui, p, btn, ui.scope_id().with("copy-login"), "Copiar link", true, "Copiar o link de login").clicked() {
@@ -2875,7 +2837,7 @@ impl App {
                 }
             }
             Phase::LoggedOut => {
-                let note = self.login_note.clone();
+                let note = self.session.note.clone();
                 text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Entre para acessar o acervo", font(20.0, 600), FOREGROUND());
                 match &note {
                     Some(n) => {

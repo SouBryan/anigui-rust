@@ -106,7 +106,7 @@ impl App {
         x += 36.0;
 
         let ref_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
-        if icon_button(ui, p, ref_r, ui.scope_id().with("nav-refresh"), Icon::RefreshCw, FOREGROUND(), !self.demo && self.session.is_some(), "Atualizar").clicked() {
+        if icon_button(ui, p, ref_r, ui.scope_id().with("nav-refresh"), Icon::RefreshCw, FOREGROUND(), !self.demo && self.session.value.is_some(), "Atualizar").clicked() {
             self.refresh(ui.ctx());
         }
         x += 44.0;
@@ -120,10 +120,11 @@ impl App {
     fn header_profile(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rx: f32, cy: f32) -> f32 {
         let mut rx = rx;
         let profile_name = self
+            .session
             .discord_name
             .clone()
-            .or_else(|| self.session.as_ref().map(display_name));
-        let avatar_tex = self.avatar.as_ref().map(|t| t.id());
+            .or_else(|| self.session.value.as_ref().map(display_name));
+        let avatar_tex = self.session.avatar.as_ref().map(|t| t.id());
         if let Some(name) = profile_name {
             let short = truncate_w(p, &name, font(12.0, 500), PROFILE_NAME_W);
             let pill_w = profile_pill_width(text_width_p(p, &short, font(12.0, 500)));
