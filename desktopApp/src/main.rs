@@ -41,6 +41,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use downloads::*;
+use player::PlayerState;
 use reader::*;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
@@ -55,6 +56,8 @@ use theme::*;
 #[cfg(test)]
 pub(crate) use reader_ui::*;
 
+/// Medidas e teclas de volume do player usadas pelos testes daqui (`player_bar_geom`…).
+#[cfg(test)]
 pub(crate) use player_ui::*;
 pub(crate) use ui_kit::*;
 
@@ -213,34 +216,10 @@ struct App {
     settings_backup: Option<settings::Settings>,
     theme_transition: theme_transition::Transition,
     settings_error: Option<String>,
-    player: Option<player::SharedPlayer>,
-    player_title: String,
-    player_remote: Option<String>,
+    /// Player embutido: handle do mpv, o que está tocando e o que a interface mostra.
+    player: PlayerState,
+    /// Player externo (opção de configuração): o processo aberto por fora do app.
     external_proc: Option<ExternalSession>,
-    player_error: Option<String>,
-    player_hidden: bool,
-    player_fullscreen: bool,
-    player_controls_at: f64,
-    /// Arrastando o controle vertical de volume (mantém ele aberto fora do hover do ícone).
-    player_volume_drag: bool,
-    /// Último instante com o mouse no volume: o controle fica aberto um instante ao sair.
-    player_volume_at: f64,
-    /// Última mudança de volume: o balão com a porcentagem fica na tela um instante.
-    player_volume_hint_at: f64,
-    /// Teclas de volume seguradas (setas): toque = 5%, segurando = 10% a cada 0,25 s.
-    player_vol_keys: VolumeKeys,
-    /// Arquivo atual é só áudio: guarda volume separado do de vídeo.
-    player_audio: bool,
-    /// Posição vertical aplicada às legendas (100 = base do vídeo, padrão do mpv).
-    player_sub_pos: f64,
-    /// Capítulos do arquivo atual (abertura/encerramento), lidos quando a duração aparece.
-    player_chapters: Vec<player::Chapter>,
-    /// (título, duração) do arquivo a que `player_chapters` pertence.
-    player_chapters_for: (String, f64),
-    /// Último formato de vídeo informado pelo mpv: o card não muda de tamanho quando o
-    /// arquivo termina e o mpv para de responder `dwidth`/`dheight`.
-    player_video_aspect: f64,
-    track_menu: Option<String>,
     pending_play: Option<String>,
     pending_read: Option<String>,
     /// Capítulo de dentro de um contêiner remoto, aberto pelo `--cbz-chapter` (captura e teste).
@@ -251,7 +230,6 @@ struct App {
     reader: ReaderState,
     presence: presence::Presence,
     streams: Vec<external::Stream>,
-    player_proxy: Option<external::ProxyHandle>,
     session_rx: Option<std::sync::mpsc::Receiver<Msg>>,
     /// Antes disso não vale a pena tentar renovar a sessão de novo (evita laço quando a rede caiu).
     session_retry_at: f64,
@@ -343,24 +321,8 @@ impl App {
             settings_backup: None,
             theme_transition: Default::default(),
             settings_error: None,
-            player: None,
-            player_title: String::new(),
-            player_remote: None,
+            player: PlayerState::default(),
             external_proc: None,
-            player_error: None,
-            player_hidden: true,
-            player_fullscreen: false,
-            player_controls_at: 0.0,
-            player_volume_drag: false,
-            player_volume_at: 0.0,
-            player_volume_hint_at: 0.0,
-            player_vol_keys: VolumeKeys::default(),
-            player_audio: false,
-            player_sub_pos: 100.0,
-            player_chapters: Vec::new(),
-            player_chapters_for: (String::new(), 0.0),
-            player_video_aspect: 16.0 / 9.0,
-            track_menu: None,
             pending_play: None,
             pending_read: None,
             pending_container: None,
@@ -368,7 +330,6 @@ impl App {
                     reader: ReaderState::new(demo),
                     presence: presence::Presence::start(),
             streams: Vec::new(),
-            player_proxy: None,
             session_rx: None,
             session_retry_at: 0.0,
             login_note: None,
@@ -640,7 +601,7 @@ impl App {
         let Some(rx) = self.session_rx.take() else { return };
         match rx.try_recv() {
             Ok(Msg::Refreshed(Ok(fresh))) => {
-                if let Some(proxy) = &self.player_proxy
+                if let Some(proxy) = &self.player.proxy
                     && let Ok(cookie) = auth::cookie_from_session(&fresh)
                     && let Ok(mut value) = proxy.cookie.lock()
                 {
@@ -974,14 +935,14 @@ impl App {
             return;
         }
         if !is_media(&title) {
-            self.player_error = Some(
+            self.player.error = Some(
                 chapter_note(&title)
                     .unwrap_or("não abre: só vídeo, áudio e mangá .cbz/.cbr/.rar")
                     .to_owned(),
             );
             return;
         }
-        self.player_remote = Some(remote.clone());
+        self.player.remote = Some(remote.clone());
         if self.external_play(None, Some(&remote), &title) {
             return;
         }
@@ -999,9 +960,9 @@ impl App {
         match external::start_proxy(&remote, &cookie) {
             Ok((url, handle)) => {
                 self.open_player_url(ctx, url, title, None);
-                self.player_proxy = Some(handle);
+                self.player.proxy = Some(handle);
             }
-            Err(e) => self.player_error = Some(e),
+            Err(e) => self.player.error = Some(e),
         }
     }
 
@@ -1066,7 +1027,7 @@ impl App {
                 self.scan_rx = None;
                 self.downloads.plan = None;
                 // O aviso do rodapé é o único lugar do app que mostra erro fora de modal.
-                self.player_error = Some(format!("não mapeou a pasta: {e}"));
+                self.player.error = Some(format!("não mapeou a pasta: {e}"));
             }
             Ok(msg) => {
                 self.scan_rx = None;
@@ -1287,10 +1248,10 @@ impl App {
     /// Avança a fila quando o mpv termina o arquivo atual.
     fn poll_queue_end(&mut self, ctx: &egui::Context) {
         // Player fechado (ou externo) não tem eof para acompanhar.
-        if self.player_hidden || self.queue_eof_handled || self.queue_pos + 1 >= self.queue.len() {
+        if self.player.hidden || self.queue_eof_handled || self.queue_pos + 1 >= self.queue.len() {
             return;
         }
-        let Some(player) = self.player.clone() else { return };
+        let Some(player) = self.player.mpv.clone() else { return };
         let ended = player.lock().map(|p| p.eof()).unwrap_or(false);
         if ended {
             self.queue_eof_handled = true;
@@ -1332,30 +1293,30 @@ impl App {
                     remote: remote.map(str::to_owned),
                     started_at: presence::now(),
                 });
-                self.player_hidden = true;
-                self.player_error = None;
+                self.player.hidden = true;
+                self.player.error = None;
                 true
             }
             Err(e) => {
-                self.player_error = Some(e);
+                self.player.error = Some(e);
                 true
             }
         }
     }
 
     fn open_player_url(&mut self, ctx: &egui::Context, url: String, title: String, cookie: Option<String>) {
-        self.player_proxy = None;
-        self.player_audio = is_audio(&title);
+        self.player.proxy = None;
+        self.player.audio = is_audio(&title);
         let volume = self.saved_player_volume();
         match player::Player::new(ctx.clone(), url, cookie) {
             Ok(p) => {
                 p.set_volume(volume as f64);
-                self.player = Some(Arc::new(Mutex::new(p)));
-                self.player_title = title;
-                self.player_hidden = false;
-                self.player_error = None;
+                self.player.mpv = Some(Arc::new(Mutex::new(p)));
+                self.player.title = title;
+                self.player.hidden = false;
+                self.player.error = None;
             }
-            Err(e) => self.player_error = Some(e),
+            Err(e) => self.player.error = Some(e),
         }
     }
 
@@ -1746,7 +1707,8 @@ impl App {
         // O proxy avisa quando a nuvem recusa o Cookie. Renovar aqui evita o 401 no player:
         // a requisição que falhou fica esperando e é repetida com o Cookie novo.
         let denied = self
-            .player_proxy
+            .player
+            .proxy
             .as_ref()
             .map(|p| p.denied.swap(false, std::sync::atomic::Ordering::Relaxed))
             .unwrap_or(false);
@@ -1755,13 +1717,13 @@ impl App {
         }
         self.update_presence();
         // Erro do mpv (link quebrado, TLS, codec) vira aviso: senão o player fica em 00:00 mudo.
-        if let Some(player) = self.player.as_ref() {
+        if let Some(player) = self.player.mpv.as_ref() {
             let mut guard = player.lock().unwrap();
             guard.poll_logs();
             let err = guard.take_mpv_error();
             drop(guard);
             if let Some(e) = err {
-                self.player_error = Some(e);
+                self.player.error = Some(e);
             }
         }
         let Some(rx) = &self.rx else { return };
@@ -1873,7 +1835,7 @@ impl App {
         }
 
         // Player aberto também é overlay: sem isto, clicar fora do card navega por acidente.
-        let player_open = self.player.is_some() && !self.player_hidden;
+        let player_open = self.player.mpv.is_some() && !self.player.hidden;
         let has_overlay = self.show_connect_modal()
             || self.modal.is_some()
             || self.downloads.confirm.is_some()
@@ -1928,7 +1890,7 @@ impl App {
         self.pending_confirm(ui, &painter, full);
         self.ctx_menu_ui(ui, &painter, full);
 
-        if let Some(err) = self.player_error.clone() {
+        if let Some(err) = self.player.error.clone() {
             let r = Rect::from_center_size(
                 pos2(full.center().x, full.bottom() - 30.0),
                 vec2((full.width() - 80.0).min(760.0), 40.0),
@@ -1936,7 +1898,7 @@ impl App {
             draw_panel(&painter, r, RADIUS_TABLE);
             text(&painter, pos2(r.left() + 14.0, r.center().y - 9.0), &truncate(&err, 96), font(12.0, 400), DESTRUCTIVE());
             if ui.interact(r, ui.scope_id().with("player-toast"), Sense::click()).clicked() {
-                self.player_error = None;
+                self.player.error = None;
             }
         }
     }
@@ -1995,7 +1957,7 @@ impl App {
         )
         .clicked();
         if starred && let Err(e) = auth::open_url(STAR_NOTICE_URL) {
-            self.player_error = Some(format!("abrir o GitHub: {e}"));
+            self.player.error = Some(format!("abrir o GitHub: {e}"));
         }
         if closed || starred {
             self.settings.star_notice_hidden = true;
@@ -2030,7 +1992,7 @@ impl App {
         .clicked();
         if open {
             if let Err(e) = auth::open_url(config::site_url()) {
-                self.player_error = Some(format!("abrir o acervo: {e}"));
+                self.player.error = Some(format!("abrir o acervo: {e}"));
             }
             self.settings.acervo_notice_last = cache::now();
             let _ = settings::save(&self.settings);
@@ -2445,11 +2407,11 @@ impl App {
     /// primeira página.
     fn open_reader(&mut self, ctx: &egui::Context, remote: String, title: String) {
         let Some(session) = self.session.clone() else {
-            self.player_error = Some("sessão expirada: entre de novo para abrir o mangá".to_owned());
+            self.player.error = Some("sessão expirada: entre de novo para abrir o mangá".to_owned());
             return;
         };
-        self.player = None;
-        self.player_proxy = None;
+        self.player.mpv = None;
+        self.player.proxy = None;
         self.reader.close();
         let id = self.reader.next_seq();
         // shortcut: o cache guarda o arquivo inteiro do capítulo e nunca é limpo; limpar quando começar a incomodar.
@@ -2512,7 +2474,7 @@ impl App {
     /// qualquer outro arquivo local.
     fn reader_open_inner(&mut self, ctx: &egui::Context, source: ContainerSource, name: String) {
         let Some(session) = self.session.clone() else {
-            self.player_error = Some("sessão expirada: entre de novo para abrir o capítulo".to_owned());
+            self.player.error = Some("sessão expirada: entre de novo para abrir o capítulo".to_owned());
             return;
         };
         let remote = match &source {
@@ -2593,7 +2555,7 @@ impl App {
 
     /// Id no MyAnimeList da série que está no player, pela mesma resolução que o presence usa.
     fn player_mal_id(&self) -> Option<i64> {
-        presence::resolve_media(self.player_remote.as_deref(), &self.player_title, self.catalog.as_deref()).mal_id
+        presence::resolve_media(self.player.remote.as_deref(), &self.player.title, self.catalog.as_deref()).mal_id
     }
 
     fn update_presence(&mut self) {
@@ -2622,11 +2584,11 @@ impl App {
                 cover,
                 link,
             }
-        } else if let Some(player) = self.player.as_ref().filter(|_| !self.player_hidden)
+        } else if let Some(player) = self.player.mpv.as_ref().filter(|_| !self.player.hidden)
             && let Ok(p) = player.lock()
             && !p.eof()
         {
-            let info = presence::resolve_media(self.player_remote.as_deref(), &self.player_title, catalog);
+            let info = presence::resolve_media(self.player.remote.as_deref(), &self.player.title, catalog);
             let (start, end) = if p.paused() {
                 (None, None)
             } else {
@@ -2641,7 +2603,7 @@ impl App {
                 cover: info.cover,
                 start,
                 end,
-                audio: self.player_audio,
+                audio: self.player.audio,
                 link: info.mal_id.map(|id| mal_url(false, id)),
             }
         } else if let Some(ext) = &self.external_proc {
@@ -3196,29 +3158,11 @@ impl App {
         items
     }
 
-    fn set_player_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
-        self.player_fullscreen = on;
-        self.player_controls_at = ctx.input(|i| i.time);
-        self.track_menu = None;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
-    }
 
-    /// Fecha o player: sai do fullscreen e para o mpv (`stop` descarrega o arquivo, então o
-    /// vídeo não continua carregando em fundo com o card escondido).
-    fn close_player(&mut self, ctx: &egui::Context, player: &player::SharedPlayer) {
-        if self.player_fullscreen {
-            self.set_player_fullscreen(ctx, false);
-        }
-        if let Ok(pl) = player.lock() {
-            pl.stop();
-        }
-        self.player_hidden = true;
-        self.track_menu = None;
-    }
 
     /// Volume salvo do tipo atual: vídeo e áudio têm valores próprios, ambos começam em 70%.
     fn saved_player_volume(&self) -> u32 {
-        if self.player_audio {
+        if self.player.audio {
             self.settings.volume_audio
         } else {
             self.settings.volume_video
@@ -4361,7 +4305,7 @@ impl eframe::App for App {
             // a imagem cair no instante pedido sem depender de quanto o mpv andou até ali.
             if let Ok(secs) = std::env::var("ANIGUI_SHOT_SEEK").map(|v| v.parse::<f64>().unwrap_or(0.0))
                 && *left == shot_at + 40
-                && let Some(jogador) = &self.player
+                && let Some(jogador) = &self.player.mpv
                 && let Ok(p) = jogador.lock()
             {
                 p.seek_exact(secs);
