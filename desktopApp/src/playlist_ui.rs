@@ -12,9 +12,9 @@ const PL_ROWS_TOP: f32 = 26.0;
 impl App {
     /// Capítulos guardados no contêiner, listados como arquivos: clicar abre no leitor de mangá.
     pub(crate) fn playlist_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let Some(id) = self.active_playlist else { return };
-        let Some(pl) = self.playlists.get(id).cloned() else {
-            self.active_playlist = None;
+        let Some(id) = self.playlists.active else { return };
+        let Some(pl) = self.playlists.store.get(id).cloned() else {
+            self.playlists.active = None;
             return;
         };
 
@@ -54,13 +54,13 @@ impl App {
             self.catalog.ensure_cover(e);
         }
         if let Some(name) = &local {
-            self.ensure_pl_cover(ui.ctx(), name);
+            self.playlists.ensure_cover(ui.ctx(), name);
         }
         let mosaic = Rect::from_min_size(outer.min, vec2(PL_HEADER_H, PL_HEADER_H));
         p.rect_filled(mosaic, CornerRadius::same(12), SURFACE_ELEVATED());
         let cover_tex = local
             .as_ref()
-            .and_then(|n| self.pl_custom.as_ref().filter(|(k, _)| k == n).and_then(|(_, t)| t.as_ref()))
+            .and_then(|n| self.playlists.custom.as_ref().filter(|(k, _)| k == n).and_then(|(_, t)| t.as_ref()))
             .or_else(|| chosen.as_ref().and_then(|e| self.catalog.covers.get(e.id)))
             .cloned();
         match &cover_tex {
@@ -83,9 +83,9 @@ impl App {
             text(p, pos2(pill.left() + 26.0, pill.center().y - 8.0), "Trocar capa", font(12.0, 600), WHITE());
         }
         if cover_resp.clicked() {
-            self.pl_cover_picker = true;
-            self.pl_cover_anchor = Some(mosaic);
-            self.pl_cover_error = None;
+            self.playlists.cover_picker = true;
+            self.playlists.cover_anchor = Some(mosaic);
+            self.playlists.cover_error = None;
         }
         mosaic
     }
@@ -96,7 +96,7 @@ impl App {
         text(p, pos2(tx, mosaic.top() + 4.0), "PLAYLIST", font(11.0, 700), PRIMARY());
 
         let mut rename_to: Option<(String, bool)> = None;
-        if let Some(buf) = self.pl_rename.as_mut() {
+        if let Some(buf) = self.playlists.rename.as_mut() {
             let field = Rect::from_min_size(pos2(tx - 6.0, mosaic.top() + 20.0), vec2(360.0, 36.0));
             p.rect_filled(field, CornerRadius::same(RADIUS_CONTROL), SURFACE_ELEVATED());
             p.rect_stroke(field, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY()), StrokeKind::Inside);
@@ -109,9 +109,9 @@ impl App {
                     .frame(egui::Frame::NONE)
                     .align(egui::Align2::LEFT_CENTER),
             );
-            if self.pl_rename_fresh {
+            if self.playlists.rename_fresh {
                 resp.request_focus();
-                self.pl_rename_fresh = false;
+                self.playlists.rename_fresh = false;
             }
             let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
             if esc || resp.lost_focus() {
@@ -130,18 +130,18 @@ impl App {
                 2.0,
             );
             if pen_resp.clicked() {
-                self.pl_rename = Some(pl.name.clone());
-                self.pl_rename_fresh = true;
+                self.playlists.rename = Some(pl.name.clone());
+                self.playlists.rename_fresh = true;
             }
         }
         if let Some((name, cancelled)) = rename_to {
             if !cancelled && !name.is_empty() && name != pl.name {
-                if let Some(p2) = self.playlists.get_mut(id) {
+                if let Some(p2) = self.playlists.store.get_mut(id) {
                     p2.name = name;
                 }
-                self.save_playlists();
+                self.playlists.save();
             }
-            self.pl_rename = None;
+            self.playlists.rename = None;
         }
 
         text(p, pos2(tx, mosaic.top() + 62.0), &playlist_meta(&pl.items), font(13.0, 400), MUTED());
@@ -172,7 +172,7 @@ impl App {
         )
         .clicked()
         {
-            self.active_playlist = None;
+            self.playlists.active = None;
             self.go(ui.ctx(), String::new());
         }
     }
@@ -250,8 +250,8 @@ impl App {
         }
 
         if let Some(i) = remove {
-            self.playlists.remove_item(id, i);
-            self.save_playlists();
+            self.playlists.store.remove_item(id, i);
+            self.playlists.save();
         } else if let Some(i) = play {
             self.play_playlist(ui.ctx(), id, i, false);
         }
@@ -259,15 +259,15 @@ impl App {
 
     /// Seletor de capa: um anime da playlist (capa do catálogo) ou imagem do computador.
     pub(crate) fn pl_cover_picker_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter) {
-        if !self.pl_cover_picker {
+        if !self.playlists.cover_picker {
             return;
         }
-        let (Some(anchor), Some(id)) = (self.pl_cover_anchor, self.active_playlist) else {
-            self.pl_cover_picker = false;
+        let (Some(anchor), Some(id)) = (self.playlists.cover_anchor, self.playlists.active) else {
+            self.playlists.cover_picker = false;
             return;
         };
-        let Some(pl) = self.playlists.get(id).cloned() else {
-            self.pl_cover_picker = false;
+        let Some(pl) = self.playlists.store.get(id).cloned() else {
+            self.playlists.cover_picker = false;
             return;
         };
 
@@ -299,7 +299,7 @@ impl App {
         if ui.input(|i| i.pointer.any_click())
             && pointer.map(|q| !panel.contains(q) && !anchor.contains(q)).unwrap_or(false)
         {
-            self.pl_cover_picker = false;
+            self.playlists.cover_picker = false;
             return;
         }
 
@@ -374,26 +374,26 @@ impl App {
             }
             y += 40.0;
         }
-        if let Some(e) = &self.pl_cover_error {
+        if let Some(e) = &self.playlists.cover_error {
             text(p, pos2(panel.left() + 12.0, y), &truncate(e, 42), font(11.0, 400), DESTRUCTIVE());
         }
 
         if let Some(spec) = set {
             self.set_cover(id, spec);
-            self.pl_cover_picker = false;
+            self.playlists.cover_picker = false;
         }
     }
 
     pub(crate) fn playlist_picker_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter) {
-        if !self.pl_picker {
+        if !self.playlists.picker {
             return;
         }
-        let Some(anchor) = self.pl_picker_anchor else {
-            self.pl_picker = false;
+        let Some(anchor) = self.playlists.picker_anchor else {
+            self.playlists.picker = false;
             return;
         };
         let row_h = 36.0;
-        let shown = self.playlists.playlists.len().min(6);
+        let shown = self.playlists.store.playlists.len().min(6);
         let w = 260.0;
         let h = 8.0 + shown as f32 * row_h + row_h + 8.0;
         let x = (anchor.right() - w).max(12.0);
@@ -403,8 +403,8 @@ impl App {
         if ui.input(|i| i.pointer.any_click())
             && pointer.map(|pos| !panel.contains(pos) && !anchor.contains(pos)).unwrap_or(false)
         {
-            self.pl_picker = false;
-            self.pl_pending.clear();
+            self.playlists.picker = false;
+            self.playlists.pending.clear();
             return;
         }
 
@@ -413,7 +413,7 @@ impl App {
         p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
 
         let mut chosen = None;
-        for (i, pl) in self.playlists.playlists.iter().take(6).enumerate() {
+        for (i, pl) in self.playlists.store.playlists.iter().take(6).enumerate() {
             let row = Rect::from_min_size(pos2(panel.left() + 6.0, panel.top() + 8.0 + i as f32 * row_h), vec2(w - 12.0, row_h));
             let resp = ui.interact(row, ui.scope_id().with(("pl-pick", i)), Sense::click());
             if resp.hovered() {
@@ -449,14 +449,14 @@ impl App {
         if chosen.is_some() || new_resp.clicked() {
             let id = match chosen {
                 Some(id) => id,
-                None => self.playlists.create(""),
+                None => self.playlists.store.create(""),
             };
-            let items = std::mem::take(&mut self.pl_pending);
-            if self.playlists.add(id, items) > 0 {
-                self.save_playlists();
+            let items = std::mem::take(&mut self.playlists.pending);
+            if self.playlists.store.add(id, items) > 0 {
+                self.playlists.save();
             }
-            self.pl_target = Some(id);
-            self.pl_picker = false;
+            self.playlists.target = Some(id);
+            self.playlists.picker = false;
         }
     }
 

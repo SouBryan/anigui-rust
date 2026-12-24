@@ -5,7 +5,7 @@ use super::*;
 
 impl App {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let heights = sidebar_heights(self.favorites_open, self.favorites.len(), self.playlists.playlists.len());
+        let heights = sidebar_heights(self.favorites_open, self.favorites.len(), self.playlists.store.playlists.len());
         let nodes = sidebar_nodes(&self.explorer.path, self.explorer.listing.as_ref());
 
         // Se as seções fixas deixarem pouco espaço, role toda a barra lateral.
@@ -13,7 +13,7 @@ impl App {
         let tree_h = nodes.len() as f32 * SIDEBAR_ROW_H + SIDEBAR_TREE_PAD;
         let sections_h = heights.total();
         let scroll_all = rect.height() - sections_h < 110.0
-            || self.playlists.playlists.len() > 5
+            || self.playlists.store.playlists.len() > 5
             || (self.favorites_open && self.favorites.len() > 5);
         let scroll_area = if scroll_all {
             rect
@@ -150,12 +150,12 @@ impl App {
             2.0,
         );
         if plus_resp.clicked() {
-            let id = self.playlists.create("");
-            let _ = playlist::save(&self.playlists);
+            let id = self.playlists.store.create("");
+            self.playlists.save();
             self.open_playlist(ui.ctx(), id);
         }
 
-        if self.playlists.playlists.is_empty() {
+        if self.playlists.store.playlists.is_empty() {
             text(
                 p,
                 pos2(pl_rect.left() + 14.0, pl_rect.top() + 48.0),
@@ -166,7 +166,7 @@ impl App {
         } else {
             let mut open = None;
             let mut remove = None;
-            for (i, pl) in self.playlists.playlists.iter().enumerate() {
+            for (i, pl) in self.playlists.store.playlists.iter().enumerate() {
                 let row = Rect::from_min_size(
                     pos2(pl_rect.left() + 8.0, pl_rect.top() + 38.0 + i as f32 * 34.0),
                     vec2(pl_rect.width() - 16.0, 32.0),
@@ -177,7 +177,7 @@ impl App {
                 let del_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
                 let hit = Rect::from_min_max(row.min, pos2(del_rect.left() - 2.0, row.bottom()));
                 let resp = ui.interact(hit.intersect(visible), ui.scope_id().with(("pl-item", i)), Sense::click());
-                let active = self.active_playlist == Some(pl.id);
+                let active = self.playlists.active == Some(pl.id);
                 if active {
                     p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
                     p.rect_stroke(

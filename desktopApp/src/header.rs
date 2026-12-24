@@ -22,7 +22,7 @@ impl App {
         let x = self.header_nav(ui, p, x, linha_nav);
 
         let rx = self.header_profile(ui, p, rect.right() - 16.0, linha_marca);
-        let rx = if self.active_playlist.is_none() {
+        let rx = if self.playlists.active.is_none() {
             self.header_modes(ui, p, rx, linha_marca, neon)
         } else {
             rx
@@ -367,7 +367,7 @@ impl App {
                 pos2(crumb_max_x, rect.bottom()),
             )));
             let cp = &crumb_clip;
-            let in_playlist = self.active_playlist.is_some();
+            let in_playlist = self.playlists.active.is_some();
             let root_label = if in_playlist { "Playlists" } else { "Acervo" };
             let root_w = text_width_p(cp, root_label, font(14.0, 500));
             let root_hit = Rect::from_min_size(pos2(x, cy - 16.0), vec2(root_w + 12.0, 32.0));
@@ -382,14 +382,15 @@ impl App {
             text(cp, pos2(x + 6.0, cy - 9.0), root_label, font(14.0, 500), root_color);
             draw_focus_ring(cp, root_hit, RADIUS_CONTROL, root_resp.has_focus());
             if root_resp.clicked() && (in_playlist || !self.explorer.path.is_empty()) {
-                self.active_playlist = None;
+                self.playlists.active = None;
                 self.go(ui.ctx(), String::new());
             }
             let mut cx = root_hit.right() + 2.0;
             if in_playlist {
                 let name = self
-                    .active_playlist
-                    .and_then(|id| self.playlists.get(id))
+                    .playlists
+                    .active
+                    .and_then(|id| self.playlists.store.get(id))
                     .map(|p| p.name.clone())
                     .unwrap_or_default();
                 text(cp, pos2(cx, cy - 9.0), "/", font(14.0, 400), BORDER());
