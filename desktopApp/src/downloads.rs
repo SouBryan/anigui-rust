@@ -393,9 +393,10 @@ impl DownloadsState {
         self.snapshot().iter().any(|j| j.started && j.is_active())
     }
 
-    /// Algum download começado está pausado, o que faz o botão virar "Retomar fila".
+    /// Algum download da fila está pausado, o que faz o botão virar "Retomar fila". Conta também
+    /// quem ainda não começou: a fila restaurada do disco chega toda pausada, esperando o retomar.
     pub fn any_paused(&self) -> bool {
-        self.snapshot().iter().any(|j| j.started && j.pause.load(std::sync::atomic::Ordering::Relaxed))
+        self.snapshot().iter().any(|j| j.is_active() && j.pause.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// Tem alguém concluído ou cancelado na fila, para habilitar o "limpar".
@@ -410,12 +411,13 @@ impl DownloadsState {
         }
     }
 
-    /// Pausa ou retoma todos os downloads já começados. A velocidade some no mesmo gesto, porque o
-    /// número antigo não vale mais depois de parar.
+    /// Pausa ou retoma tudo o que ainda vai baixar, inclusive quem espera a vez: parar a fila
+    /// impede que os próximos comecem, e retomar é o que faz a fila restaurada do disco andar.
+    /// Concluído, cancelado e com erro ficam fora, porque não há download para interromper.
     pub fn pause_all(&self, pause: bool) {
         if let Ok(mut jobs) = self.jobs.lock() {
             for job in jobs.iter_mut() {
-                if job.started && !job.cancelled && job.error.is_none() {
+                if job.is_active() {
                     job.pause.store(pause, std::sync::atomic::Ordering::Relaxed);
                     job.reset_speed();
                 }
@@ -423,10 +425,14 @@ impl DownloadsState {
         }
     }
 
-    /// Cancela tudo: quem já começou recebe o sinal no meio do download, quem esperava sai da fila.
+    /// Cancela tudo o que ainda vai baixar: quem já começou recebe o sinal no meio do download,
+    /// quem esperava sai da fila. O que terminou ou falhou fica como está, para o "limpar" tirar.
     pub fn cancel_all(&self) {
         if let Ok(mut jobs) = self.jobs.lock() {
             for job in jobs.iter_mut() {
+                if !job.is_active() {
+                    continue;
+                }
                 if job.started {
                     job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                 } else {
@@ -603,7 +609,24 @@ mod tests {
     }
 
     #[test]
-    fn pausar_a_fila_para_so_quem_esta_baixando() {
+    fn a_fila_restaurada_do_disco_chega_pausada_e_o_botao_oferece_retomar() {
+        // É como `load_queue` monta: nada começou, tudo com pause ligado, esperando o retomar.
+        let mut esperando = trabalho("esperando");
+        esperando.pause = Arc::new(AtomicBool::new(true));
+        let mut outro = trabalho("outro");
+        outro.pause = Arc::new(AtomicBool::new(true));
+        let estado = fila(vec![esperando, outro]);
+
+        assert!(estado.any_paused(), "sem isso o botão ficaria em pausar e não faria nada");
+        assert!(!estado.any_active(), "nada está rodando ainda");
+
+        estado.pause_all(false);
+        assert!(!estado.any_paused(), "retomar libera a fila toda");
+        assert!(estado.snapshot().iter().all(|j| !j.pause.load(Ordering::Relaxed)));
+    }
+
+    #[test]
+    fn pausar_a_fila_para_so_quem_ainda_vai_baixar() {
         let mut concluido = trabalho("concluido");
         concluido.finished = true;
         let mut cancelado = trabalho("cancelado");
@@ -625,7 +648,7 @@ mod tests {
         assert!(!jobs[2].pause.load(Ordering::Relaxed), "cancelado não mexe");
         assert!(!jobs[3].pause.load(Ordering::Relaxed), "quem falhou não mexe");
         assert!(jobs[4].pause.load(Ordering::Relaxed), "quem já estava pausado continua");
-        assert!(!jobs[5].pause.load(Ordering::Relaxed), "quem nem começou não mexe");
+        assert!(jobs[5].pause.load(Ordering::Relaxed), "quem espera a vez também pausa");
         assert!(estado.any_paused());
 
         estado.pause_all(false);
@@ -654,16 +677,19 @@ mod tests {
     fn cancelar_a_fila_sinaliza_quem_roda_e_tira_quem_espera() {
         let mut concluido = trabalho("concluido");
         concluido.finished = true;
-        let estado = fila(vec![rodando("ativo"), trabalho("esperando"), concluido]);
+        let mut com_erro = trabalho("erro");
+        com_erro.error = Some("404".to_owned());
+        let estado = fila(vec![rodando("ativo"), trabalho("esperando"), concluido, com_erro]);
 
         estado.cancel_all();
         let jobs = estado.snapshot();
         assert!(jobs[0].cancel.load(Ordering::Relaxed), "quem baixa recebe o sinal");
         assert!(!jobs[0].cancelled, "ele sai da lista quando a thread terminar");
         assert!(jobs[1].cancelled, "quem esperava sai na hora");
-        // O que já terminou também entra na marcação, como sempre foi: o "limpar" some com ele.
-        assert!(jobs[2].cancelled);
+        assert!(!jobs[2].cancelled, "concluído fica como está");
         assert!(!jobs[2].cancel.load(Ordering::Relaxed), "sinal de cancelamento é só para quem roda");
+        assert!(!jobs[3].cancelled, "quem falhou mantém o erro para o usuário ver");
+        assert!(jobs[3].error.is_some());
     }
 
     #[test]
