@@ -1174,4 +1174,12 @@ mod tests {
         let vazio = fit_aspect(janela(0.0, 0.0), ASPECT_16_9);
         assert!(vazio.width() >= 1.0 && vazio.height() >= 1.0);
     }
+    #[test]
+    fn a_engrenagem_fica_no_canto_direito_da_fileira_de_botoes() {
+        let bars = player_bar_geom(Rect::from_min_size(pos2(0.0, 0.0), vec2(1889.0, 816.0)));
+        let gear = player_gear_rect(bars);
+        assert_eq!(gear.size(), vec2(44.0, 44.0));
+        assert_eq!(gear.right(), bars.row.right() - 44.0, "44 px de folga antes do X");
+        assert_eq!(gear.top(), bars.row.top(), "alinhada com a fileira");
+    }
 }

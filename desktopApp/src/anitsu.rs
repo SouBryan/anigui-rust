@@ -1077,4 +1077,14 @@ mod tests {
         assert!(matches!(result, Err(Error::RangeIgnored)));
         server.join().unwrap();
     }
+    #[test]
+    fn content_range_start_diz_de_onde_retomar() {
+        assert_eq!(parse_content_range_start("bytes 1024-2047/4096"), Some(1024));
+        assert_eq!(parse_content_range_start("bytes 0-0/1000"), Some(0));
+        // `bytes */1234` é resposta de erro sobre o tamanho: não diz onde retomar.
+        assert_eq!(parse_content_range_start("bytes */1234"), None);
+        assert_eq!(parse_content_range_start("bytes abc-def/1000"), None);
+        assert_eq!(parse_content_range_start("linhas 10-20"), None);
+        assert_eq!(parse_content_range_start(""), None);
+    }
 }
