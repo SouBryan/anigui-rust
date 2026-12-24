@@ -5,6 +5,43 @@ use super::*;
 
 impl App {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+        let action = self.sidebar_draw(ui, p, rect);
+        self.apply_sidebar(ui.ctx(), action);
+    }
+
+    /// Executa o que o desenho da barra pediu. Só aqui o estado muda.
+    fn apply_sidebar(&mut self, ctx: &egui::Context, action: SidebarAction) {
+        if let Some(scroll) = action.scroll {
+            self.explorer.sidebar_scroll = scroll;
+        }
+        if action.toggle_favorites {
+            self.favorites_open = !self.favorites_open;
+        }
+        if let Some(id) = action.delete_playlist {
+            self.pl_delete = Some(id);
+        }
+        if action.new_playlist {
+            let id = self.playlists.store.create("");
+            self.playlists.save();
+            self.open_playlist(ctx, id);
+            // A linha nova só aparece no próximo quadro: sem isto a barra pode ficar parada
+            // mostrando "Nenhuma playlist ainda" até o próximo evento.
+            ctx.request_repaint();
+        }
+        if let Some(id) = action.open_playlist {
+            self.open_playlist(ctx, id);
+        }
+        if let Some(path) = action.favorite {
+            self.toggle_favorite(&path);
+        }
+        if let Some(target) = action.nav {
+            self.go(ctx, target);
+        }
+    }
+
+    /// A barra inteira: árvore, playlists e favoritos, com a rolagem própria. Só lê estado e devolve
+    /// o que os cliques pediram.
+    fn sidebar_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> SidebarAction {
         let heights = sidebar_heights(self.favorites_open, self.favorites.len(), self.playlists.store.playlists.len());
         let nodes = sidebar_nodes(&self.explorer.path, self.explorer.listing.as_ref());
 
@@ -20,18 +57,19 @@ impl App {
         } else {
             Rect::from_min_max(rect.min, rect.max - vec2(0.0, sections_h))
         };
+        let mut scroll = self.explorer.sidebar_scroll;
         if ui.rect_contains_pointer(scroll_area) {
-            self.explorer.sidebar_scroll -= ui.input(|i| i.smooth_scroll_delta.y);
+            scroll -= ui.input(|i| i.smooth_scroll_delta.y);
         }
         let max_scroll = (tree_h + sections_h - visible.height()).max(0.0);
-        self.explorer.sidebar_scroll = self.explorer.sidebar_scroll.clamp(0.0, max_scroll);
+        let scroll = scroll.clamp(0.0, max_scroll);
         let mut rect = visible;
         let tree_offset = if scroll_all {
             rect.max.y += max_scroll;
-            rect = rect.translate(vec2(0.0, -self.explorer.sidebar_scroll));
+            rect = rect.translate(vec2(0.0, -scroll));
             0.0
         } else {
-            self.explorer.sidebar_scroll
+            scroll
         };
         let clipped = p.with_clip_rect(p.clip_rect().intersect(visible));
         let p = &clipped;
@@ -41,18 +79,12 @@ impl App {
         text(tp, pos2(tree_rect.left() + 14.0, tree_rect.top() + 12.0 - tree_offset), "DIRETÓRIOS", font(11.0, 600), MUTED());
 
         let mut action = self.sidebar_tree(ui, tp, tree_rect, tree_offset, &nodes);
-        self.sidebar_playlists(ui, p, pl_rect, visible);
+        action.merge(self.sidebar_playlists(ui, p, pl_rect, visible));
         // Os favoritos pintam depois da árvore, então o clique deles é o que vale.
-        let favorites = self.sidebar_favorites(ui, p, fav_rect, visible);
-        action.nav = favorites.nav.or(action.nav);
-        action.favorite = favorites.favorite.or(action.favorite);
+        action.merge(self.sidebar_favorites(ui, p, fav_rect, visible));
+        action.scroll = Some(scroll);
 
-        if let Some(path) = action.favorite {
-            self.toggle_favorite(&path);
-        }
-        if let Some(target) = action.nav {
-            self.go(ui.ctx(), target);
-        }
+        action
     }
 
     /// Árvore de diretórios: uma linha por pasta, com a estrela de favorito e o item ativo marcado.
@@ -136,7 +168,8 @@ impl App {
     }
 
     /// Playlists: criar no "+", abrir no clique, excluir no X (que pede confirmação).
-    fn sidebar_playlists(&mut self, ui: &mut egui::Ui, p: &egui::Painter, pl_rect: Rect, visible: Rect) {
+    fn sidebar_playlists(&self, ui: &mut egui::Ui, p: &egui::Painter, pl_rect: Rect, visible: Rect) -> SidebarAction {
+        let mut action = SidebarAction::default();
         // Playlists: criar no "+", abrir no clique.
         p.hline(pl_rect.left()..=pl_rect.right(), pl_rect.top(), Stroke::new(1.0, BORDER_HALF()));
         text(p, pos2(pl_rect.left() + 14.0, pl_rect.top() + 12.0), "PLAYLISTS", font(11.0, 600), MUTED());
@@ -150,9 +183,7 @@ impl App {
             2.0,
         );
         if plus_resp.clicked() {
-            let id = self.playlists.store.create("");
-            self.playlists.save();
-            self.open_playlist(ui.ctx(), id);
+            action.new_playlist = true;
         }
 
         if self.playlists.store.playlists.is_empty() {
@@ -222,18 +253,16 @@ impl App {
                     open = Some(pl.id);
                 }
             }
-            if let Some(id) = remove {
-                self.pl_delete = Some(id);
-            }
-            if let Some(id) = open {
-                self.open_playlist(ui.ctx(), id);
-            }
+            action.delete_playlist = remove;
+            action.open_playlist = open;
         }
+
+        action
     }
 
     /// Favoritos: cabeçalho que recolhe a seção e as pastas marcadas com a estrela.
     fn sidebar_favorites(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
         fav_rect: Rect,
@@ -264,7 +293,7 @@ impl App {
             2.0,
         );
         if hdr_resp.clicked() {
-            self.favorites_open = !self.favorites_open;
+            action.toggle_favorites = true;
         }
 
         if self.favorites_open {
@@ -349,8 +378,34 @@ const SIDEBAR_LIST_PAD: f32 = 8.0;
 /// meio do laço que as percorre não compila.
 #[derive(Default)]
 struct SidebarAction {
+    /// Pasta a abrir.
     nav: Option<String>,
+    /// Pasta para marcar ou desmarcar como favorita.
     favorite: Option<String>,
+    /// Criar uma playlist vazia e abrir (o "+").
+    new_playlist: bool,
+    /// Playlist a abrir.
+    open_playlist: Option<u64>,
+    /// Playlist cuja exclusão foi pedida: o X abre a confirmação.
+    delete_playlist: Option<u64>,
+    /// Abrir ou recolher a seção de favoritos.
+    toggle_favorites: bool,
+    /// Rolagem da barra, já travada no que cabe.
+    scroll: Option<f32>,
+}
+
+impl SidebarAction {
+    /// Junta o que outra seção pediu. Quem entra por último vence nos campos que duas seções
+    /// disputam: os favoritos pintam por cima da árvore, então o clique deles é o que vale.
+    fn merge(&mut self, other: Self) {
+        self.nav = other.nav.or(self.nav.take());
+        self.favorite = other.favorite.or(self.favorite.take());
+        self.new_playlist |= other.new_playlist;
+        self.open_playlist = other.open_playlist.or(self.open_playlist);
+        self.delete_playlist = other.delete_playlist.or(self.delete_playlist);
+        self.toggle_favorites |= other.toggle_favorites;
+        self.scroll = other.scroll.or(self.scroll);
+    }
 }
 
 /// Uma linha da árvore de diretórios: recuo, rótulo, caminho e se é a pasta aberta.
@@ -519,5 +574,46 @@ mod tests {
         assert_eq!(tree.bottom(), playlists.top(), "a árvore fica com o meio");
         assert_eq!(tree.height() + heights.total(), rect.height());
         assert_eq!((tree.left(), tree.right()), (rect.left(), rect.right()));
+    }
+
+    #[test]
+    fn o_que_os_favoritos_pedem_vence_a_arvore() {
+        // A mesma pasta pode estar na árvore e nos favoritos, e o clique dos favoritos vale.
+        let mut action = SidebarAction {
+            nav: Some("Animes".to_owned()),
+            favorite: Some("Animes".to_owned()),
+            ..Default::default()
+        };
+        action.merge(SidebarAction {
+            nav: Some("Mangas".to_owned()),
+            ..Default::default()
+        });
+        assert_eq!(action.nav.as_deref(), Some("Mangas"), "quem entra depois vence");
+        assert_eq!(action.favorite.as_deref(), Some("Animes"), "o que o outro não pediu fica");
+    }
+
+    #[test]
+    fn secoes_diferentes_somam_pedidos_diferentes() {
+        let mut action = SidebarAction {
+            nav: Some("Animes".to_owned()),
+            delete_playlist: Some(7),
+            ..Default::default()
+        };
+        action.merge(SidebarAction {
+            new_playlist: true,
+            scroll: Some(12.0),
+            ..Default::default()
+        });
+        action.merge(SidebarAction {
+            toggle_favorites: true,
+            open_playlist: Some(3),
+            ..Default::default()
+        });
+
+        assert_eq!(action.nav.as_deref(), Some("Animes"));
+        assert_eq!(action.delete_playlist, Some(7));
+        assert!(action.new_playlist && action.toggle_favorites);
+        assert_eq!(action.open_playlist, Some(3));
+        assert_eq!(action.scroll, Some(12.0));
     }
 }
