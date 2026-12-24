@@ -5,12 +5,94 @@ use super::*;
 
 impl App {
     pub(crate) fn browser_header(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> Option<Rect> {
+        // O logo do TWICE é textura em cache e carrega antes de desenhar: o desenho só lê.
+        self.ensure_twice_logo(ui.ctx());
+        let (action, busca) = self.header_draw(ui, p, rect);
+        self.apply_header(ui.ctx(), action);
+        busca
+    }
+
+    fn ensure_twice_logo(&mut self, ctx: &egui::Context) {
+        if !theme::is_twice() || self.twice_logo.is_some() {
+            return;
+        }
+        if let Ok(img) = image::load_from_memory(include_bytes!("../assets/twice.png")) {
+            let rgba = img.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            self.twice_logo = Some(ctx.load_texture("twice-logo", color, egui::TextureOptions::LINEAR));
+        }
+    }
+
+    /// Executa o que o cabeçalho pediu. Só aqui o estado muda.
+    fn apply_header(&mut self, ctx: &egui::Context, action: HeaderAction) {
+        if action.back {
+            self.go_back(ctx);
+        }
+        if action.forward {
+            self.go_forward(ctx);
+        }
+        if action.up {
+            self.go_up(ctx);
+        }
+        if action.refresh {
+            self.refresh(ctx);
+        }
+        if action.toggle_mangas {
+            self.toggle_mangas(ctx);
+        }
+        if action.toggle_catalog {
+            self.toggle_catalog(ctx);
+        }
+        if let Some(view) = action.view {
+            self.explorer.view = view;
+        }
+        if action.clear_profile {
+            self.profile_anchor = None;
+            self.profile_menu = false;
+        } else if let Some(anchor) = action.profile_anchor {
+            self.profile_anchor = Some(anchor);
+        }
+        if let Some(open) = action.toggle_profile_menu {
+            self.profile_menu = open;
+        }
+        if let Some(query) = action.query {
+            self.catalog.query = query;
+            self.catalog.search_at = ctx.input(|i| i.time) + SEARCH_DEBOUNCE_S;
+            if self.catalog.query.trim().is_empty() {
+                self.catalog.search = None;
+                self.catalog.last_query.clear();
+            }
+        }
+        if action.open_search_page {
+            self.open_search_page(ctx);
+        }
+        if action.search_clear {
+            self.catalog.query.clear();
+            self.catalog.last_query.clear();
+            self.catalog.search = None;
+            self.catalog.hits.clear();
+            self.catalog.search_page = false;
+        }
+        if action.exit_playlist {
+            self.playlists.active = None;
+        }
+        if let Some(target) = action.nav {
+            self.go(ctx, target);
+        }
+    }
+
+    /// O cabeçalho inteiro: marca, navegação, abas, chip do perfil, busca e breadcrumb. Só lê estado
+    /// e devolve o que os cliques pediram. Devolve também o retângulo da busca, que ancora as
+    /// sugestões.
+    fn header_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> (HeaderAction, Option<Rect>) {
+        let mut action = HeaderAction::default();
         p.hline(rect.left()..=rect.right(), rect.bottom(), Stroke::new(1.0, BORDER_HALF()));
 
         let neon = is_twice_dark();
         let stacked = rect.height() > HEADER_STACKED_H;
         let linha_marca = rect.top() + 30.0;
-        let x = self.header_brand(ui, p, rect.left() + 16.0, linha_marca, neon);
+        let x = self.header_brand(p, rect.left() + 16.0, linha_marca, neon);
 
         // Navegação na mesma linha da marca, ou empilhada embaixo quando a janela é baixa.
         let (x, linha_nav) = if stacked {
@@ -19,35 +101,27 @@ impl App {
             p.vline(x, (linha_marca - 12.0)..=(linha_marca + 12.0), Stroke::new(1.0, BORDER_HALF()));
             (x + 12.0, linha_marca)
         };
-        let x = self.header_nav(ui, p, x, linha_nav);
+        let x = self.header_nav(ui, p, x, linha_nav, &mut action);
 
-        let rx = self.header_profile(ui, p, rect.right() - 16.0, linha_marca);
+        let rx = self.header_profile(ui, p, rect.right() - 16.0, linha_marca, &mut action);
         let rx = if self.playlists.active.is_none() {
-            self.header_modes(ui, p, rx, linha_marca, neon)
+            self.header_modes(ui, p, rx, linha_marca, neon, &mut action)
         } else {
             rx
         };
 
         // Empilhado, a busca usa a linha de baixo inteira.
         let rx = if stacked { rect.right() - 16.0 } else { rx };
-        let busca_rect = self.header_search(ui, p, x, rx, linha_nav, neon);
-        self.header_crumbs(ui, p, x, busca_rect, linha_nav, rect);
-        Some(busca_rect)
+        let busca_rect = self.header_search(ui, p, x, rx, linha_nav, neon, &mut action);
+        self.header_crumbs(ui, p, x, busca_rect, linha_nav, rect, &mut action);
+        (action, Some(busca_rect))
     }
 
     /// Marca do app: a nuvem com AniGUI, ou o logo do TWICE com a tag da galeria. Devolve o x
     /// livre à direita dela.
-    fn header_brand(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32, neon: bool) -> f32 {
+    fn header_brand(&self, p: &egui::Painter, x: f32, cy: f32, neon: bool) -> f32 {
         let mut x = x;
         if theme::is_twice() {
-            if self.twice_logo.is_none() {
-                if let Ok(img) = image::load_from_memory(include_bytes!("../assets/twice.png")) {
-                    let rgba = img.to_rgba8();
-                    let size = [rgba.width() as usize, rgba.height() as usize];
-                    let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                    self.twice_logo = Some(ui.ctx().load_texture("twice-logo", color, egui::TextureOptions::LINEAR));
-                }
-            }
             if let Some(tex) = &self.twice_logo {
                 let logo_r = Rect::from_min_size(pos2(x, cy - 15.0), vec2(34.0, 30.0));
                 p.image(tex.id(), logo_r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), WHITE());
@@ -80,7 +154,7 @@ impl App {
 
     /// Voltar, avançar, subir e recarregar: o histórico guarda a tela inteira (pasta, playlist,
     /// catálogo, busca). Devolve o x livre à direita deles.
-    fn header_nav(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32) -> f32 {
+    fn header_nav(&self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32, action: &mut HeaderAction) -> f32 {
         let mut x = x;
         // O histórico guarda a tela inteira (pasta, playlist, catálogo, busca).
         let can_back = self.explorer.history.can_back();
@@ -89,25 +163,25 @@ impl App {
 
         let back_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
         if icon_button(ui, p, back_r, ui.scope_id().with("nav-back"), Icon::ArrowLeft, FOREGROUND(), can_back, "Voltar").clicked() {
-            self.go_back(ui.ctx());
+            action.back = true;
         }
         x += 36.0;
 
         let fwd_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
         if icon_button(ui, p, fwd_r, ui.scope_id().with("nav-fwd"), Icon::ArrowRight, FOREGROUND(), can_fwd, "Avançar").clicked() {
-            self.go_forward(ui.ctx());
+            action.forward = true;
         }
         x += 36.0;
 
         let up_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
         if icon_button(ui, p, up_r, ui.scope_id().with("nav-up"), Icon::ArrowUp, FOREGROUND(), can_up, "Subir um nível").clicked() {
-            self.go_up(ui.ctx());
+            action.up = true;
         }
         x += 36.0;
 
         let ref_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
         if icon_button(ui, p, ref_r, ui.scope_id().with("nav-refresh"), Icon::RefreshCw, FOREGROUND(), !self.demo && self.session.value.is_some(), "Atualizar").clicked() {
-            self.refresh(ui.ctx());
+            action.refresh = true;
         }
         x += 44.0;
 
@@ -117,7 +191,7 @@ impl App {
 
     /// Chip do perfil com avatar, nome e o clique que abre o menu da conta. Devolve o x livre à
     /// esquerda dele.
-    fn header_profile(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rx: f32, cy: f32) -> f32 {
+    fn header_profile(&self, ui: &mut egui::Ui, p: &egui::Painter, rx: f32, cy: f32, action: &mut HeaderAction) -> f32 {
         let mut rx = rx;
         let profile_name = self
             .session
@@ -149,13 +223,12 @@ impl App {
             }
             text(p, pos2(pill.left() + 32.0, cy - 8.0), &short, font(12.0, 500), FOREGROUND());
             if resp.clicked() {
-                self.profile_menu = !self.profile_menu;
+                action.toggle_profile_menu = Some(!self.profile_menu);
             }
-            self.profile_anchor = Some(pill);
+            action.profile_anchor = Some(pill);
             rx -= 4.0;
         } else {
-            self.profile_anchor = None;
-            self.profile_menu = false;
+            action.clear_profile = true;
         }
 
         rx -= 12.0;
@@ -166,7 +239,7 @@ impl App {
 
     /// Abas de mangás e catálogo e o toggle grade/lista entre elas. Travadas no modo catálogo,
     /// e escondidas em playlist. Devolve o x livre à esquerda delas.
-    fn header_modes(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rx: f32, cy: f32, neon: bool) -> f32 {
+    fn header_modes(&self, ui: &mut egui::Ui, p: &egui::Painter, rx: f32, cy: f32, neon: bool, action: &mut HeaderAction) -> f32 {
         let mut rx = rx;
             // Mangás: catálogo de mangá, servido pela API própria.
             rx -= 84.0;
@@ -191,7 +264,7 @@ impl App {
                 if self.catalog.mangas_mode { PRIMARY() } else { FOREGROUND() },
             );
             if mag_resp.clicked() {
-                self.toggle_mangas(ui.ctx());
+                action.toggle_mangas = true;
             }
             rx -= 8.0;
 
@@ -218,7 +291,7 @@ impl App {
                 if self.catalog.catalog_mode { PRIMARY() } else { FOREGROUND() },
             );
             if cat_resp.clicked() {
-                self.toggle_catalog(ui.ctx());
+                action.toggle_catalog = true;
             }
             rx -= 12.0;
 
@@ -241,12 +314,13 @@ impl App {
                 .interact(list_btn, ui.scope_id().with("view-list"), Sense::click())
                 .on_hover_text(if locked { "Lista indisponível no modo catálogo" } else { "Modo Lista" });
             if !locked && grid_resp.clicked() {
-                self.explorer.view = View::Grid;
+                action.view = Some(View::Grid);
             }
             if !locked && list_resp.clicked() {
-                self.explorer.view = View::List;
+                action.view = Some(View::List);
             }
-            let shown_view = if locked { View::Grid } else { self.explorer.view };
+            // A grade/lista marcada já reflete o clique deste quadro, como antes.
+            let shown_view = if locked { View::Grid } else { action.view.unwrap_or(self.explorer.view) };
             for (btn_rect, active, icon, resp) in [
                 (grid_btn, shown_view == View::Grid, Icon::Grid, &grid_resp),
                 (list_btn, shown_view == View::List, Icon::List, &list_resp),
@@ -276,13 +350,14 @@ impl App {
     /// Caixa de busca com o campo, o atalho do Enter e o X de limpar. Devolve o retângulo dela,
     /// que ancora as sugestões.
     fn header_search(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
         x: f32,
         rx: f32,
         cy: f32,
         neon: bool,
+        action: &mut HeaderAction,
     ) -> Rect {
         let mut rx = rx;
         // Busca compacta.
@@ -311,9 +386,11 @@ impl App {
             pos2(search_rect.left() + 32.0, search_rect.top() + 7.0),
             vec2((search_rect.width() - 32.0 - clear_space).max(40.0), 22.0),
         );
+        // O campo desenha o texto que está digitando; quem guarda é o apply.
+        let mut query = self.catalog.query.clone();
         let edit_resp = ui.put(
             edit_rect,
-            egui::TextEdit::singleline(&mut self.catalog.query)
+            egui::TextEdit::singleline(&mut query)
                 .hint_text("Buscar pastas…")
                 .frame(egui::Frame::NONE)
                 .font(font(14.0, 400))
@@ -324,15 +401,10 @@ impl App {
             p.rect_stroke(search_rect, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY()), StrokeKind::Inside);
         }
         if edit_resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.catalog.mangas_mode {
-            self.open_search_page(ui.ctx());
+            action.open_search_page = true;
         }
         if edit_resp.changed() {
-            let now = ui.input(|i| i.time);
-            self.catalog.search_at = now + 0.35;
-            if self.catalog.query.trim().is_empty() {
-                self.catalog.search = None;
-                self.catalog.last_query.clear();
-            }
+            action.query = Some(query);
         }
         if !self.catalog.query.is_empty() {
             let clear_r = Rect::from_min_size(pos2(search_rect.right() - 30.0, cy - 15.0), vec2(28.0, 30.0));
@@ -345,11 +417,7 @@ impl App {
                 2.0,
             );
             if clr.clicked() {
-                self.catalog.query.clear();
-                self.catalog.last_query.clear();
-                self.catalog.search = None;
-                self.catalog.hits.clear();
-                self.catalog.search_page = false;
+                action.search_clear = true;
             }
         }
 
@@ -359,7 +427,7 @@ impl App {
 
     /// Breadcrumb entre a navegação e a busca: a raiz (Acervo ou Playlists), o nome da playlist
     /// aberta e os segmentos do caminho, cada um clicável.
-    fn header_crumbs(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, search_rect: Rect, cy: f32, rect: Rect) {
+    fn header_crumbs(&self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, search_rect: Rect, cy: f32, rect: Rect, action: &mut HeaderAction) {
         // Caminho atual / Breadcrumb no espaço restante entre nav e busca.
         let crumb_max_x = search_rect.left() - 12.0;
         if crumb_max_x > x + 40.0 {
@@ -383,8 +451,8 @@ impl App {
             text(cp, pos2(x + 6.0, cy - 9.0), root_label, font(14.0, 500), root_color);
             draw_focus_ring(cp, root_hit, RADIUS_CONTROL, root_resp.has_focus());
             if root_resp.clicked() && (in_playlist || !self.explorer.path.is_empty()) {
-                self.playlists.active = None;
-                self.go(ui.ctx(), String::new());
+                action.exit_playlist = true;
+                action.nav = Some(String::new());
             }
             let mut cx = root_hit.right() + 2.0;
             if in_playlist {
@@ -427,7 +495,7 @@ impl App {
                 cx += tw + 10.0;
             }
             if let Some(target) = navigate {
-                self.go(ui.ctx(), target);
+                action.nav = Some(target);
             }
         }
 
@@ -435,8 +503,15 @@ impl App {
 
 
     pub(crate) fn search_popover(&mut self, ui: &mut egui::Ui, p: &egui::Painter, anchor: Rect) {
+        let action = self.popover_draw(ui, p, anchor);
+        self.apply_header(ui.ctx(), action);
+    }
+
+    /// Sugestões abaixo da busca. Só lê estado e devolve o destino clicado.
+    fn popover_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, anchor: Rect) -> HeaderAction {
+        let mut action = HeaderAction::default();
         if self.catalog.query.trim().is_empty() || self.catalog.search_page {
-            return;
+            return action;
         }
         // Servidor primeiro (o nome da pasta é o que existe); o catálogo local só no fallback.
         let rows: Vec<(String, String, String)> = if !self.catalog.hits.is_empty() {
@@ -464,7 +539,7 @@ impl App {
         if rows.is_empty() {
             // Sem resultado e sem busca em andamento: ainda no debounce, não abre painel.
             if !self.catalog.search_loading && self.catalog.search.is_none() {
-                return;
+                return action;
             }
             let panel = Rect::from_min_size(pos2(px, py), vec2(pw, 48.0));
             p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
@@ -475,7 +550,7 @@ impl App {
                 "Nenhum resultado. Enter abre a busca completa."
             };
             text(p, pos2(panel.left() + 14.0, panel.center().y - 9.0), msg, font(13.0, 400), MUTED());
-            return;
+            return action;
         }
 
         let panel = Rect::from_min_size(pos2(px, py), vec2(pw, 16.0 + rows.len() as f32 * 44.0));
@@ -501,8 +576,9 @@ impl App {
             }
         }
         if let Some(target) = navigate {
-            self.go(ui.ctx(), target);
+            action.nav = Some(target);
         }
+        action
     }
 
 }
@@ -515,8 +591,41 @@ const SEARCH_RESERVED: f32 = 140.0;
 /// Teto e piso da caixa de busca.
 const SEARCH_MIN_W: f32 = 150.0;
 const SEARCH_MAX_W: f32 = 250.0;
+/// Espera entre a última tecla e a busca: o texto digitado só vira consulta depois disto.
+const SEARCH_DEBOUNCE_S: f64 = 0.35;
 /// Largura máxima do nome no chip do perfil, antes de cortar com reticências.
 const PROFILE_NAME_W: f32 = 110.0;
+
+/// O que os cliques do cabeçalho pedem, para aplicar depois de desenhar. Só a barra de busca mexe
+/// no meio do desenho (o `TextEdit` precisa do buffer), e mesmo ela devolve o texto em vez de
+/// gravar.
+#[derive(Default)]
+struct HeaderAction {
+    back: bool,
+    forward: bool,
+    up: bool,
+    refresh: bool,
+    toggle_mangas: bool,
+    toggle_catalog: bool,
+    /// Grade ou lista, quando o toggle de visão foi clicado.
+    view: Option<View>,
+    /// Menu da conta aberto ou fechado pelo clique no chip.
+    toggle_profile_menu: Option<bool>,
+    /// Onde o chip do perfil ficou: ancora o menu da conta.
+    profile_anchor: Option<Rect>,
+    /// Não há perfil para mostrar: o chip some e o menu fecha.
+    clear_profile: bool,
+    /// Texto novo da busca.
+    query: Option<String>,
+    /// Enter com o campo em foco: abre a busca completa.
+    open_search_page: bool,
+    /// X da busca.
+    search_clear: bool,
+    /// O clique na raiz do breadcrumb sai da playlist aberta.
+    exit_playlist: bool,
+    /// Pasta ou tela a abrir.
+    nav: Option<String>,
+}
 
 /// Um passo do caminho atual: o rótulo que aparece e o destino que o clique abre.
 #[derive(Debug, PartialEq)]
