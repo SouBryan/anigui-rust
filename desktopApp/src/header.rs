@@ -83,9 +83,9 @@ impl App {
     fn header_nav(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32) -> f32 {
         let mut x = x;
         // O histórico guarda a tela inteira (pasta, playlist, catálogo, busca).
-        let can_back = self.history.can_back();
-        let can_fwd = self.history.can_forward();
-        let can_up = !self.path.is_empty();
+        let can_back = self.explorer.history.can_back();
+        let can_fwd = self.explorer.history.can_forward();
+        let can_up = !self.explorer.path.is_empty();
 
         let back_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
         if icon_button(ui, p, back_r, ui.scope_id().with("nav-back"), Icon::ArrowLeft, FOREGROUND(), can_back, "Voltar").clicked() {
@@ -240,12 +240,12 @@ impl App {
                 .interact(list_btn, ui.scope_id().with("view-list"), Sense::click())
                 .on_hover_text(if locked { "Lista indisponível no modo catálogo" } else { "Modo Lista" });
             if !locked && grid_resp.clicked() {
-                self.view = View::Grid;
+                self.explorer.view = View::Grid;
             }
             if !locked && list_resp.clicked() {
-                self.view = View::List;
+                self.explorer.view = View::List;
             }
-            let shown_view = if locked { View::Grid } else { self.view };
+            let shown_view = if locked { View::Grid } else { self.explorer.view };
             for (btn_rect, active, icon, resp) in [
                 (grid_btn, shown_view == View::Grid, Icon::Grid, &grid_resp),
                 (list_btn, shown_view == View::List, Icon::List, &list_resp),
@@ -372,7 +372,7 @@ impl App {
             let root_w = text_width_p(cp, root_label, font(14.0, 500));
             let root_hit = Rect::from_min_size(pos2(x, cy - 16.0), vec2(root_w + 12.0, 32.0));
             let root_resp = ui.interact(root_hit.intersect(cp.clip_rect()), ui.scope_id().with("crumb-root"), Sense::click());
-            let root_color = if !in_playlist && self.path.is_empty() {
+            let root_color = if !in_playlist && self.explorer.path.is_empty() {
                 FOREGROUND()
             } else if root_resp.hovered() {
                 PRIMARY()
@@ -381,7 +381,7 @@ impl App {
             };
             text(cp, pos2(x + 6.0, cy - 9.0), root_label, font(14.0, 500), root_color);
             draw_focus_ring(cp, root_hit, RADIUS_CONTROL, root_resp.has_focus());
-            if root_resp.clicked() && (in_playlist || !self.path.is_empty()) {
+            if root_resp.clicked() && (in_playlist || !self.explorer.path.is_empty()) {
                 self.active_playlist = None;
                 self.go(ui.ctx(), String::new());
             }
@@ -397,7 +397,7 @@ impl App {
                 text(cp, pos2(cx, cy - 9.0), &truncate(&name, 28), font(14.0, 500), FOREGROUND());
             }
             let mut navigate = None;
-            for crumb in crumb_trail(&self.path).iter().filter(|_| !in_playlist) {
+            for crumb in crumb_trail(&self.explorer.path).iter().filter(|_| !in_playlist) {
                 if cx + 20.0 > crumb_max_x {
                     break;
                 }
@@ -409,7 +409,7 @@ impl App {
                 // intersect o último segmento come o clique da caixa de busca ao lado.
                 let hit = hit.intersect(cp.clip_rect());
                 let resp = ui.interact(hit, ui.scope_id().with(("hdr-crumb", crumb.target.clone())), Sense::click());
-                let is_last = crumb.target == self.path;
+                let is_last = crumb.target == self.explorer.path;
                 let col = if is_last {
                     FOREGROUND()
                 } else if resp.hovered() {

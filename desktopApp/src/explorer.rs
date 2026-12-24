@@ -1,7 +1,110 @@
 //! Desenho do explorador: o painel do acervo, a grade de cards, a tabela em lista e o
-//! contêiner de capítulos. Estado, navegação e seleção continuam em `main.rs`.
+//! contêiner de capítulos. O estado do explorador (`ExplorerState`) mora aqui também; a
+//! navegação entre telas continua em `main.rs`.
+
+use std::collections::BTreeSet;
+
+use crate::anitsu::DirectoryListing;
+use crate::history::{History, Spot};
 
 use super::*;
+
+/// Estado do explorador: a pasta aberta, o que ela tem, o histórico de navegação, o que está
+/// selecionado e o quanto a lista rolou. Catálogo, mangá e playlist desenham na mesma área,
+/// então dividem `scroll` e `content_h` com o acervo.
+pub struct ExplorerState {
+    /// Grade de cards ou tabela em lista.
+    pub view: View,
+    /// Conteúdo da pasta aberta; `None` enquanto carrega ou quando a tela não é uma pasta.
+    pub listing: Option<DirectoryListing>,
+    /// Caminho remoto da pasta aberta (vazio = raiz do acervo).
+    pub path: String,
+    pub history: History,
+    pub scroll: f32,
+    pub content_h: f32,
+    /// Larguras [nome, tamanho, modificado] arrastadas no cabeçalho da lista; `None` = padrão proporcional.
+    pub table_cols: Option<[f32; 3]>,
+    pub sidebar_scroll: f32,
+    pub selected: BTreeSet<String>,
+}
+
+impl Default for ExplorerState {
+    fn default() -> Self {
+        Self {
+            view: View::Grid,
+            listing: None,
+            path: String::new(),
+            history: History::new(Spot::Folder(String::new())),
+            scroll: 0.0,
+            content_h: 0.0,
+            table_cols: None,
+            sidebar_scroll: 0.0,
+            selected: BTreeSet::new(),
+        }
+    }
+}
+
+impl ExplorerState {
+    pub(crate) fn new(view: View) -> Self {
+        Self { view, ..Default::default() }
+    }
+
+    pub(crate) fn counts(&self) -> (usize, usize, i64) {
+        match &self.listing {
+            Some(l) => {
+                let folders = l.files.iter().filter(|f| f.is_directory).count();
+                let bytes: i64 = l.files.iter().filter(|f| !f.is_directory).map(|f| f.size.max(0)).sum();
+                (folders, l.files.len() - folders, bytes)
+            }
+            None => (0, 0, 0),
+        }
+    }
+
+    pub(crate) fn selected_items(&self) -> Vec<playlist::Item> {
+        let Some(listing) = &self.listing else { return Vec::new() };
+        let mut items: Vec<playlist::Item> = listing
+            .files
+            .iter()
+            .filter(|f| !f.is_directory && self.selected.contains(&f.name))
+            .map(|f| playlist::Item { path: join_path(&self.path, &f.name), name: f.name.clone(), size: f.size })
+            .collect();
+        items.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        items
+    }
+
+    pub(crate) fn folder_items(&self) -> Vec<playlist::Item> {
+        let Some(listing) = &self.listing else { return Vec::new() };
+        let mut items: Vec<playlist::Item> = listing
+            .files
+            .iter()
+            .filter(|f| !f.is_directory && is_media(&f.name))
+            .map(|f| playlist::Item { path: join_path(&self.path, &f.name), name: f.name.clone(), size: f.size })
+            .collect();
+        items.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        items
+    }
+
+    /// Roda do mouse e arrasto com o botão do meio (como no navegador).
+    pub(crate) fn handle_scroll(&mut self, ui: &egui::Ui, rect: Rect, max_scroll: f32) {
+        self.scroll = self.scroll.clamp(0.0, max_scroll);
+        if !ui.rect_contains_pointer(rect) {
+            return;
+        }
+        let (wheel, middle, delta) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta.y,
+                i.pointer.middle_down(),
+                i.pointer.delta().y,
+            )
+        });
+        if middle && delta != 0.0 {
+            self.scroll = (self.scroll - delta).clamp(0.0, max_scroll);
+        }
+        if wheel != 0.0 {
+            self.scroll = (self.scroll - wheel).clamp(0.0, max_scroll);
+        }
+    }
+}
 
 impl App {
     pub(crate) fn browser_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
@@ -11,7 +114,7 @@ impl App {
         let rect = rect.shrink(if theme::is_twice() { 2.0 } else { 1.0 });
         let header_h = if rect.width() < 910.0 { 100.0 } else { 60.0 };
         let stacked = self.active_playlist.is_none()
-            && rect.width() < if self.selected.is_empty() { 820.0 } else { 1080.0 };
+            && rect.width() < if self.explorer.selected.is_empty() { 820.0 } else { 1080.0 };
         let footer_h = if stacked { 84.0 } else { 44.0 };
         let header_rect = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
         let footer_rect = Rect::from_min_size(pos2(rect.left(), rect.bottom() - footer_h), vec2(rect.width(), footer_h));
@@ -54,18 +157,18 @@ impl App {
 
     pub(crate) fn explorer_scrollbar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let view = rect.height();
-        if self.content_h <= view + 1.0 || view <= 4.0 {
+        if self.explorer.content_h <= view + 1.0 || view <= 4.0 {
             return;
         }
-        let max_scroll = self.content_h - view;
+        let max_scroll = self.explorer.content_h - view;
         // A faixa de arraste cabe na margem de 16 px do explorador.
         let rect = rect.translate(vec2(14.0, 0.0));
         let track = Rect::from_min_max(
             pos2(rect.right() - 8.0, rect.top() + 2.0),
             pos2(rect.right() - 2.0, rect.bottom() - 2.0),
         );
-        let thumb_h = (view / self.content_h * track.height()).clamp(30.0_f32.min(track.height()), track.height());
-        let ratio = (self.scroll / max_scroll).clamp(0.0, 1.0);
+        let thumb_h = (view / self.explorer.content_h * track.height()).clamp(30.0_f32.min(track.height()), track.height());
+        let ratio = (self.explorer.scroll / max_scroll).clamp(0.0, 1.0);
         let thumb = Rect::from_min_size(
             pos2(track.left(), track.top() + ratio * (track.height() - thumb_h)),
             vec2(track.width(), thumb_h),
@@ -75,7 +178,7 @@ impl App {
         if (resp.dragged() || resp.clicked()) && track.height() > thumb_h {
             if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
                 let rel = ((pos.y - track.top() - thumb_h * 0.5) / (track.height() - thumb_h)).clamp(0.0, 1.0);
-                self.scroll = rel * max_scroll;
+                self.explorer.scroll = rel * max_scroll;
             }
         }
         let active = resp.hovered() || resp.dragged();
@@ -89,9 +192,9 @@ impl App {
         let header_h = 58.0;
         let row_h = 44.0;
         let height = header_h + container.chapters.len() as f32 * row_h + 8.0;
-        self.content_h = height;
-        self.handle_scroll(ui, rect, (height - rect.height()).max(0.0));
-        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - self.scroll), vec2(rect.width(), height));
+        self.explorer.content_h = height;
+        self.explorer.handle_scroll(ui, rect, (height - rect.height()).max(0.0));
+        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - self.explorer.scroll), vec2(rect.width(), height));
 
         text(p, pos2(outer.left(), outer.top()), &container.title, font(15.0, 600), FOREGROUND());
         let count = container.chapters.len();
@@ -132,8 +235,9 @@ impl App {
 
     pub(crate) fn grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
         let grid = grid_metrics(clip.width());
-        self.content_h = grid_total_h(files.len(), grid) + 8.0;
-        self.handle_scroll(ui, clip, (self.content_h - clip.height()).max(0.0));
+        self.explorer.content_h = grid_total_h(files.len(), grid) + 8.0;
+        let max_scroll = (self.explorer.content_h - clip.height()).max(0.0);
+        self.explorer.handle_scroll(ui, clip, max_scroll);
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
         let p = &clipped;
@@ -143,11 +247,11 @@ impl App {
         let now = ui.input(|i| i.time);
 
         for (i, entry) in files.iter().enumerate() {
-            let card = grid_card_rect(clip, i, grid, self.scroll);
+            let card = grid_card_rect(clip, i, grid, self.explorer.scroll);
             if !clip.intersects(card) {
                 continue;
             }
-            let is_selected = self.selected.contains(&entry.name);
+            let is_selected = self.explorer.selected.contains(&entry.name);
             let hovered = ui.rect_contains_pointer(card.intersect(clip));
             let (card, check_hit, check_visual) = grid_hover_lift(card, hovered);
 
@@ -167,16 +271,16 @@ impl App {
 
             if check_clicked {
                 if is_selected {
-                    self.selected.remove(&entry.name);
+                    self.explorer.selected.remove(&entry.name);
                 } else {
-                    self.selected.insert(entry.name.clone());
+                    self.explorer.selected.insert(entry.name.clone());
                 }
             } else if resp.double_clicked() && !entry.is_directory {
                 // Duplo clique em episódio: baixar (e cancela o play do primeiro clique).
                 self.play_click = None;
-                download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size));
+                download = Some((join_path(&self.explorer.path, &entry.name), entry.name.clone(), entry.size));
             } else if resp.clicked() {
-                let remote = join_path(&self.path, &entry.name);
+                let remote = join_path(&self.explorer.path, &entry.name);
                 if entry.is_directory {
                     self.folder_click = Some((now, remote.clone(), entry.name.clone()));
                     navigate = Some(remote);
@@ -186,7 +290,7 @@ impl App {
             }
             if resp.secondary_clicked() {
                 let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(card.center());
-                let path = join_path(&self.path, &entry.name);
+                let path = join_path(&self.explorer.path, &entry.name);
                 menu = Some((
                     pos,
                     if entry.is_directory {
@@ -219,9 +323,9 @@ impl App {
 
     pub(crate) fn table(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
         let height = table_height(files.len());
-        self.content_h = height;
-        self.handle_scroll(ui, clip, (height - clip.height()).max(0.0));
-        let outer = Rect::from_min_size(pos2(clip.left(), clip.top() - self.scroll), vec2(clip.width(), height));
+        self.explorer.content_h = height;
+        self.explorer.handle_scroll(ui, clip, (height - clip.height()).max(0.0));
+        let outer = Rect::from_min_size(pos2(clip.left(), clip.top() - self.explorer.scroll), vec2(clip.width(), height));
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
         let p = &clipped;
 
@@ -236,7 +340,7 @@ impl App {
 
         let inner_left = outer.left() + 1.0;
         let inner_w = outer.right() - 1.0 - inner_left;
-        let cols = table_cols(self.table_cols, inner_w);
+        let cols = table_cols(self.explorer.table_cols, inner_w);
         let head = Rect::from_min_size(pos2(inner_left, outer.top()), vec2(inner_w, TABLE_HEAD_H));
         self.table_head(ui, p, files, head, cols, clip);
 
@@ -252,27 +356,27 @@ impl App {
             }
             match self.table_row(ui, p, row, entry, i, cols) {
                 RowAction::None => {}
-                RowAction::Open => navigate = Some(join_path(&self.path, &entry.name)),
+                RowAction::Open => navigate = Some(join_path(&self.explorer.path, &entry.name)),
                 RowAction::OpenClick => {
-                    let remote = join_path(&self.path, &entry.name);
+                    let remote = join_path(&self.explorer.path, &entry.name);
                     self.folder_click = Some((now, remote.clone(), entry.name.clone()));
                     navigate = Some(remote);
                 }
                 RowAction::Download => {
-                    download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size))
+                    download = Some((join_path(&self.explorer.path, &entry.name), entry.name.clone(), entry.size))
                 }
                 RowAction::Play => {
                     self.play_click =
-                        Some((now + PLAY_CLICK_DELAY, join_path(&self.path, &entry.name), entry.name.clone()))
+                        Some((now + PLAY_CLICK_DELAY, join_path(&self.explorer.path, &entry.name), entry.name.clone()))
                 }
                 RowAction::Menu(pos) => {
                     menu = Some((
                         pos,
                         if entry.is_directory {
-                            CtxTarget::Folder { path: join_path(&self.path, &entry.name), name: entry.name.clone() }
+                            CtxTarget::Folder { path: join_path(&self.explorer.path, &entry.name), name: entry.name.clone() }
                         } else {
                             CtxTarget::File {
-                                remote: join_path(&self.path, &entry.name),
+                                remote: join_path(&self.explorer.path, &entry.name),
                                 name: entry.name.clone(),
                                 size: entry.size,
                             }
@@ -295,15 +399,15 @@ impl App {
 
     /// Faixa de títulos da lista: marcar todos, nome das colunas e as divisórias arrastáveis.
     fn table_head(&mut self, ui: &mut egui::Ui, p: &egui::Painter, files: &[FileInfo], head: Rect, cols: TableCols, clip: Rect) {
-        let all_selected = !files.is_empty() && files.iter().all(|f| self.selected.contains(&f.name));
+        let all_selected = !files.is_empty() && files.iter().all(|f| self.explorer.selected.contains(&f.name));
         let hdr_chk_hit = Rect::from_min_size(pos2(head.left() + 8.0, head.center().y - 16.0), vec2(32.0, 32.0));
         let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(20.0, 20.0));
         if draw_checkbox(ui, p, hdr_chk_hit, hdr_chk_vis, ui.scope_id().with("tbl-chk-all"), all_selected) {
             if all_selected {
-                self.selected.clear();
+                self.explorer.selected.clear();
             } else {
                 for f in files {
-                    self.selected.insert(f.name.clone());
+                    self.explorer.selected.insert(f.name.clone());
                 }
             }
         }
@@ -335,14 +439,14 @@ impl App {
             }
             let dx = resp.drag_delta().x;
             if resp.dragged() && dx != 0.0 {
-                self.table_cols = Some(drag_col(widths, i, dx));
+                self.explorer.table_cols = Some(drag_col(widths, i, dx));
             }
         }
     }
 
     /// Uma linha da lista: marcação, ícone, nome, tamanho, data e o botão de ação.
     fn table_row(&mut self, ui: &mut egui::Ui, p: &egui::Painter, row: Rect, entry: &FileInfo, i: usize, cols: TableCols) -> RowAction {
-        let is_selected = self.selected.contains(&entry.name);
+        let is_selected = self.explorer.selected.contains(&entry.name);
         let chk_hit = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 16.0), vec2(32.0, 32.0));
         let chk_vis = Rect::from_center_size(chk_hit.center(), vec2(20.0, 20.0));
         let act_btn = Rect::from_min_size(pos2(row.right() - cols.action_w + 16.0, row.center().y - 16.0), vec2(32.0, 32.0));
@@ -362,9 +466,9 @@ impl App {
 
         if draw_checkbox(ui, p, chk_hit, chk_vis, ui.scope_id().with(("tbl-chk", i)), is_selected) {
             if is_selected {
-                self.selected.remove(&entry.name);
+                self.explorer.selected.remove(&entry.name);
             } else {
-                self.selected.insert(entry.name.clone());
+                self.explorer.selected.insert(entry.name.clone());
             }
         }
         paint_checkbox(p, chk_vis, is_selected);
@@ -857,5 +961,58 @@ mod tests {
         let arrastadas = table_cols(Some([1.0, 120.0, 150.0]), 1000.0);
         assert_eq!((arrastadas.size_w, arrastadas.date_w), (120.0, 150.0));
         assert_eq!(arrastadas.name_w, 1000.0 - 48.0 - 72.0 - 120.0 - 150.0);
+    }
+    /// Explorador com uma pasta aberta: é o que as contas e os itens de playlist olham.
+    fn pasta_aberta(files: Vec<FileInfo>) -> ExplorerState {
+        ExplorerState {
+            listing: Some(DirectoryListing { path: "Animes/Letra B".to_owned(), parent: None, files }),
+            path: "Animes/Letra B".to_owned(),
+            ..ExplorerState::default()
+        }
+    }
+
+    #[test]
+    fn a_contagem_separa_pastas_de_arquivos_e_nao_soma_byte_de_pasta() {
+        let st = pasta_aberta(vec![pasta("Bocchi"), arquivo("a.mkv", 100), arquivo("b.mkv", 20)]);
+        assert_eq!(st.counts(), (1, 2, 120));
+        assert_eq!(ExplorerState::default().counts(), (0, 0, 0), "sem listagem nao ha o que contar");
+    }
+
+    #[test]
+    fn os_itens_da_pasta_pegam_so_midia_e_ordenam_por_numero() {
+        let st = pasta_aberta(vec![
+            arquivo("Ep 10.mkv", 10),
+            arquivo("Ep 2.mkv", 20),
+            arquivo("capa.jpg", 5),
+            pasta("Extras"),
+        ]);
+        let items = st.folder_items();
+        let nomes: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(nomes, ["Ep 2.mkv", "Ep 10.mkv"]);
+        assert_eq!(items[0].path, "Animes/Letra B/Ep 2.mkv");
+    }
+
+    #[test]
+    fn a_selecao_devolve_so_arquivo_marcado_e_ignora_pasta() {
+        let mut st = pasta_aberta(vec![arquivo("a.mkv", 1), arquivo("b.mkv", 2), pasta("Extras")]);
+        st.selected.insert("b.mkv".to_owned());
+        st.selected.insert("Extras".to_owned());
+        let items = st.selected_items();
+        let nomes: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(nomes, ["b.mkv"], "pasta marcada nao vira item de playlist");
+    }
+
+    #[test]
+    fn a_rolagem_trava_no_fim_da_lista() {
+        let ctx = egui::Context::default();
+        let mut st = ExplorerState { scroll: 500.0, ..ExplorerState::default() };
+        let mut out = ctx.run_ui(Default::default(), |ui| st.handle_scroll(ui, Rect::NOTHING, 120.0));
+        out.textures_delta.clear();
+        assert_eq!(st.scroll, 120.0, "sem isso a lista fica com espaco vazio embaixo");
+
+        let mut em_cima = ExplorerState { scroll: -30.0, ..ExplorerState::default() };
+        let mut out = ctx.run_ui(Default::default(), |ui| em_cima.handle_scroll(ui, Rect::NOTHING, 120.0));
+        out.textures_delta.clear();
+        assert_eq!(em_cima.scroll, 0.0);
     }
 }

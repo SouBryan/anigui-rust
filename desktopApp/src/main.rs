@@ -41,6 +41,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use downloads::*;
+use explorer::ExplorerState;
 use player::PlayerState;
 use reader::*;
 use eframe::egui::{
@@ -133,12 +134,10 @@ struct App {
     frames_left: Option<u32>,
     screenshot_sent: bool,
     demo: bool,
-    view: View,
     phase: Phase,
+    /// Explorador: pasta aberta, o que ela tem, histórico, seleção e rolagem.
+    explorer: ExplorerState,
     session: Option<Value>,
-    listing: Option<DirectoryListing>,
-    path: String,
-    history: History,
     query: String,
     last_query: String,
     search_at: f64,
@@ -166,12 +165,6 @@ struct App {
     cover_failed: HashSet<i64>,
     cover_tx: std::sync::mpsc::Sender<(i64, Option<Vec<u8>>)>,
     cover_rx: Receiver<(i64, Option<Vec<u8>>)>,
-    scroll: f32,
-    content_h: f32,
-    /// Larguras [nome, tamanho, modificado] arrastadas no cabeçalho da lista; `None` = padrão proporcional.
-    table_cols: Option<[f32; 3]>,
-    sidebar_scroll: f32,
-    selected: BTreeSet<String>,
     favorites: Vec<String>,
     favorites_open: bool,
     playlists: playlist::Store,
@@ -250,12 +243,9 @@ impl App {
             frames_left,
             screenshot_sent: false,
             demo,
-            view,
             phase: Phase::Loading,
+            explorer: ExplorerState::new(view),
             session: None,
-            listing: None,
-            path: String::new(),
-            history: History::new(Spot::Folder(String::new())),
             query: String::new(),
             last_query: String::new(),
             search_at: 0.0,
@@ -281,11 +271,6 @@ impl App {
             cover_failed: HashSet::new(),
             cover_tx,
             cover_rx,
-            scroll: 0.0,
-            content_h: 0.0,
-            table_cols: None,
-            sidebar_scroll: 0.0,
-            selected: BTreeSet::new(),
             favorites: if demo { vec!["Animes".to_owned()] } else { load_favorites() },
             favorites_open: true,
             playlists: playlist::load(),
@@ -337,7 +322,7 @@ impl App {
         };
         if demo {
             app.phase = Phase::Ready;
-            app.listing = Some(demo_listing());
+            app.explorer.listing = Some(demo_listing());
             app.session = Some(serde_json::json!({"user": {"id": "demo"}}));
             app.discord_name = Some("Bryan_".to_owned());
         } else {
@@ -372,7 +357,7 @@ impl App {
         }
         // Captura das imagens do README: estado inicial forçado por ANIGUI_SHOT_STATE.
         match std::env::var("ANIGUI_SHOT_STATE").as_deref() {
-            Ok("list") => app.view = View::List,
+            Ok("list") => app.explorer.view = View::List,
             Ok("catalog") => {
                 app.catalog_mode = true;
                 app.active_playlist = None;
@@ -394,7 +379,7 @@ impl App {
             Ok("search") => {
                 app.query = std::env::var("ANIGUI_SHOT_QUERY").unwrap_or_else(|_| "re:zero".to_owned());
                 app.search_page = true;
-                app.scroll = 0.0;
+                app.explorer.scroll = 0.0;
             }
             Ok("settings") => {
                 app.settings_backup = Some(app.settings.clone());
@@ -405,7 +390,7 @@ impl App {
         }
         // O histórico começa na tela que está na frente: com o catálogo como tela inicial, o
         // primeiro "Voltar" de uma pasta tem que cair no catálogo, não no Acervo.
-        app.history = History::new(match app.active_playlist {
+        app.explorer.history = History::new(match app.active_playlist {
             Some(id) => Spot::Playlist(id),
             None if app.search_page => Spot::Search(app.query.trim().to_owned()),
             None if app.catalog_mode => Spot::Catalog,
@@ -731,8 +716,8 @@ impl App {
         self.active_playlist = None;
         self.catalog_mode = false;
         self.mangas_mode = false;
-        self.scroll = 0.0;
-        self.history.push(Spot::Search(self.query.trim().to_owned()));
+        self.explorer.scroll = 0.0;
+        self.explorer.history.push(Spot::Search(self.query.trim().to_owned()));
         // Se o popover já buscou esta consulta, não repete a chamada.
         if self.search.is_none() && self.search_hits.is_empty() && !self.search_loading {
             self.run_search(ctx);
@@ -844,14 +829,14 @@ impl App {
         self.mangas_mode = false;
         self.search_page = false;
         self.active_playlist = None;
-        self.scroll = 0.0;
+        self.explorer.scroll = 0.0;
         let _ = settings::save(&self.settings);
         if self.catalog_mode {
-            self.history.push(Spot::Catalog);
+            self.explorer.history.push(Spot::Catalog);
             self.load_catalog(ctx);
         } else {
             // Volta para a pasta que estava aberta; a listagem dela continua na tela.
-            self.history.push(Spot::Folder(self.path.clone()));
+            self.explorer.history.push(Spot::Folder(self.explorer.path.clone()));
         }
     }
 
@@ -861,13 +846,13 @@ impl App {
         self.settings.catalog = false;
         self.search_page = false;
         self.active_playlist = None;
-        self.scroll = 0.0;
+        self.explorer.scroll = 0.0;
         let _ = settings::save(&self.settings);
         if self.mangas_mode {
-            self.history.push(Spot::Mangas);
+            self.explorer.history.push(Spot::Mangas);
             self.load_mangas(ctx);
         } else {
-            self.history.push(Spot::Folder(self.path.clone()));
+            self.explorer.history.push(Spot::Folder(self.explorer.path.clone()));
         }
     }
 
@@ -915,7 +900,7 @@ impl App {
 
     /// Abre um episódio da pasta atual e deixa os vizinhos na fila, para o fim do ep puxar o próximo.
     fn open_player(&mut self, ctx: &egui::Context, remote: String, title: String) {
-        let items = self.folder_items();
+        let items = self.explorer.folder_items();
         if let Some(pos) = items.iter().position(|i| i.path == remote) {
             self.queue = items;
             self.queue_pos = pos;
@@ -1181,7 +1166,7 @@ impl App {
 
     fn open_playlist(&mut self, ctx: &egui::Context, id: u64) {
         let spot = Spot::Playlist(id);
-        self.history.push(spot.clone());
+        self.explorer.history.push(spot.clone());
         self.show_spot(ctx, spot);
     }
 
@@ -1344,11 +1329,11 @@ impl App {
     fn logout(&mut self) {
         vault::clear();
         self.session = None;
-        self.listing = None;
+        self.explorer.listing = None;
         self.avatar = None;
-        self.path.clear();
-        self.history = History::new(Spot::Folder(String::new()));
-        self.selected.clear();
+        self.explorer.path.clear();
+        self.explorer.history = History::new(Spot::Folder(String::new()));
+        self.explorer.selected.clear();
         self.search = None;
         self.search_hits.clear();
         self.search_page = false;
@@ -1361,7 +1346,7 @@ impl App {
 
     fn go(&mut self, ctx: &egui::Context, path: String) {
         let spot = Spot::Folder(path);
-        self.history.push(spot.clone());
+        self.explorer.history.push(spot.clone());
         self.show_spot(ctx, spot);
     }
 
@@ -1375,7 +1360,7 @@ impl App {
                 self.catalog_mode = false;
                 self.mangas_mode = false;
                 // A listagem da pasta ainda está na tela: voltar da playlist/catálogo não recarrega.
-                if path == self.path && self.listing.is_some() && matches!(self.phase, Phase::Ready) {
+                if path == self.explorer.path && self.explorer.listing.is_some() && matches!(self.phase, Phase::Ready) {
                     return true;
                 }
                 self.go_internal(ctx, path);
@@ -1391,7 +1376,7 @@ impl App {
                 self.catalog_mode = false;
                 self.mangas_mode = false;
                 self.search_page = false;
-                self.scroll = 0.0;
+                self.explorer.scroll = 0.0;
                 true
             }
             Spot::Catalog => {
@@ -1399,7 +1384,7 @@ impl App {
                 self.mangas_mode = false;
                 self.search_page = false;
                 self.active_playlist = None;
-                self.scroll = 0.0;
+                self.explorer.scroll = 0.0;
                 self.load_catalog(ctx);
                 true
             }
@@ -1408,7 +1393,7 @@ impl App {
                 self.catalog_mode = false;
                 self.search_page = false;
                 self.active_playlist = None;
-                self.scroll = 0.0;
+                self.explorer.scroll = 0.0;
                 self.load_mangas(ctx);
                 true
             }
@@ -1424,7 +1409,7 @@ impl App {
                 self.active_playlist = None;
                 self.catalog_mode = false;
                 self.mangas_mode = false;
-                self.scroll = 0.0;
+                self.explorer.scroll = 0.0;
                 self.run_search(ctx);
                 true
             }
@@ -1439,13 +1424,13 @@ impl App {
             return;
         };
         self.phase = Phase::Loading;
-        self.scroll = 0.0;
+        self.explorer.scroll = 0.0;
         self.reader.container = None;
         self.search_page = false;
         self.catalog_mode = false;
         self.mangas_mode = false;
         self.search = None;
-        self.selected.clear();
+        self.explorer.selected.clear();
         // Pasta do acervo de mangá: o catálogo de volumes faz falta aqui (selo de incompleto), então
         // carrega na primeira visita em vez de esperar a tela Mangás.
         if path.starts_with("Mangás") && self.mangas.is_none() {
@@ -1469,10 +1454,10 @@ impl App {
 
     fn go_back(&mut self, ctx: &egui::Context) {
         if self.reader.container.take().is_some() {
-            self.scroll = 0.0;
+            self.explorer.scroll = 0.0;
             return;
         }
-        while let Some(spot) = self.history.back() {
+        while let Some(spot) = self.explorer.history.back() {
             if self.show_spot(ctx, spot) {
                 return;
             }
@@ -1481,10 +1466,10 @@ impl App {
 
     fn go_forward(&mut self, ctx: &egui::Context) {
         if self.reader.container.take().is_some() {
-            self.scroll = 0.0;
+            self.explorer.scroll = 0.0;
             return;
         }
-        while let Some(spot) = self.history.forward() {
+        while let Some(spot) = self.explorer.history.forward() {
             if self.show_spot(ctx, spot) {
                 return;
             }
@@ -1494,13 +1479,13 @@ impl App {
     fn go_up(&mut self, ctx: &egui::Context) {
         // Sair do contêiner volta para a pasta dele, sem recarregar nada.
         if self.reader.container.take().is_some() {
-            self.scroll = 0.0;
+            self.explorer.scroll = 0.0;
             return;
         }
-        if self.path.is_empty() {
+        if self.explorer.path.is_empty() {
             return;
         }
-        let parent = match self.path.rsplit_once('/') {
+        let parent = match self.explorer.path.rsplit_once('/') {
             Some((p, _)) => p.to_owned(),
             None => String::new(),
         };
@@ -1511,7 +1496,7 @@ impl App {
         if self.demo {
             return;
         }
-        let current = self.path.clone();
+        let current = self.explorer.path.clone();
         self.go_internal(ctx, current);
     }
 
@@ -1577,14 +1562,14 @@ impl App {
                 discord_name,
             } => {
                 self.session = Some(session);
-                self.listing = Some(listing);
-                self.path = path;
+                self.explorer.listing = Some(listing);
+                self.explorer.path = path;
                 self.phase = Phase::Ready;
                 self.rx = None;
                 self.login_note = None;
                 self.login_url = None;
-                self.scroll = 0.0;
-                self.selected.clear();
+                self.explorer.scroll = 0.0;
+                self.explorer.selected.clear();
                 if let Some(name) = discord_name {
                     self.discord_name = Some(name);
                 }
@@ -1618,7 +1603,7 @@ impl App {
             }
             Msg::LoggedOut => {
                 self.session = None;
-                self.listing = None;
+                self.explorer.listing = None;
                 self.login_note = None;
                 self.login_url = None;
                 self.phase = Phase::LoggedOut;
@@ -1632,7 +1617,7 @@ impl App {
                 self.rx = None;
                 if !self.adopt_fresher(ctx) {
                     self.session = None;
-                    self.listing = None;
+                    self.explorer.listing = None;
                     self.login_note = Some(e);
                     self.login_url = None;
                     self.phase = Phase::LoggedOut;
@@ -1648,7 +1633,7 @@ impl App {
                 }
                 if vencida {
                     self.session = None;
-                    self.listing = None;
+                    self.explorer.listing = None;
                     self.phase = Phase::LoggedOut;
                 } else {
                     self.phase = Phase::Error(e);
@@ -1736,32 +1721,21 @@ impl App {
         }
     }
 
-    fn counts(&self) -> (usize, usize, i64) {
-        match &self.listing {
-            Some(l) => {
-                let folders = l.files.iter().filter(|f| f.is_directory).count();
-                let bytes: i64 = l.files.iter().filter(|f| !f.is_directory).map(|f| f.size.max(0)).sum();
-                (folders, l.files.len() - folders, bytes)
-            }
-            None => (0, 0, 0),
-        }
-    }
-
     /// Volumes que a pasta aberta tem de fato, quando o catálogo de mangá diz que faltam. Fica fora das
-    /// telas de catálogo, da busca e do contêiner de capítulos, onde `self.path` não é a pasta do título.
+    /// telas de catálogo, da busca e do contêiner de capítulos, onde `self.explorer.path` não é a pasta do título.
     /// Conta só [`is_volume`]: pasta guardada em contêiner fica sem selo, porque o número mentiria.
     fn manga_volume_gap(&self) -> Option<(usize, usize)> {
         if self.catalog_mode || self.mangas_mode || self.search_page || self.reader.container.is_some() {
             return None;
         }
         let entries = self.mangas.as_deref()?;
-        let listing = self.listing.as_ref()?;
+        let listing = self.explorer.listing.as_ref()?;
         let chapters = listing.files.iter().filter(|f| !f.is_directory && is_volume(&f.name)).count();
-        manga::volume_gap(entries, &self.path, chapters)
+        manga::volume_gap(entries, &self.explorer.path, chapters)
     }
 
     fn show_connect_modal(&self) -> bool {
-        self.listing.is_none() && !matches!(self.phase, Phase::Ready)
+        self.explorer.listing.is_none() && !matches!(self.phase, Phase::Ready)
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui) {
@@ -2086,27 +2060,6 @@ impl App {
         }
     }
 
-    /// Roda do mouse e arrasto com o botão do meio (como no navegador).
-    fn handle_scroll(&mut self, ui: &egui::Ui, rect: Rect, max_scroll: f32) {
-        self.scroll = self.scroll.clamp(0.0, max_scroll);
-        if !ui.rect_contains_pointer(rect) {
-            return;
-        }
-        let (wheel, middle, delta) = ui.input(|i| {
-            (
-                i.smooth_scroll_delta.y,
-                i.pointer.middle_down(),
-                i.pointer.delta().y,
-            )
-        });
-        if middle && delta != 0.0 {
-            self.scroll = (self.scroll - delta).clamp(0.0, max_scroll);
-        }
-        if wheel != 0.0 {
-            self.scroll = (self.scroll - wheel).clamp(0.0, max_scroll);
-        }
-    }
-
     fn explorer_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let inner = rect.shrink(16.0);
         if inner.width() <= 40.0 || inner.height() <= 40.0 {
@@ -2115,12 +2068,12 @@ impl App {
 
         match &self.phase {
             Phase::Loading => {
-                self.content_h = 0.0;
+                self.explorer.content_h = 0.0;
                 centered(p, inner.center().x, inner.center().y - 10.0, "Carregando…");
                 return;
             }
             Phase::Error(e) => {
-                self.content_h = 0.0;
+                self.explorer.content_h = 0.0;
                 let msg = format!("Falhou: {e}");
                 centered(p, inner.center().x, inner.center().y - 30.0, &msg);
                 let btn = Rect::from_center_size(pos2(inner.center().x, inner.center().y + 18.0), vec2(160.0, 36.0));
@@ -2159,9 +2112,9 @@ impl App {
             return;
         }
 
-        if let Some(listing) = self.listing.take() {
+        if let Some(listing) = self.explorer.listing.take() {
             if listing.files.is_empty() {
-                self.content_h = 0.0;
+                self.explorer.content_h = 0.0;
                 icons::draw(
                     p,
                     Rect::from_center_size(pos2(inner.center().x, inner.center().y - 24.0), vec2(32.0, 32.0)),
@@ -2171,25 +2124,25 @@ impl App {
                 );
                 centered(p, inner.center().x, inner.center().y + 4.0, "Esta pasta está vazia");
             } else {
-                match self.view {
+                match self.explorer.view {
                     View::Grid => self.grid(ui, p, inner, &listing.files),
                     View::List => self.table(ui, p, inner, &listing.files),
                 }
             }
-            self.listing = Some(listing);
+            self.explorer.listing = Some(listing);
         }
         self.explorer_scrollbar(ui, p, inner);
     }
 
     fn catalog_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         if let Some((done, total)) = self.catalog_progress {
-            self.content_h = 0.0;
+            self.explorer.content_h = 0.0;
             centered(p, rect.center().x, rect.center().y - 10.0, &format!("Carregando catálogo… {done}/{total}"));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             return;
         }
         if let Some(err) = &self.catalog_error {
-            self.content_h = 0.0;
+            self.explorer.content_h = 0.0;
             let msg = format!("Catálogo indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
             let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
@@ -2207,7 +2160,7 @@ impl App {
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
         if let Some(value) = self.letter_bar(ui, p, bar, self.catalog_letter) {
             self.catalog_letter = value;
-            self.scroll = 0.0;
+            self.explorer.scroll = 0.0;
         }
 
         let filtered: Vec<catalog::Entry> = entries
@@ -2269,13 +2222,13 @@ impl App {
     /// tarja é de volumes, não de episódios.
     fn mangas_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         if let Some((done, total)) = self.mangas_progress {
-            self.content_h = 0.0;
+            self.explorer.content_h = 0.0;
             centered(p, rect.center().x, rect.center().y - 10.0, &format!("Carregando mangás… {done}/{total}"));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             return;
         }
         if let Some(err) = &self.mangas_error {
-            self.content_h = 0.0;
+            self.explorer.content_h = 0.0;
             let msg = format!("Catálogo de mangá indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
             let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
@@ -2294,7 +2247,7 @@ impl App {
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
         if let Some(value) = self.letter_bar(ui, p, bar, self.mangas_letter) {
             self.mangas_letter = value;
-            self.scroll = 0.0;
+            self.explorer.scroll = 0.0;
         }
 
         // Busca própria: a caixa do topo filtra este catálogo (não consulta o acervo) e a barra de
@@ -2366,12 +2319,12 @@ impl App {
         let row_h = 46.0;
         let group_h = if has_others { 30.0 } else { 0.0 };
         let content_h = rows.len() as f32 * row_h + group_h + 8.0;
-        self.content_h = content_h;
-        self.handle_scroll(ui, list, (content_h - list.height()).max(0.0));
+        self.explorer.content_h = content_h;
+        self.explorer.handle_scroll(ui, list, (content_h - list.height()).max(0.0));
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(list));
         let cp = &clipped;
-        let mut y = list.top() - self.scroll;
+        let mut y = list.top() - self.explorer.scroll;
         let mut navigate = None;
         for (i, (kind, name, path, matched)) in rows.iter().enumerate() {
             if i == split && has_others {
@@ -2658,9 +2611,9 @@ impl App {
             }
             from = container.title.clone();
         }
-        let Some(listing) = &self.listing else { return };
+        let Some(listing) = &self.explorer.listing else { return };
         if let Some(next) = next_chapter(listing.files.iter().map(|file| file.name.as_str()), &from) {
-            let remote = join_path(&self.path, &next);
+            let remote = join_path(&self.explorer.path, &next);
             self.open_reader(ctx, remote, next);
             return;
         }
@@ -2671,7 +2624,7 @@ impl App {
     /// o primeiro capítulo da versão seguinte em vez de parar no fim do primeiro volume.
     fn reader_next_folder(&mut self, ctx: &egui::Context) {
         let Some(session) = self.session.clone() else { return };
-        let Some((parent, folder)) = self.path.rsplit_once('/') else { return };
+        let Some((parent, folder)) = self.explorer.path.rsplit_once('/') else { return };
         // Fora de uma pasta de título o vizinho é outro mangá: emendar ali seria ler o título errado.
         if !is_title_folder(parent.rsplit('/').next().unwrap_or_default()) {
             return;
@@ -2828,7 +2781,7 @@ impl App {
                 let container = Container { source, title: reader.title.clone(), chapters: chapters.clone() };
                 self.reader.close();
                 self.reader.container = Some(container);
-                self.scroll = 0.0;
+                self.explorer.scroll = 0.0;
                 changed = true;
                 continue;
             }
@@ -2902,7 +2855,7 @@ impl App {
     /// Grade de capas do catálogo. `unit` é o rótulo da contagem: `eps` no anime, `vols` no mangá.
     fn catalog_grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, entries: &[catalog::Entry], unit: &str) {
         if entries.is_empty() {
-            self.content_h = 0.0;
+            self.explorer.content_h = 0.0;
             centered(p, clip.center().x, clip.center().y - 10.0, "Nenhum resultado encontrado");
             return;
         }
@@ -2914,8 +2867,9 @@ impl App {
         let rows = (entries.len() + cols - 1) / cols;
         let total_h = rows as f32 * (card_h + gap);
 
-        self.content_h = total_h;
-        self.handle_scroll(ui, clip, (self.content_h - clip.height()).max(0.0));
+        self.explorer.content_h = total_h;
+        let max_scroll = (self.explorer.content_h - clip.height()).max(0.0);
+        self.explorer.handle_scroll(ui, clip, max_scroll);
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
         let cp = &clipped;
@@ -2925,7 +2879,7 @@ impl App {
             let col = i % cols;
             let x = clip.left() + col as f32 * (card_w + gap);
             let card = Rect::from_min_size(
-                pos2(x, clip.top() + row as f32 * (card_h + gap) - self.scroll),
+                pos2(x, clip.top() + row as f32 * (card_h + gap) - self.explorer.scroll),
                 vec2(card_w, card_h),
             );
             if !clip.intersects(card) {
@@ -3018,7 +2972,7 @@ impl App {
             return;
         }
 
-        let (folders, files, bytes) = self.counts();
+        let (folders, files, bytes) = self.explorer.counts();
         let stacked = rect.height() > 44.0;
         let cy = rect.top() + 22.0;
         let mut x = rect.left() + 14.0;
@@ -3043,7 +2997,7 @@ impl App {
         }
 
         // Pasta inteira para a playlist ou streaming direto em sequência.
-        let folder_items = self.folder_items();
+        let folder_items = self.explorer.folder_items();
         let folder_btn = Rect::from_min_size(pos2(x, cy - 16.0), vec2(150.0, 32.0));
         if secondary_button(
             ui,
@@ -3059,7 +3013,7 @@ impl App {
             self.pl_picker_anchor = Some(folder_btn);
             self.add_to_playlist(folder_items.clone());
         }
-        if self.selected.is_empty() && !folder_items.is_empty() {
+        if self.explorer.selected.is_empty() && !folder_items.is_empty() {
             let stream_btn = Rect::from_min_size(pos2(folder_btn.right() + 8.0, cy - 16.0), vec2(138.0, 32.0));
             if secondary_button(
                 ui,
@@ -3079,7 +3033,7 @@ impl App {
         }
 
         // Ações de seleção à direita (download em lote ainda não existe no núcleo: botão desabilitado).
-        let sel_count = self.selected.len();
+        let sel_count = self.explorer.selected.len();
         let mut rx = rect.right() - 14.0;
         let dl_w = 160.0;
         rx -= dl_w;
@@ -3092,14 +3046,14 @@ impl App {
         if primary_button(ui, p, dl_rect, ui.scope_id().with("bulk-dl"), "Baixar selecionados", sel_count > 0, dl_tip)
             .clicked()
         {
-            let items = self.selected_items();
+            let items = self.explorer.selected_items();
             for item in items {
                 self.start_download(ui.ctx(), item.path, item.name, item.size);
             }
         }
 
         if sel_count > 0 {
-            let items = self.selected_items();
+            let items = self.explorer.selected_items();
 
             rx -= 8.0;
             let add_w = 168.0;
@@ -3125,37 +3079,13 @@ impl App {
             rx -= clr_w;
             let clr_rect = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(clr_w, 32.0));
             if secondary_button(ui, p, clr_rect, ui.scope_id().with("bulk-clear"), "Limpar", true, "Limpar seleção").clicked() {
-                self.selected.clear();
+                self.explorer.selected.clear();
             }
             let sel_label = if sel_count == 1 { "1 selecionado".to_owned() } else { format!("{sel_count} selecionados") };
             let sw = text_width_p(p, &sel_label, font(12.0, 500));
             let label_right = if stacked { rect.right() - 14.0 } else { rx - 12.0 };
             text(p, pos2(label_right - sw, rect.top() + 14.0), &sel_label, font(12.0, 500), FOREGROUND());
         }
-    }
-
-    fn selected_items(&self) -> Vec<playlist::Item> {
-        let Some(listing) = &self.listing else { return Vec::new() };
-        let mut items: Vec<playlist::Item> = listing
-            .files
-            .iter()
-            .filter(|f| !f.is_directory && self.selected.contains(&f.name))
-            .map(|f| playlist::Item { path: join_path(&self.path, &f.name), name: f.name.clone(), size: f.size })
-            .collect();
-        items.sort_by(|a, b| natural_cmp(&a.name, &b.name));
-        items
-    }
-
-    fn folder_items(&self) -> Vec<playlist::Item> {
-        let Some(listing) = &self.listing else { return Vec::new() };
-        let mut items: Vec<playlist::Item> = listing
-            .files
-            .iter()
-            .filter(|f| !f.is_directory && is_media(&f.name))
-            .map(|f| playlist::Item { path: join_path(&self.path, &f.name), name: f.name.clone(), size: f.size })
-            .collect();
-        items.sort_by(|a, b| natural_cmp(&a.name, &b.name));
-        items
     }
 
 

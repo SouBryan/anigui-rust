@@ -6,7 +6,7 @@ use super::*;
 impl App {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let heights = sidebar_heights(self.favorites_open, self.favorites.len(), self.playlists.playlists.len());
-        let nodes = sidebar_nodes(&self.path, self.listing.as_ref());
+        let nodes = sidebar_nodes(&self.explorer.path, self.explorer.listing.as_ref());
 
         // Se as seções fixas deixarem pouco espaço, role toda a barra lateral.
         let visible = rect;
@@ -21,17 +21,17 @@ impl App {
             Rect::from_min_max(rect.min, rect.max - vec2(0.0, sections_h))
         };
         if ui.rect_contains_pointer(scroll_area) {
-            self.sidebar_scroll -= ui.input(|i| i.smooth_scroll_delta.y);
+            self.explorer.sidebar_scroll -= ui.input(|i| i.smooth_scroll_delta.y);
         }
         let max_scroll = (tree_h + sections_h - visible.height()).max(0.0);
-        self.sidebar_scroll = self.sidebar_scroll.clamp(0.0, max_scroll);
+        self.explorer.sidebar_scroll = self.explorer.sidebar_scroll.clamp(0.0, max_scroll);
         let mut rect = visible;
         let tree_offset = if scroll_all {
             rect.max.y += max_scroll;
-            rect = rect.translate(vec2(0.0, -self.sidebar_scroll));
+            rect = rect.translate(vec2(0.0, -self.explorer.sidebar_scroll));
             0.0
         } else {
-            self.sidebar_scroll
+            self.explorer.sidebar_scroll
         };
         let clipped = p.with_clip_rect(p.clip_rect().intersect(visible));
         let p = &clipped;
@@ -288,7 +288,7 @@ impl App {
                     let rm_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
                     let hit = Rect::from_min_max(row.min, pos2(rm_rect.left() - 2.0, row.bottom()));
                     let resp = ui.interact(hit.intersect(visible), ui.scope_id().with(("fav-item", i)), Sense::click());
-                    let active = fav == &self.path;
+                    let active = fav == &self.explorer.path;
                     if active {
                         p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
                     } else if resp.hovered() {
