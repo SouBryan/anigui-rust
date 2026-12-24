@@ -1832,10 +1832,11 @@ impl App {
                 );
                 centered(p, inner.center().x, inner.center().y + 4.0, "Esta pasta está vazia");
             } else {
-                match self.explorer.view {
+                let action = match self.explorer.view {
                     View::Grid => self.grid(ui, p, inner, &listing.files),
                     View::List => self.table(ui, p, inner, &listing.files),
-                }
+                };
+                self.apply_explorer(ui.ctx(), action);
             }
             self.explorer.listing = Some(listing);
         }

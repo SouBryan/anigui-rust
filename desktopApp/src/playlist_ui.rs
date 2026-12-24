@@ -10,7 +10,7 @@ const PL_ROW_H: f32 = 56.0;
 const PL_ROWS_TOP: f32 = 26.0;
 
 impl App {
-    /// Capítulos guardados no contêiner, listados como arquivos: clicar abre no leitor de mangá.
+    /// Playlist aberta: capa, nome editável, ações e a lista de episódios.
     pub(crate) fn playlist_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let action = self.playlist_draw(ui, p, rect);
         self.apply_playlist(ui.ctx(), action);

@@ -162,10 +162,63 @@ impl App {
 
     /// Menu da conta (Configurações, Sobre, Sair), no estilo do legado.
 
+    /// Executa o que o explorador pediu. Só aqui o estado muda.
+    pub(crate) fn apply_explorer(&mut self, ctx: &egui::Context, action: ExplorerAction) {
+        if let Some(height) = action.content_h {
+            self.explorer.content_h = height;
+        }
+        if let Some(scroll) = action.scroll {
+            self.explorer.scroll = scroll;
+        }
+        if let Some(cols) = action.table_cols {
+            self.explorer.table_cols = Some(cols);
+        }
+        if let Some(lista) = action.select_all {
+            self.explorer.selected = lista.into_iter().collect();
+        }
+        if let Some((name, marcado)) = action.select {
+            if marcado {
+                self.explorer.selected.insert(name);
+            } else {
+                self.explorer.selected.remove(&name);
+            }
+        }
+        if action.clear_play {
+            self.play_click = None;
+        }
+        if let Some(play) = action.play {
+            self.play_click = Some(play);
+        }
+        if let Some(abrir) = action.folder_click {
+            self.folder_click = Some(abrir);
+        }
+        if let Some((remote, name, size)) = action.download {
+            self.start_download(ctx, remote, name, size);
+        }
+        if let Some((pos, target, now)) = action.menu {
+            self.ctx_menu = Some((pos, target, now));
+        }
+        if let Some(name) = action.open_chapter {
+            if let Some(source) = self.reader.container.as_ref().map(|c| c.source.clone()) {
+                self.reader_open_inner(ctx, source, name);
+            }
+        }
+        if let Some(target) = action.nav {
+            self.go(ctx, target);
+        }
+    }
+
     pub(crate) fn explorer_scrollbar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+        let action = self.scrollbar_draw(ui, p, rect);
+        self.apply_explorer(ui.ctx(), action);
+    }
+
+    /// A barra de rolagem do explorador: só desenha e devolve a posição pedida pelo arraste.
+    fn scrollbar_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> ExplorerAction {
+        let mut action = ExplorerAction::default();
         let view = rect.height();
         if self.explorer.content_h <= view + 1.0 || view <= 4.0 {
-            return;
+            return action;
         }
         let max_scroll = self.explorer.content_h - view;
         // A faixa de arraste cabe na margem de 16 px do explorador.
@@ -185,23 +238,32 @@ impl App {
         if (resp.dragged() || resp.clicked()) && track.height() > thumb_h {
             if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
                 let rel = ((pos.y - track.top() - thumb_h * 0.5) / (track.height() - thumb_h)).clamp(0.0, 1.0);
-                self.explorer.scroll = rel * max_scroll;
+                action.scroll = Some(rel * max_scroll);
             }
         }
         let active = resp.hovered() || resp.dragged();
         p.rect_filled(track, CornerRadius::same(3), if active { SURFACE_ELEVATED() } else { SECONDARY_HALF() });
         p.rect_filled(thumb, CornerRadius::same(3), if active { FOREGROUND() } else { MUTED() });
+        action
     }
 
 
     pub(crate) fn container_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let Some(container) = self.reader.container.clone() else { return };
+        let action = self.container_draw(ui, p, rect);
+        self.apply_explorer(ui.ctx(), action);
+    }
+
+    /// Capítulos guardados no contêiner aberto: só desenha e devolve o capítulo clicado.
+    fn container_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> ExplorerAction {
+        let mut action = ExplorerAction::default();
+        let Some(container) = self.reader.container.as_ref() else { return action };
         let header_h = 58.0;
         let row_h = 44.0;
         let height = header_h + container.chapters.len() as f32 * row_h + 8.0;
-        self.explorer.content_h = height;
-        self.explorer.handle_scroll(ui, rect, (height - rect.height()).max(0.0));
-        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - self.explorer.scroll), vec2(rect.width(), height));
+        let scroll = self.explorer.scrolled(ui, rect, (height - rect.height()).max(0.0));
+        action.content_h = Some(height);
+        action.scroll = Some(scroll);
+        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - scroll), vec2(rect.width(), height));
 
         text(p, pos2(outer.left(), outer.top()), &container.title, font(15.0, 600), FOREGROUND());
         let count = container.chapters.len();
@@ -209,7 +271,6 @@ impl App {
         text(p, pos2(outer.left(), outer.top() + 22.0), &hint, font(12.0, 400), MUTED());
         p.hline(outer.left()..=outer.right(), outer.top() + header_h - 8.0, Stroke::new(1.0, BORDER_HALF()));
 
-        let mut open: Option<String> = None;
         for (index, name) in container.chapters.iter().enumerate() {
             let row = Rect::from_min_size(
                 pos2(outer.left(), outer.top() + header_h + index as f32 * row_h),
@@ -231,30 +292,29 @@ impl App {
             );
             text(p, pos2(row.left() + 34.0, row.center().y - 9.0), name, font(14.5, 500), FOREGROUND());
             if resp.clicked() {
-                open = Some(name.clone());
+                action.open_chapter = Some(name.clone());
             }
         }
-        if let Some(name) = open {
-            self.reader_open_inner(ui.ctx(), container.source.clone(), name);
-        }
+        action
     }
 
 
-    pub(crate) fn grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
+    pub(crate) fn grid(&self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) -> ExplorerAction {
         let grid = grid_metrics(clip.width());
-        self.explorer.content_h = grid_total_h(files.len(), grid) + 8.0;
-        let max_scroll = (self.explorer.content_h - clip.height()).max(0.0);
-        self.explorer.handle_scroll(ui, clip, max_scroll);
+        let content_h = grid_total_h(files.len(), grid) + 8.0;
+        let scroll = self.explorer.scrolled(ui, clip, (content_h - clip.height()).max(0.0));
+        let mut action = ExplorerAction {
+            content_h: Some(content_h),
+            scroll: Some(scroll),
+            ..ExplorerAction::default()
+        };
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
         let p = &clipped;
-        let mut navigate = None;
-        let mut download = None;
-        let mut menu: Option<(Pos2, CtxTarget)> = None;
         let now = ui.input(|i| i.time);
 
         for (i, entry) in files.iter().enumerate() {
-            let card = grid_card_rect(clip, i, grid, self.explorer.scroll);
+            let card = grid_card_rect(clip, i, grid, scroll);
             if !clip.intersects(card) {
                 continue;
             }
@@ -277,34 +337,31 @@ impl App {
             let resp = ui.interact(card_hit.intersect(clip), ui.scope_id().with(("card", i)), Sense::click());
 
             if check_clicked {
-                if is_selected {
-                    self.explorer.selected.remove(&entry.name);
-                } else {
-                    self.explorer.selected.insert(entry.name.clone());
-                }
+                action.select = Some((entry.name.clone(), !is_selected));
             } else if resp.double_clicked() && !entry.is_directory {
                 // Duplo clique em episódio: baixar (e cancela o play do primeiro clique).
-                self.play_click = None;
-                download = Some((join_path(&self.explorer.path, &entry.name), entry.name.clone(), entry.size));
+                action.clear_play = true;
+                action.download = Some((join_path(&self.explorer.path, &entry.name), entry.name.clone(), entry.size));
             } else if resp.clicked() {
                 let remote = join_path(&self.explorer.path, &entry.name);
                 if entry.is_directory {
-                    self.folder_click = Some((now, remote.clone(), entry.name.clone()));
-                    navigate = Some(remote);
+                    action.folder_click = Some((now, remote.clone(), entry.name.clone()));
+                    action.nav = Some(remote);
                 } else {
-                    self.play_click = Some((now + PLAY_CLICK_DELAY, remote, entry.name.clone()));
+                    action.play = Some((now + PLAY_CLICK_DELAY, remote, entry.name.clone()));
                 }
             }
             if resp.secondary_clicked() {
                 let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(card.center());
                 let path = join_path(&self.explorer.path, &entry.name);
-                menu = Some((
+                action.menu = Some((
                     pos,
                     if entry.is_directory {
                         CtxTarget::Folder { path, name: entry.name.clone() }
                     } else {
                         CtxTarget::File { remote: path, name: entry.name.clone(), size: entry.size }
                     },
+                    now,
                 ));
             }
 
@@ -316,23 +373,19 @@ impl App {
             }
         }
 
-        if let Some(path) = navigate {
-            self.go(ui.ctx(), path);
-        }
-        if let Some((remote, name, size)) = download {
-            self.start_download(ui.ctx(), remote, name, size);
-        }
-        if let Some((pos, target)) = menu {
-            self.ctx_menu = Some((pos, target, now));
-        }
+        action
     }
 
 
-    pub(crate) fn table(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
+    pub(crate) fn table(&self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) -> ExplorerAction {
         let height = table_height(files.len());
-        self.explorer.content_h = height;
-        self.explorer.handle_scroll(ui, clip, (height - clip.height()).max(0.0));
-        let outer = Rect::from_min_size(pos2(clip.left(), clip.top() - self.explorer.scroll), vec2(clip.width(), height));
+        let scroll = self.explorer.scrolled(ui, clip, (height - clip.height()).max(0.0));
+        let mut action = ExplorerAction {
+            content_h: Some(height),
+            scroll: Some(scroll),
+            ..ExplorerAction::default()
+        };
+        let outer = Rect::from_min_size(pos2(clip.left(), clip.top() - scroll), vec2(clip.width(), height));
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
         let p = &clipped;
 
@@ -349,11 +402,8 @@ impl App {
         let inner_w = outer.right() - 1.0 - inner_left;
         let cols = table_cols(self.explorer.table_cols, inner_w);
         let head = Rect::from_min_size(pos2(inner_left, outer.top()), vec2(inner_w, TABLE_HEAD_H));
-        self.table_head(ui, p, files, head, cols, clip);
+        self.table_head(ui, p, files, head, cols, clip, &mut action);
 
-        let mut navigate = None;
-        let mut download = None;
-        let mut menu: Option<(Pos2, CtxTarget)> = None;
         let now = ui.input(|i| i.time);
 
         for (i, entry) in files.iter().enumerate() {
@@ -361,23 +411,24 @@ impl App {
             if !clip.intersects(row) {
                 continue;
             }
-            match self.table_row(ui, p, row, entry, i, cols) {
+            match self.table_row(ui, p, row, entry, i, cols, &mut action) {
                 RowAction::None => {}
-                RowAction::Open => navigate = Some(join_path(&self.explorer.path, &entry.name)),
+                RowAction::Open => action.nav = Some(join_path(&self.explorer.path, &entry.name)),
                 RowAction::OpenClick => {
                     let remote = join_path(&self.explorer.path, &entry.name);
-                    self.folder_click = Some((now, remote.clone(), entry.name.clone()));
-                    navigate = Some(remote);
+                    action.folder_click = Some((now, remote.clone(), entry.name.clone()));
+                    action.nav = Some(remote);
                 }
                 RowAction::Download => {
-                    download = Some((join_path(&self.explorer.path, &entry.name), entry.name.clone(), entry.size))
+                    action.download =
+                        Some((join_path(&self.explorer.path, &entry.name), entry.name.clone(), entry.size))
                 }
                 RowAction::Play => {
-                    self.play_click =
+                    action.play =
                         Some((now + PLAY_CLICK_DELAY, join_path(&self.explorer.path, &entry.name), entry.name.clone()))
                 }
                 RowAction::Menu(pos) => {
-                    menu = Some((
+                    action.menu = Some((
                         pos,
                         if entry.is_directory {
                             CtxTarget::Folder { path: join_path(&self.explorer.path, &entry.name), name: entry.name.clone() }
@@ -388,35 +439,35 @@ impl App {
                                 size: entry.size,
                             }
                         },
+                        now,
                     ));
                 }
             }
         }
 
-        if let Some(path) = navigate {
-            self.go(ui.ctx(), path);
-        }
-        if let Some((remote, name, size)) = download {
-            self.start_download(ui.ctx(), remote, name, size);
-        }
-        if let Some((pos, target)) = menu {
-            self.ctx_menu = Some((pos, target, now));
-        }
+        action
     }
 
     /// Faixa de títulos da lista: marcar todos, nome das colunas e as divisórias arrastáveis.
-    fn table_head(&mut self, ui: &mut egui::Ui, p: &egui::Painter, files: &[FileInfo], head: Rect, cols: TableCols, clip: Rect) {
+    fn table_head(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        files: &[FileInfo],
+        head: Rect,
+        cols: TableCols,
+        clip: Rect,
+        action: &mut ExplorerAction,
+    ) {
         let all_selected = !files.is_empty() && files.iter().all(|f| self.explorer.selected.contains(&f.name));
         let hdr_chk_hit = Rect::from_min_size(pos2(head.left() + 8.0, head.center().y - 16.0), vec2(32.0, 32.0));
         let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(20.0, 20.0));
         if draw_checkbox(ui, p, hdr_chk_hit, hdr_chk_vis, ui.scope_id().with("tbl-chk-all"), all_selected) {
-            if all_selected {
-                self.explorer.selected.clear();
+            action.select_all = Some(if all_selected {
+                Vec::new()
             } else {
-                for f in files {
-                    self.explorer.selected.insert(f.name.clone());
-                }
-            }
+                files.iter().map(|f| f.name.clone()).collect()
+            });
         }
         paint_checkbox(p, hdr_chk_vis, all_selected);
 
@@ -446,13 +497,22 @@ impl App {
             }
             let dx = resp.drag_delta().x;
             if resp.dragged() && dx != 0.0 {
-                self.explorer.table_cols = Some(drag_col(widths, i, dx));
+                action.table_cols = Some(drag_col(widths, i, dx));
             }
         }
     }
 
     /// Uma linha da lista: marcação, ícone, nome, tamanho, data e o botão de ação.
-    fn table_row(&mut self, ui: &mut egui::Ui, p: &egui::Painter, row: Rect, entry: &FileInfo, i: usize, cols: TableCols) -> RowAction {
+    fn table_row(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        row: Rect,
+        entry: &FileInfo,
+        i: usize,
+        cols: TableCols,
+        action: &mut ExplorerAction,
+    ) -> RowAction {
         let is_selected = self.explorer.selected.contains(&entry.name);
         let chk_hit = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 16.0), vec2(32.0, 32.0));
         let chk_vis = Rect::from_center_size(chk_hit.center(), vec2(20.0, 20.0));
@@ -472,11 +532,7 @@ impl App {
         draw_focus_ring(p, row, 0, resp.has_focus());
 
         if draw_checkbox(ui, p, chk_hit, chk_vis, ui.scope_id().with(("tbl-chk", i)), is_selected) {
-            if is_selected {
-                self.explorer.selected.remove(&entry.name);
-            } else {
-                self.explorer.selected.insert(entry.name.clone());
-            }
+            action.select = Some((entry.name.clone(), !is_selected));
         }
         paint_checkbox(p, chk_vis, is_selected);
 
@@ -519,7 +575,7 @@ impl App {
             return if entry.is_directory { RowAction::Open } else { RowAction::Download };
         }
         if resp.double_clicked() && !entry.is_directory {
-            self.play_click = None;
+            action.clear_play = true;
             return RowAction::Download;
         }
         if resp.clicked() {
@@ -549,6 +605,36 @@ struct TableCols {
 }
 
 /// O que a linha pediu neste quadro.
+/// O que os cliques do explorador pedem, para aplicar depois de desenhar. A grade, a lista, o
+/// contêiner e a barra de rolagem usam o mesmo tipo: são a mesma tela em modos diferentes.
+#[derive(Default)]
+pub(crate) struct ExplorerAction {
+    /// Altura do conteúdo, para a barra de rolagem.
+    content_h: Option<f32>,
+    /// Rolagem já travada no que cabe.
+    scroll: Option<f32>,
+    /// Larguras das colunas da lista, depois do arraste da divisória.
+    table_cols: Option<[f32; 3]>,
+    /// Marcar ou desmarcar um item pelo nome.
+    select: Option<(String, bool)>,
+    /// A seleção passa a ser exatamente esta lista (marcar todos ou desmarcar todos).
+    select_all: Option<Vec<String>>,
+    /// Cancelar o play pendente do primeiro clique: o duplo clique baixa em vez de tocar.
+    clear_play: bool,
+    /// Tocar: (quando, caminho remoto, nome).
+    play: Option<(f64, String, String)>,
+    /// Abrir pasta: (quando, caminho remoto, nome).
+    folder_click: Option<(f64, String, String)>,
+    /// Baixar: (caminho remoto, nome, tamanho).
+    download: Option<(String, String, i64)>,
+    /// Navegar para a pasta.
+    nav: Option<String>,
+    /// Menu de botão direito: (posição, alvo, quando).
+    menu: Option<(Pos2, CtxTarget, f64)>,
+    /// Capítulo a abrir, de dentro do contêiner.
+    open_chapter: Option<String>,
+}
+
 enum RowAction {
     None,
     /// Botão de ação numa pasta: abrir sem registrar o clique no caminho.
