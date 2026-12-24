@@ -90,7 +90,7 @@ impl App {
     pub(crate) fn transfer_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         draw_panel(p, rect, RADIUS_CARD);
         let list_rect = self.transfer_header(ui, p, rect);
-        let jobs = self.jobs.lock().map(|j| j.clone()).unwrap_or_default();
+        let jobs = self.downloads.snapshot();
         if jobs.is_empty() {
             self.transfer_empty(p, list_rect);
             return;
@@ -114,13 +114,12 @@ impl App {
         text(p, pos2(header.left() + 42.0, cy - 10.0), "Transferências", font(title_size, 600), FOREGROUND());
 
         // Fila: pausar/retomar todos os ativos e cancelar todos.
-        let jobs_now = self.jobs.lock().map(|j| j.clone()).unwrap_or_default();
-        let has_active = jobs_now.iter().any(|j| j.started && j.is_active());
-        let any_paused = jobs_now.iter().any(|j| j.started && j.pause.load(std::sync::atomic::Ordering::Relaxed));
+        let has_active = self.downloads.any_active();
+        let any_paused = self.downloads.any_paused();
         let cancel_r = Rect::from_min_size(pos2(header.right() - 44.0, cy - 16.0), vec2(32.0, 32.0));
         let pause_r = Rect::from_min_size(pos2(cancel_r.left() - 36.0, cy - 16.0), vec2(32.0, 32.0));
         let clean_r = Rect::from_min_size(pos2(pause_r.left() - 36.0, cy - 16.0), vec2(32.0, 32.0));
-        let has_done = jobs_now.iter().any(|j| !j.is_active());
+        let has_done = self.downloads.has_done();
         if icon_button(
             ui,
             p,
@@ -133,10 +132,8 @@ impl App {
         )
         .clicked()
         {
-            if let Ok(mut jobs) = self.jobs.lock() {
-                clear_done_jobs(&mut jobs);
-            }
-            self.save_queue();
+            self.downloads.clean_done();
+            self.downloads.save_queue();
         }
         if icon_button(
             ui,
@@ -150,15 +147,7 @@ impl App {
         )
         .clicked()
         {
-            let pause = !any_paused;
-            if let Ok(mut jobs) = self.jobs.lock() {
-                for job in jobs.iter_mut() {
-                    if job.started && !job.cancelled && job.error.is_none() {
-                        job.pause.store(pause, std::sync::atomic::Ordering::Relaxed);
-                        job.reset_speed();
-                    }
-                }
-            }
+            self.downloads.pause_all(!any_paused);
         }
         if icon_button(
             ui,
@@ -167,21 +156,13 @@ impl App {
             ui.scope_id().with("queue-cancel"),
             Icon::X,
             FOREGROUND(),
-            !jobs_now.is_empty(),
+            !self.downloads.is_empty(),
             "Cancelar todas as transferências",
         )
         .clicked()
         {
-            if let Ok(mut jobs) = self.jobs.lock() {
-                for job in jobs.iter_mut() {
-                    if job.started {
-                        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-                    } else {
-                        job.cancelled = true;
-                    }
-                }
-            }
-            self.save_queue();
+            self.downloads.cancel_all();
+            self.downloads.save_queue();
         }
 
         Rect::from_min_max(pos2(rect.left(), header.bottom()), rect.max).shrink(LIST_PAD)
@@ -197,10 +178,10 @@ impl App {
             2.0,
         );
         centered(p, list_rect.center().x, list_rect.center().y + 4.0, "Nenhuma transferência");
-        let hint = match &self.folder_plan {
+        let hint = match &self.downloads.plan {
             Some(name) => format!(
                 "Mapeando «{name}»… {} itens",
-                self.plan_seen.load(std::sync::atomic::Ordering::Relaxed)
+                self.downloads.plan_seen.load(std::sync::atomic::Ordering::Relaxed)
             ),
             None => "Um clique para reproduzir. Dois para baixar.".to_owned(),
         };
@@ -210,23 +191,23 @@ impl App {
         let hint = p.layout_job(job);
         let y = (list_rect.center().y + 28.0).min(list_rect.bottom() - hint.size().y);
         p.galley(pos2(list_rect.center().x, y), hint, MUTED());
-        self.transfer_scroll = 0.0;
+        self.downloads.scroll = 0.0;
     }
 
     /// A fila: rolagem, os cartões visíveis e o que eles pediram no fim do quadro.
     fn transfer_list(&mut self, ui: &mut egui::Ui, p: &egui::Painter, list_rect: Rect, jobs: &[Job]) {
         if ui.rect_contains_pointer(list_rect) {
-            self.transfer_scroll -= ui.input(|i| i.smooth_scroll_delta.y);
+            self.downloads.scroll -= ui.input(|i| i.smooth_scroll_delta.y);
         }
-        self.transfer_scroll =
-            self.transfer_scroll.clamp(0.0, max_scroll(list_total_h(jobs.len()), list_rect.height()));
+        self.downloads.scroll =
+            self.downloads.scroll.clamp(0.0, max_scroll(list_total_h(jobs.len()), list_rect.height()));
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(list_rect));
         let tp = &clipped;
         let mut resume: Option<u64> = None;
         let mut cancelled_now: Vec<u64> = Vec::new();
         for (i, job) in jobs.iter().enumerate() {
-            let card = card_rect(list_rect, i, self.transfer_scroll);
+            let card = card_rect(list_rect, i, self.downloads.scroll);
             if !list_rect.intersects(card) {
                 continue;
             }
@@ -242,14 +223,8 @@ impl App {
             self.start_job(ui.ctx(), id);
         }
         if !cancelled_now.is_empty() {
-            if let Ok(mut jobs) = self.jobs.lock() {
-                for id in cancelled_now {
-                    if let Some(job) = find_job_mut(&mut jobs, id) {
-                        job.cancelled = true;
-                    }
-                }
-            }
-            self.save_queue();
+            self.downloads.mark_cancelled(&cancelled_now);
+            self.downloads.save_queue();
         }
     }
 
@@ -285,12 +260,7 @@ impl App {
         .clicked()
         {
             if job.started {
-                job.pause.store(!paused, std::sync::atomic::Ordering::Relaxed);
-                if let Ok(mut jobs) = self.jobs.lock() {
-                    if let Some(j) = find_job_mut(&mut jobs, job.id) {
-                        j.reset_speed();
-                    }
-                }
+                self.downloads.toggle_pause(job.id, paused);
             } else {
                 action.resume = true;
             }
@@ -310,7 +280,7 @@ impl App {
         .clicked()
         {
             if job.started {
-                job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                self.downloads.cancel_started(job.id);
             } else {
                 action.cancel = true;
             }
