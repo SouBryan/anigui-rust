@@ -1268,47 +1268,7 @@ impl App {
                 path,
                 avatar,
                 discord_name,
-            } => {
-                self.session.value = Some(session);
-                self.explorer.listing = Some(listing);
-                self.explorer.path = path;
-                self.phase = Phase::Ready;
-                self.rx = None;
-                self.session.note = None;
-                self.session.url = None;
-                self.explorer.scroll = 0.0;
-                self.explorer.selected.clear();
-                if let Some(name) = discord_name {
-                    self.session.discord_name = Some(name);
-                }
-                if let Some(bytes) = avatar {
-                    if let Some(tex) = decode_avatar(ctx, &bytes) {
-                        self.session.avatar = Some(tex);
-                    }
-                }
-                if let Some(remote) = self.pending_play.take() {
-                    let title = remote.rsplit('/').next().unwrap_or("Player").to_owned();
-                    self.open_player(ctx, remote, title);
-                }
-                if let Some(path) = self.pending_folder.take() {
-                    self.go(ctx, path);
-                    return;
-                }
-                if let Some(remote) = self.pending_read.take() {
-                    let title = remote.rsplit('/').next().unwrap_or("Mangá").to_owned();
-                    self.open_reader(ctx, remote, title);
-                }
-                if let Some((container, name)) = self.pending_container.take() {
-                    let source = match container.strip_prefix("file:") {
-                        Some(path) => ContainerSource::File(std::path::PathBuf::from(path)),
-                        None => ContainerSource::Remote(container),
-                    };
-                    self.reader_open_inner(ctx, source, name);
-                }
-                if !self.demo && self.catalog.entries.is_none() {
-                    self.catalog.load_catalog(ctx);
-                }
-            }
+            } => self.apply_loaded(ctx, session, listing, path, avatar, discord_name),
             Msg::LoggedOut => {
                 self.session.value = None;
                 self.explorer.listing = None;
@@ -1317,55 +1277,11 @@ impl App {
                 self.phase = Phase::LoggedOut;
                 self.rx = None;
             }
-            // Token recusado. Antes de jogar a sessão fora, confere o cofre: outra thread ou
-            // instância pode já ter renovado o token que falhou aqui. O cofre fica como está mesmo
-            // quando não dá para resgatar: apagar aqui transformava um 403 passageiro (host
-            // bloqueando, conta fora do ar) em login obrigatório.
-            Msg::SessionExpired(e) => {
-                self.rx = None;
-                if !self.adopt_fresher(ctx) {
-                    self.session.value = None;
-                    self.explorer.listing = None;
-                    self.session.note = Some(e);
-                    self.session.url = None;
-                    self.phase = Phase::LoggedOut;
-                }
-            }
-            Msg::Failed(e) => {
-                self.session.url = None;
-                self.rx = None;
-                // Mesmo caso do Token recusado: o 401 pode ser de um token que o cofre já trocou.
-                let vencida = e.contains("HTTP 401");
-                if vencida && self.adopt_fresher(ctx) {
-                    return;
-                }
-                if vencida {
-                    self.session.value = None;
-                    self.explorer.listing = None;
-                    self.phase = Phase::LoggedOut;
-                } else {
-                    self.phase = Phase::Error(e);
-                }
-            }
+            Msg::SessionExpired(e) => self.apply_session_expired(ctx, e),
+            Msg::Failed(e) => self.apply_failed(ctx, e),
             // Chega por `session_rx`, tratado em `poll_session`.
             Msg::Refreshed(_) => {}
-            Msg::Searched(result) => {
-                self.catalog.search_loading = false;
-                match result {
-                    // Resultado do servidor: guarda cru; a tela separa exatos e aproximados.
-                    Ok(s) if !s.results.is_empty() => {
-                        self.catalog.search = Some(s);
-                        self.catalog.hits.clear();
-                    }
-                    // Vazio ou fora do ar: o catálogo local cobre a consulta.
-                    _ => {
-                        self.catalog.hits = self.catalog.search_hits_now();
-                        self.catalog.search =
-                            Some(SearchResponse { query: self.catalog.query.clone(), results: Vec::new() });
-                    }
-                }
-                self.rx = None;
-            }
+            Msg::Searched(result) => self.apply_searched(result),
             Msg::CatalogProgress(done, total) => self.catalog.progress = Some((done, total)),
             Msg::CatalogReady(entries) => {
                 self.catalog.entries = Some(entries);
@@ -1393,6 +1309,120 @@ impl App {
         }
         ctx.request_repaint();
     }
+
+    /// Login concluído: adota a sessão, retoma o que o clique pediu antes dele e, por último, busca o
+    /// catálogo se ainda não tem nenhum.
+    fn apply_loaded(
+        &mut self,
+        ctx: &egui::Context,
+        session: Value,
+        listing: DirectoryListing,
+        path: String,
+        avatar: Option<Vec<u8>>,
+        discord_name: Option<String>,
+    ) {
+        self.session.value = Some(session);
+        self.explorer.listing = Some(listing);
+        self.explorer.path = path;
+        self.phase = Phase::Ready;
+        self.rx = None;
+        self.session.note = None;
+        self.session.url = None;
+        self.explorer.scroll = 0.0;
+        self.explorer.selected.clear();
+        if let Some(name) = discord_name {
+            self.session.discord_name = Some(name);
+        }
+        if let Some(bytes) = avatar {
+            if let Some(tex) = decode_avatar(ctx, &bytes) {
+                self.session.avatar = Some(tex);
+            }
+        }
+        if self.resume_pending(ctx) {
+            return;
+        }
+        if !self.demo && self.catalog.entries.is_none() {
+            self.catalog.load_catalog(ctx);
+        }
+    }
+
+    /// O que o clique pediu antes do login: player, pasta, leitor ou capítulo de contêiner. Devolve
+    /// true quando entrou numa pasta, que é o único caso que encerra o tratamento do login.
+    fn resume_pending(&mut self, ctx: &egui::Context) -> bool {
+        if let Some(remote) = self.pending_play.take() {
+            let title = remote.rsplit('/').next().unwrap_or("Player").to_owned();
+            self.open_player(ctx, remote, title);
+        }
+        if let Some(path) = self.pending_folder.take() {
+            self.go(ctx, path);
+            return true;
+        }
+        if let Some(remote) = self.pending_read.take() {
+            let title = remote.rsplit('/').next().unwrap_or("Mangá").to_owned();
+            self.open_reader(ctx, remote, title);
+        }
+        if let Some((container, name)) = self.pending_container.take() {
+            let source = match container.strip_prefix("file:") {
+                Some(path) => ContainerSource::File(std::path::PathBuf::from(path)),
+                None => ContainerSource::Remote(container),
+            };
+            self.reader_open_inner(ctx, source, name);
+        }
+        false
+    }
+
+    /// Token recusado. Antes de jogar a sessão fora, confere o cofre: outra thread ou instância pode
+    /// já ter renovado o token que falhou aqui. O cofre fica como está mesmo quando não dá para
+    /// resgatar: apagar aqui transformava um 403 passageiro (host bloqueando, conta fora do ar) em
+    /// login obrigatório.
+    fn apply_session_expired(&mut self, ctx: &egui::Context, e: String) {
+        self.rx = None;
+        if !self.adopt_fresher(ctx) {
+            self.session.value = None;
+            self.explorer.listing = None;
+            self.session.note = Some(e);
+            self.session.url = None;
+            self.phase = Phase::LoggedOut;
+        }
+    }
+
+    /// Falha de carregamento qualquer. No 401 vale a mesma conferência do token recusado: pode ser
+    /// um token que o cofre já trocou.
+    fn apply_failed(&mut self, ctx: &egui::Context, e: String) {
+        self.session.url = None;
+        self.rx = None;
+        let vencida = e.contains("HTTP 401");
+        if vencida && self.adopt_fresher(ctx) {
+            return;
+        }
+        if vencida {
+            self.session.value = None;
+            self.explorer.listing = None;
+            self.phase = Phase::LoggedOut;
+        } else {
+            self.phase = Phase::Error(e);
+        }
+    }
+
+    /// Resultado da busca: o do servidor manda; vazio ou fora do ar, o catálogo local cobre.
+    fn apply_searched(&mut self, result: Result<SearchResponse, String>) {
+        self.catalog.search_loading = false;
+        match result {
+            // Resultado do servidor: guarda cru; a tela separa exatos e aproximados.
+            Ok(s) if !s.results.is_empty() => {
+                self.catalog.search = Some(s);
+                self.catalog.hits.clear();
+            }
+            // Vazio ou fora do ar: o catálogo local cobre a consulta.
+            _ => {
+                self.catalog.hits = self.catalog.search_hits_now();
+                self.catalog.search =
+                    Some(SearchResponse { query: self.catalog.query.clone(), results: Vec::new() });
+            }
+        }
+        self.rx = None;
+    }
+
 
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_reader(ctx);
