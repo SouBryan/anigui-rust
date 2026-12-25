@@ -76,7 +76,7 @@ impl App {
         let (tree_rect, pl_rect, fav_rect) = sidebar_section_rects(rect, &heights);
         let tree_clip = p.with_clip_rect(p.clip_rect().intersect(tree_rect));
         let tp = &tree_clip;
-        text(tp, pos2(tree_rect.left() + 14.0, tree_rect.top() + 12.0 - tree_offset), "DIRETÓRIOS", font(11.0, 600), MUTED());
+        text(tp, pos2(tree_rect.left() + SIDEBAR_SECTION_PAD, tree_rect.top() + SIDEBAR_SECTION_TOP - tree_offset), "DIRETÓRIOS", font(11.0, 600), MUTED());
 
         let mut action = self.sidebar_tree(ui, tp, tree_rect, tree_offset, &nodes);
         action.merge(self.sidebar_playlists(ui, p, pl_rect, visible));
@@ -100,13 +100,16 @@ impl App {
         let mut action = SidebarAction::default();
 
         for (i, node) in nodes.iter().enumerate() {
-            let y = tree_rect.top() + 34.0 + i as f32 * 34.0 - tree_offset;
-            let row = Rect::from_min_size(pos2(tree_rect.left() + 8.0, y), vec2(tree_rect.width() - 16.0, 32.0));
+            let y = tree_rect.top() + SIDEBAR_ROW_H + i as f32 * SIDEBAR_ROW_H - tree_offset;
+            let row = Rect::from_min_size(
+                pos2(tree_rect.left() + SIDEBAR_ROW_INSET, y),
+                vec2(tree_rect.width() - SIDEBAR_ROW_INSET * 2.0, SIDEBAR_ROW_BOX_H),
+            );
             if !tp.clip_rect().intersects(row) {
                 continue;
             }
-            let indent = (node.level as f32 * 14.0).min(70.0);
-            let star_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
+            let indent = (node.level as f32 * SIDEBAR_INDENT).min(SIDEBAR_INDENT * 5.0);
+            let star_rect = Rect::from_min_size(pos2(row.right() - SIDEBAR_HIT, row.top() + 2.0), vec2(SIDEBAR_HIT, SIDEBAR_HIT));
             let item_hit = Rect::from_min_max(row.min, pos2(star_rect.left() - 2.0, row.bottom()));
 
             let resp = ui.interact(item_hit.intersect(tp.clip_rect()), ui.scope_id().with(("tree", i)), Sense::click());
@@ -126,7 +129,7 @@ impl App {
 
             icons::draw(
                 tp,
-                Rect::from_min_size(pos2(row.left() + 8.0 + indent, row.center().y - 8.0), vec2(16.0, 16.0)),
+                Rect::from_min_size(pos2(row.left() + SIDEBAR_ROW_INSET + indent, row.center().y - 8.0), vec2(16.0, 16.0)),
                 icon,
                 icon_color,
                 2.0,
@@ -148,7 +151,7 @@ impl App {
                 if is_fav || hovered || star_resp.hovered() {
                     icons::draw(
                         tp,
-                        Rect::from_center_size(star_rect.center(), vec2(14.0, 14.0)),
+                        Rect::from_center_size(star_rect.center(), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
                         Icon::Star,
                         if is_fav { WARNING() } else if star_resp.hovered() { FOREGROUND() } else { MUTED() },
                         2.0,
@@ -172,12 +175,12 @@ impl App {
         let mut action = SidebarAction::default();
         // Playlists: criar no "+", abrir no clique.
         p.hline(pl_rect.left()..=pl_rect.right(), pl_rect.top(), Stroke::new(1.0, BORDER_HALF()));
-        text(p, pos2(pl_rect.left() + 14.0, pl_rect.top() + 12.0), "PLAYLISTS", font(11.0, 600), MUTED());
-        let plus = Rect::from_min_size(pos2(pl_rect.right() - 36.0, pl_rect.top() + 5.0), vec2(28.0, 28.0));
+        text(p, pos2(pl_rect.left() + SIDEBAR_SECTION_PAD, pl_rect.top() + SIDEBAR_SECTION_TOP), "PLAYLISTS", font(11.0, 600), MUTED());
+        let plus = Rect::from_min_size(pos2(pl_rect.right() - 36.0, pl_rect.top() + 5.0), vec2(SIDEBAR_HIT, SIDEBAR_HIT));
         let plus_resp = ui.interact(plus.intersect(visible), ui.scope_id().with("pl-new"), Sense::click()).on_hover_text("Nova playlist");
         icons::draw(
             p,
-            Rect::from_center_size(plus.center(), vec2(14.0, 14.0)),
+            Rect::from_center_size(plus.center(), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
             Icon::Plus,
             if plus_resp.hovered() { PRIMARY() } else { MUTED() },
             2.0,
@@ -189,7 +192,7 @@ impl App {
         if self.playlists.store.playlists.is_empty() {
             text(
                 p,
-                pos2(pl_rect.left() + 14.0, pl_rect.top() + 48.0),
+                pos2(pl_rect.left() + SIDEBAR_SECTION_PAD, pl_rect.top() + 48.0),
                 "Nenhuma playlist ainda",
                 font(12.0, 400),
                 MUTED(),
@@ -199,13 +202,13 @@ impl App {
             let mut remove = None;
             for (i, pl) in self.playlists.store.playlists.iter().enumerate() {
                 let row = Rect::from_min_size(
-                    pos2(pl_rect.left() + 8.0, pl_rect.top() + 38.0 + i as f32 * 34.0),
-                    vec2(pl_rect.width() - 16.0, 32.0),
+                    pos2(pl_rect.left() + SIDEBAR_ROW_INSET, pl_rect.top() + SIDEBAR_HEADER_H + i as f32 * SIDEBAR_ROW_H),
+                    vec2(pl_rect.width() - SIDEBAR_ROW_INSET * 2.0, SIDEBAR_ROW_BOX_H),
                 );
                 if !visible.intersects(row) {
                     continue;
                 }
-                let del_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
+                let del_rect = Rect::from_min_size(pos2(row.right() - SIDEBAR_HIT, row.top() + 2.0), vec2(SIDEBAR_HIT, SIDEBAR_HIT));
                 let hit = Rect::from_min_max(row.min, pos2(del_rect.left() - 2.0, row.bottom()));
                 let resp = ui.interact(hit.intersect(visible), ui.scope_id().with(("pl-item", i)), Sense::click());
                 let active = self.playlists.active == Some(pl.id);
@@ -222,7 +225,7 @@ impl App {
                 }
                 icons::draw(
                     p,
-                    Rect::from_center_size(pos2(row.left() + 17.0, row.center().y), vec2(14.0, 14.0)),
+                    Rect::from_center_size(pos2(row.left() + 17.0, row.center().y), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
                     Icon::List,
                     if active { PRIMARY() } else { MUTED() },
                     2.0,
@@ -241,7 +244,7 @@ impl App {
                 if resp.hovered() || del_resp.hovered() {
                     icons::draw(
                         p,
-                        Rect::from_center_size(del_rect.center(), vec2(12.0, 12.0)),
+                        Rect::from_center_size(del_rect.center(), vec2(SIDEBAR_ICON_SM, SIDEBAR_ICON_SM)),
                         Icon::X,
                         if del_resp.hovered() { DESTRUCTIVE() } else { MUTED() },
                         2.0,
@@ -279,7 +282,7 @@ impl App {
         }
         icons::draw(
             p,
-            Rect::from_min_size(pos2(fav_hdr.left() + 14.0, fav_hdr.center().y - 7.0), vec2(14.0, 14.0)),
+            Rect::from_min_size(pos2(fav_hdr.left() + 14.0, fav_hdr.center().y - 7.0), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
             Icon::Star,
             WARNING(),
             2.0,
@@ -287,7 +290,7 @@ impl App {
         text(p, pos2(fav_hdr.left() + 34.0, fav_hdr.center().y - 8.0), "Favoritos", font(13.0, 600), FOREGROUND());
         icons::draw(
             p,
-            Rect::from_min_size(pos2(fav_hdr.right() - 26.0, fav_hdr.center().y - 7.0), vec2(14.0, 14.0)),
+            Rect::from_min_size(pos2(fav_hdr.right() - 26.0, fav_hdr.center().y - 7.0), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
             if self.favorites_open { Icon::ChevronDown } else { Icon::ChevronRight },
             MUTED(),
             2.0,
@@ -300,7 +303,7 @@ impl App {
             if self.favorites.is_empty() {
                 text(
                     p,
-                    pos2(fav_rect.left() + 14.0, fav_hdr.bottom() + 10.0),
+                    pos2(fav_rect.left() + SIDEBAR_SECTION_PAD, fav_hdr.bottom() + 10.0),
                     "Nenhum favorito ainda",
                     font(12.0, 400),
                     MUTED(),
@@ -308,13 +311,13 @@ impl App {
             } else {
                 for (i, fav) in self.favorites.iter().enumerate() {
                     let row = Rect::from_min_size(
-                        pos2(fav_rect.left() + 8.0, fav_hdr.bottom() + 4.0 + i as f32 * 34.0),
-                        vec2(fav_rect.width() - 16.0, 32.0),
+                        pos2(fav_rect.left() + SIDEBAR_ROW_INSET, fav_hdr.bottom() + 4.0 + i as f32 * SIDEBAR_ROW_H),
+                        vec2(fav_rect.width() - SIDEBAR_ROW_INSET * 2.0, SIDEBAR_ROW_BOX_H),
                     );
                     if !visible.intersects(row) {
                         continue;
                     }
-                    let rm_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
+                    let rm_rect = Rect::from_min_size(pos2(row.right() - SIDEBAR_HIT, row.top() + 2.0), vec2(SIDEBAR_HIT, SIDEBAR_HIT));
                     let hit = Rect::from_min_max(row.min, pos2(rm_rect.left() - 2.0, row.bottom()));
                     let resp = ui.interact(hit.intersect(visible), ui.scope_id().with(("fav-item", i)), Sense::click());
                     let active = fav == &self.explorer.path;
@@ -325,7 +328,7 @@ impl App {
                     }
                     icons::draw(
                         p,
-                        Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 7.0), vec2(14.0, 14.0)),
+                        Rect::from_min_size(pos2(row.left() + SIDEBAR_ROW_INSET, row.center().y - 7.0), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
                         Icon::Folder,
                         if active { PRIMARY() } else { MUTED() },
                         2.0,
@@ -344,7 +347,7 @@ impl App {
                     if resp.hovered() || rm_resp.hovered() {
                         icons::draw(
                             p,
-                            Rect::from_center_size(rm_rect.center(), vec2(12.0, 12.0)),
+                            Rect::from_center_size(rm_rect.center(), vec2(SIDEBAR_ICON_SM, SIDEBAR_ICON_SM)),
                             Icon::X,
                             if rm_resp.hovered() { DESTRUCTIVE() } else { MUTED() },
                             2.0,
@@ -363,8 +366,25 @@ impl App {
     }
 }
 
-/// Altura de cada linha das três listas da barra lateral.
+/// Passo entre linhas das três listas da barra lateral. A caixa clicável dentro do passo é
+/// um pouco menor: SIDEBAR_ROW_BOX_H.
 const SIDEBAR_ROW_H: f32 = 34.0;
+/// Altura da caixa clicável da linha, dentro do passo de 34 px.
+const SIDEBAR_ROW_BOX_H: f32 = 32.0;
+/// Recuo lateral das linhas, dos dois lados.
+const SIDEBAR_ROW_INSET: f32 = 8.0;
+/// Lado da alça de clique dos botões da ponta da linha: estrela, X e o "+".
+const SIDEBAR_HIT: f32 = 28.0;
+/// Recuo do título de uma seção fixa e dos seus avisos de lista vazia.
+const SIDEBAR_SECTION_PAD: f32 = 14.0;
+/// Distância do topo da seção até o título dela.
+const SIDEBAR_SECTION_TOP: f32 = 12.0;
+/// Lado do ícone das linhas e dos botões da ponta.
+const SIDEBAR_ICON: f32 = 14.0;
+/// Lado do X de excluir, um pouco menor que o ícone da linha.
+const SIDEBAR_ICON_SM: f32 = 12.0;
+/// Recuo de um nível da árvore de diretórios; o total para em cinco níveis.
+const SIDEBAR_INDENT: f32 = 14.0;
 /// Altura do cabeçalho de uma seção fixa (PLAYLISTS, Favoritos).
 const SIDEBAR_HEADER_H: f32 = 38.0;
 /// Espaço entre o título DIRETÓRIOS e a primeira linha da árvore.
