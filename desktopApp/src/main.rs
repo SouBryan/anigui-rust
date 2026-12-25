@@ -2657,6 +2657,7 @@ impl App {
         }
     }
 
+    /// Barra de baixo do explorador: a contagem do que está aberto e as ações em lote.
     fn explorer_footer(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         p.rect_filled(rect, CornerRadius { nw: 0, ne: 0, sw: RADIUS_CARD, se: RADIUS_CARD }, SECONDARY_HALF());
         p.hline(rect.left()..=rect.right(), rect.top(), Stroke::new(1.0, BORDER_HALF()));
@@ -2681,19 +2682,8 @@ impl App {
             return;
         }
 
-        let (folders, files, bytes) = self.explorer.counts();
         let stacked = rect.height() > 44.0;
-        let cy = rect.top() + 22.0;
-        let mut x = rect.left() + 14.0;
-
-        x += draw_badge(p, pos2(x, cy - 15.0), &folders.to_string(), "pastas", Icon::Folder) + 8.0;
-        x += draw_badge(p, pos2(x, cy - 15.0), &files.to_string(), "arquivos", Icon::File) + 12.0;
-        if bytes > 0 {
-            let bw = text_width_p(p, &format_size(bytes), font(12.0, 500));
-            text(p, pos2(x, cy - 8.0), &format_size(bytes), font(12.0, 500), MUTED());
-            x += bw + 12.0;
-        }
-
+        let mut x = self.footer_counts(p, rect, rect.top() + 22.0);
         if stacked {
             x = rect.left() + 14.0;
         }
@@ -2705,6 +2695,27 @@ impl App {
             x += draw_badge(p, pos2(x, cy - 15.0), &format!("{have}/{want}"), "volumes", Icon::Info) + 12.0;
         }
 
+        self.footer_folder_buttons(ui, p, x, cy);
+        self.footer_selection(ui, p, rect, cy, stacked);
+    }
+
+    /// Contagem da pasta aberta: pastas, arquivos e o tamanho somado. Devolve o x livre à direita.
+    fn footer_counts(&self, p: &egui::Painter, rect: Rect, cy: f32) -> f32 {
+        let (folders, files, bytes) = self.explorer.counts();
+        let mut x = rect.left() + 14.0;
+
+        x += draw_badge(p, pos2(x, cy - 15.0), &folders.to_string(), "pastas", Icon::Folder) + 8.0;
+        x += draw_badge(p, pos2(x, cy - 15.0), &files.to_string(), "arquivos", Icon::File) + 12.0;
+        if bytes > 0 {
+            let bw = text_width_p(p, &format_size(bytes), font(12.0, 500));
+            text(p, pos2(x, cy - 8.0), &format_size(bytes), font(12.0, 500), MUTED());
+            x += bw + 12.0;
+        }
+        x
+    }
+
+    /// Os dois botões da pasta aberta: mandar a pasta inteira para a playlist ou streamar em sequência.
+    fn footer_folder_buttons(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32) {
         // Pasta inteira para a playlist ou streaming direto em sequência.
         let folder_items = self.explorer.folder_items();
         let folder_btn = Rect::from_min_size(pos2(x, cy - 16.0), vec2(150.0, 32.0));
@@ -2740,7 +2751,10 @@ impl App {
                 self.play_queue_current(ui.ctx());
             }
         }
+    }
 
+    /// Ações dos itens marcados, à direita: baixar em lote, adicionar à playlist e limpar a seleção.
+    fn footer_selection(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, cy: f32, stacked: bool) {
         // Ações de seleção à direita (download em lote ainda não existe no núcleo: botão desabilitado).
         let sel_count = self.explorer.selected.len();
         let mut rx = rect.right() - 14.0;
