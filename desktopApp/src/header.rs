@@ -92,7 +92,7 @@ impl App {
         let neon = is_twice_dark();
         let stacked = rect.height() > HEADER_STACKED_H;
         let linha_marca = rect.top() + 30.0;
-        let x = self.header_brand(p, rect.left() + 16.0, linha_marca, neon);
+        let x = self.header_brand(p, rect.left() + HEADER_PAD, linha_marca, neon);
 
         // Navegação na mesma linha da marca, ou empilhada embaixo quando a janela é baixa.
         let (x, linha_nav) = if stacked {
@@ -103,7 +103,7 @@ impl App {
         };
         let x = self.header_nav(ui, p, x, linha_nav, &mut action);
 
-        let rx = self.header_profile(ui, p, rect.right() - 16.0, linha_marca, &mut action);
+        let rx = self.header_profile(ui, p, rect.right() - HEADER_PAD, linha_marca, &mut action);
         let rx = if self.playlists.active.is_none() {
             self.header_modes(ui, p, rx, linha_marca, neon, &mut action)
         } else {
@@ -111,7 +111,7 @@ impl App {
         };
 
         // Empilhado, a busca usa a linha de baixo inteira.
-        let rx = if stacked { rect.right() - 16.0 } else { rx };
+        let rx = if stacked { rect.right() - HEADER_PAD } else { rx };
         let busca_rect = self.header_search(ui, p, x, rx, linha_nav, neon, &mut action);
         self.header_crumbs(ui, p, x, busca_rect, linha_nav, rect, &mut action);
         (action, Some(busca_rect))
@@ -139,10 +139,10 @@ impl App {
             text(p, pos2(tag_r.left() + 8.0, tag_r.center().y - 6.5), "galeria", font(11.0, 700), INK);
             x += tag_w + 12.0;
         } else {
-            let logo = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+            let logo = Rect::from_min_size(pos2(x, cy - HEADER_CTRL_H / 2.0), vec2(HEADER_CTRL_H, HEADER_CTRL_H));
             gradient_rect(p, logo, 10, PRIMARY(), PRIMARY_70());
             icons::draw(p, Rect::from_center_size(logo.center(), vec2(18.0, 18.0)), Icon::Cloud, WHITE(), 2.0);
-            x += 32.0 + 10.0;
+            x += HEADER_CTRL_H + 10.0;
             x += text(p, pos2(x, cy - 10.0), "Ani", font(18.0, 700), FOREGROUND());
             x += text(p, pos2(x, cy - 10.0), "GUI", font(18.0, 700), PRIMARY());
             x += 14.0;
@@ -161,25 +161,25 @@ impl App {
         let can_fwd = self.explorer.history.can_forward();
         let can_up = !self.explorer.path.is_empty();
 
-        let back_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+        let back_r = Rect::from_min_size(pos2(x, cy - HEADER_CTRL_H / 2.0), vec2(HEADER_CTRL_H, HEADER_CTRL_H));
         if icon_button(ui, p, back_r, ui.scope_id().with("nav-back"), Icon::ArrowLeft, FOREGROUND(), can_back, "Voltar").clicked() {
             action.back = true;
         }
-        x += 36.0;
+        x += NAV_STEP;
 
-        let fwd_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+        let fwd_r = Rect::from_min_size(pos2(x, cy - HEADER_CTRL_H / 2.0), vec2(HEADER_CTRL_H, HEADER_CTRL_H));
         if icon_button(ui, p, fwd_r, ui.scope_id().with("nav-fwd"), Icon::ArrowRight, FOREGROUND(), can_fwd, "Avançar").clicked() {
             action.forward = true;
         }
-        x += 36.0;
+        x += NAV_STEP;
 
-        let up_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+        let up_r = Rect::from_min_size(pos2(x, cy - HEADER_CTRL_H / 2.0), vec2(HEADER_CTRL_H, HEADER_CTRL_H));
         if icon_button(ui, p, up_r, ui.scope_id().with("nav-up"), Icon::ArrowUp, FOREGROUND(), can_up, "Subir um nível").clicked() {
             action.up = true;
         }
-        x += 36.0;
+        x += NAV_STEP;
 
-        let ref_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+        let ref_r = Rect::from_min_size(pos2(x, cy - HEADER_CTRL_H / 2.0), vec2(HEADER_CTRL_H, HEADER_CTRL_H));
         if icon_button(ui, p, ref_r, ui.scope_id().with("nav-refresh"), Icon::RefreshCw, FOREGROUND(), !self.demo && self.session.value.is_some(), "Atualizar").clicked() {
             action.refresh = true;
         }
@@ -203,7 +203,7 @@ impl App {
             let short = truncate_w(p, &name, font(12.0, 500), PROFILE_NAME_W);
             let pill_w = profile_pill_width(text_width_p(p, &short, font(12.0, 500)));
             rx -= pill_w;
-            let pill = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(pill_w, 32.0));
+            let pill = Rect::from_min_size(pos2(rx, cy - HEADER_CTRL_H / 2.0), vec2(pill_w, HEADER_CTRL_H));
             let resp = ui
                 .interact(pill, ui.scope_id().with("profile"), Sense::click())
                 .on_hover_text("Conta: configurações, sobre e sair");
@@ -231,7 +231,7 @@ impl App {
             action.clear_profile = true;
         }
 
-        rx -= 12.0;
+        rx -= HEADER_GAP;
 
 
         rx
@@ -243,7 +243,7 @@ impl App {
         let mut rx = rx;
             // Mangás: catálogo de mangá, servido pela API própria.
             rx -= 84.0;
-            let mag_btn = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(80.0, 32.0));
+            let mag_btn = Rect::from_min_size(pos2(rx, cy - HEADER_CTRL_H / 2.0), vec2(80.0, HEADER_CTRL_H));
             let mag_resp = ui
                 .interact(mag_btn, ui.scope_id().with("btn-mangas"), Sense::click())
                 .on_hover_text("Catálogo de mangá");
@@ -270,7 +270,7 @@ impl App {
 
             // Catálogo: troca a navegação por pastas pela visão de catálogo.
             rx -= 96.0;
-            let cat_btn = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(92.0, 32.0));
+            let cat_btn = Rect::from_min_size(pos2(rx, cy - HEADER_CTRL_H / 2.0), vec2(92.0, HEADER_CTRL_H));
             let cat_resp = ui
                 .interact(cat_btn, ui.scope_id().with("btn-catalog"), Sense::click())
                 .on_hover_text("Modo catálogo");
@@ -293,7 +293,7 @@ impl App {
             if cat_resp.clicked() {
                 action.toggle_catalog = true;
             }
-            rx -= 12.0;
+            rx -= HEADER_GAP;
 
             // Toggle grade / lista (32x32 dentro de container 76x40).
             rx -= 76.0;
@@ -342,7 +342,7 @@ impl App {
                     2.0,
                 );
             }
-            rx -= 12.0;
+            rx -= HEADER_GAP;
 
         rx
     }
@@ -363,7 +363,7 @@ impl App {
         // Busca compacta.
         let search_w = search_width(x, rx);
         rx -= search_w;
-        let search_rect = Rect::from_min_size(pos2(rx, cy - 18.0), vec2(search_w, 36.0));
+        let search_rect = Rect::from_min_size(pos2(rx, cy - SEARCH_H / 2.0), vec2(search_w, SEARCH_H));
         let twice_s = theme::is_twice();
         let s_rad = if twice_s { 18 } else { RADIUS_CONTROL };
         if neon {
@@ -439,7 +439,7 @@ impl App {
             let in_playlist = self.playlists.active.is_some();
             let root_label = if in_playlist { "Playlists" } else { "Acervo" };
             let root_w = text_width_p(cp, root_label, font(14.0, 500));
-            let root_hit = Rect::from_min_size(pos2(x, cy - 16.0), vec2(root_w + 12.0, 32.0));
+            let root_hit = Rect::from_min_size(pos2(x, cy - HEADER_CTRL_H / 2.0), vec2(root_w + 12.0, HEADER_CTRL_H));
             let root_resp = ui.interact(root_hit.intersect(cp.clip_rect()), ui.scope_id().with("crumb-root"), Sense::click());
             let root_color = if !in_playlist && self.explorer.path.is_empty() {
                 FOREGROUND()
@@ -474,7 +474,7 @@ impl App {
                 let sep_w = text(cp, pos2(cx, cy - 9.0), "/", font(14.0, 400), BORDER());
                 cx += sep_w + 6.0;
                 let tw = text_width_p(cp, &crumb.label, font(14.0, 500));
-                let hit = Rect::from_min_size(pos2(cx, cy - 16.0), vec2(tw + 8.0, 32.0));
+                let hit = Rect::from_min_size(pos2(cx, cy - HEADER_CTRL_H / 2.0), vec2(tw + 8.0, HEADER_CTRL_H));
                 // O texto é recortado no crumb_max_x, mas o retângulo de clique não: sem este
                 // intersect o último segmento come o clique da caixa de busca ao lado.
                 let hit = hit.intersect(cp.clip_rect());
@@ -553,15 +553,15 @@ impl App {
             return action;
         }
 
-        let panel = Rect::from_min_size(pos2(px, py), vec2(pw, 16.0 + rows.len() as f32 * 44.0));
+        let panel = Rect::from_min_size(pos2(px, py), vec2(pw, SUGGEST_INSET * 2.0 + rows.len() as f32 * SUGGEST_ROW_H));
         p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
         p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
         p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
         let mut navigate = None;
         for (i, (name, path, kind)) in rows.iter().enumerate() {
             let row = Rect::from_min_size(
-                pos2(panel.left() + 8.0, panel.top() + 8.0 + i as f32 * 44.0),
-                vec2(panel.width() - 16.0, 40.0),
+                pos2(panel.left() + SUGGEST_INSET, panel.top() + SUGGEST_INSET + i as f32 * SUGGEST_ROW_H),
+                vec2(panel.width() - SUGGEST_INSET * 2.0, SUGGEST_ROW_BOX_H),
             );
             let resp = ui.interact(row, ui.scope_id().with(("sr", i)), Sense::click());
             if resp.hovered() {
@@ -583,6 +583,22 @@ impl App {
 
 }
 
+/// Margem lateral do cabeçalho: a esquerda da marca e a direita dos botões.
+const HEADER_PAD: f32 = 16.0;
+/// Altura dos controles da linha do cabeçalho: botões, logo, abas, chip do perfil e os alvos
+/// do breadcrumb. Todos centrados na linha, por isto a metade aparece nos desenhos.
+const HEADER_CTRL_H: f32 = 32.0;
+/// Passo entre os botões de navegação: 32 de botão e 4 de respiro.
+const NAV_STEP: f32 = 36.0;
+/// Altura da caixa de busca.
+const SEARCH_H: f32 = 36.0;
+/// Espaço entre os grupos da direita do cabeçalho: perfil, abas, toggle de visão e busca.
+const HEADER_GAP: f32 = 12.0;
+/// Passo entre as sugestões da busca, e a altura da caixa clicável dentro dele.
+const SUGGEST_ROW_H: f32 = 44.0;
+const SUGGEST_ROW_BOX_H: f32 = 40.0;
+/// Respiro lateral das sugestões e o recuo do primeiro item no painel.
+const SUGGEST_INSET: f32 = 8.0;
 /// Altura a partir da qual o cabeçalho empilha a navegação embaixo da marca em vez de dividir a
 /// mesma linha.
 const HEADER_STACKED_H: f32 = 60.0;
