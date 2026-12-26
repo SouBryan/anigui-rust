@@ -2135,7 +2135,7 @@ impl App {
             let msg = (|| -> Result<ReaderMsg, String> {
                 std::fs::create_dir_all(reader_cache_dir())
                     .map_err(|e| format!("pasta do leitor: {e}"))?;
-                let (_, client) = session_client(session)?;
+                let (session, client) = session_client(session)?;
                 // Zip: o diretório central remoto dá a lista e o `Range` dá a página pedida, sem
                 // baixar o capítulo inteiro. Com o arquivo já no cache, o caminho local sai mais
                 // barato que alguns blocos de rede.
@@ -2150,7 +2150,7 @@ impl App {
                                 pages,
                                 index,
                                 image,
-                                source: ReaderSource::Remote { client, remote, len },
+                                source: ReaderSource::Remote { client, session, remote, len },
                             })
                         }
                         // Servidor sem `Range`, zip estranho ou rede fora: baixar e abrir como antes.
@@ -2491,6 +2491,9 @@ impl App {
         }
         reader.index = index;
         reader.pan = egui::Vec2::ZERO;
+        // Página que falhou (rede caiu, token venceu) volta a ser pedida quando o leitor passa por
+        // ela de novo: sem isto ela ficaria "carregando" para sempre nesta sessão.
+        reader.failed.remove(&index);
         if reader.mode.is_webtoon() {
             // Sem virada: a página vem do cache e a rolagem pula para ela.
             reader.webtoon_anchor = Some(index);
@@ -3671,17 +3674,29 @@ impl std::io::Seek for RemoteZip<'_> {
 #[derive(Clone)]
 enum ReaderSource {
     File,
-    Remote { client: anitsu::Client, remote: String, len: u64 },
+    /// Zip remoto: cliente da sessão, caminho, tamanho e a sessão, que serve para refazer o cliente
+    /// quando o token vence no meio do capítulo.
+    Remote { client: anitsu::Client, session: Value, remote: String, len: u64 },
 }
 
-/// Bytes de uma página, da fonte que o capítulo usa. A página remota custa o trecho dela, não o
-/// arquivo.
+/// Bytes de uma página, da fonte que o capítulo usa. A página remota custa o trecho dela; como cada
+/// leitura abre o zip do zero, ela custa também o bloco onde fica o diretório central (medido: dois
+/// blocos de 256 KB por página, um no fim e um no membro).
 fn read_page(source: &ReaderSource, file: &std::path::Path, name: &str) -> Result<Vec<u8>, String> {
     match source {
         ReaderSource::File => chapter::page(file, name),
-        ReaderSource::Remote { client, remote, len } => {
+        ReaderSource::Remote { client, session, remote, len } => {
             let mut zip = RemoteZip::with_len(client, remote.clone(), *len);
-            chapter::page_from(&mut zip, name)
+            match chapter::page_from(&mut zip, name) {
+                // O token vale uma hora: aberto o capítulo, ele pode vencer antes da última página.
+                // Aqui o cliente é refeito pela sessão (que se renova se precisar) e a página é
+                // pedida de novo; sem isto ela ficaria quebrada até reabrir o capítulo.
+                Err(e) if e.contains("HTTP 401") => {
+                    let (_, novo) = session_client(session.clone()).map_err(|e| e.to_string())?;
+                    chapter::page_from(&mut RemoteZip::with_len(&novo, remote.clone(), *len), name)
+                }
+                outro => outro,
+            }
         }
     }
 }
@@ -5800,7 +5815,8 @@ mod tests {
         assert_eq!(len as usize, total);
 
         // A virada usa a mesma fonte: a página vem do zip remoto, não de um arquivo em disco.
-        let source = ReaderSource::Remote { client, remote: "Mangás/x/Cap 01.cbz".to_owned(), len };
+        let source =
+            ReaderSource::Remote { client, session: Value::Null, remote: "Mangás/x/Cap 01.cbz".to_owned(), len };
         let bytes = read_page(&source, std::path::Path::new("nao-existe.cbz"), "6.png").unwrap();
         assert_eq!(bytes, page_png(6), "a página que veio por Range é a do zip, byte a byte");
 
