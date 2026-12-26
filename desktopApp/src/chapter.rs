@@ -126,6 +126,12 @@ pub fn inner_chapters(path: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// Bytes de uma página de um zip lido de uma fonte `Read + Seek`: hoje é o arquivo remoto, lido por
+/// `Range`. RAR não entra aqui: sem índice no fim, ele precisaria do fluxo inteiro.
+pub fn page_from<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str) -> Result<Vec<u8>, String> {
+    zip_bytes(source, name)
+}
+
 /// Copia um capítulo guardado no contêiner para `dest`, que passa a ser lido como qualquer outro.
 pub fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
     match kind_of(&file_name(path)) {

@@ -2088,8 +2088,9 @@ impl App {
         }
     }
 
-    /// Abre um capítulo do acervo (`cbz`/`cbr`/`rar`): baixa uma vez para o cache e mostra a
-    /// primeira página.
+    /// Abre um capítulo do acervo (`cbz`/`cbr`/`rar`). Zip tem as páginas lidas por `Range` e o
+    /// arquivo nunca desce inteiro; rar e servidor sem `Range` baixam uma vez para o cache. Em
+    /// ambos os casos a primeira página aparece na abertura.
     fn open_reader(&mut self, ctx: &egui::Context, remote: String, title: String) {
         let Some(session) = self.session.value.clone() else {
             self.player.error = Some("sessão expirada: entre de novo para abrir o mangá".to_owned());
@@ -2108,6 +2109,7 @@ impl App {
             title: title.clone(),
             remote: remote.clone(),
             file: file.clone(),
+            source: ReaderSource::File,
             pages: Vec::new(),
             index: 0,
             status: ReaderStatus::Loading,
@@ -2134,13 +2136,26 @@ impl App {
                 std::fs::create_dir_all(reader_cache_dir())
                     .map_err(|e| format!("pasta do leitor: {e}"))?;
                 let (_, client) = session_client(session)?;
-                // Zip: listar pelo diretório central remoto evita baixar o contêiner inteiro. Com o
-                // arquivo já no cache, o caminho local sai mais barato que alguns blocos de rede.
-                if !file.exists()
-                    && matches!(chapter::kind_of(&title), chapter::Kind::Zip)
-                    && let Some(chapters) = remote_container(&client, &remote)
-                {
-                    return Ok(ReaderMsg::Chapters { id, chapters });
+                // Zip: o diretório central remoto dá a lista e o `Range` dá a página pedida, sem
+                // baixar o capítulo inteiro. Com o arquivo já no cache, o caminho local sai mais
+                // barato que alguns blocos de rede.
+                if !file.exists() && matches!(chapter::kind_of(&title), chapter::Kind::Zip) {
+                    match open_remote_contents(&client, &remote, start) {
+                        Ok(RemoteContents::Chapters(chapters)) => {
+                            return Ok(ReaderMsg::Chapters { id, chapters })
+                        }
+                        Ok(RemoteContents::Pages { pages, index, image, len }) => {
+                            return Ok(ReaderMsg::Opened {
+                                id,
+                                pages,
+                                index,
+                                image,
+                                source: ReaderSource::Remote { client, remote, len },
+                            })
+                        }
+                        // Servidor sem `Range`, zip estranho ou rede fora: baixar e abrir como antes.
+                        Err(_) => {}
+                    }
                 }
                 if !file.exists() {
                     let pause = std::sync::atomic::AtomicBool::new(false);
@@ -2175,6 +2190,7 @@ impl App {
             title: name.clone(),
             remote,
             file: file.clone(),
+            source: ReaderSource::File,
             pages: Vec::new(),
             index: 0,
             status: ReaderStatus::Loading,
@@ -2566,15 +2582,17 @@ impl App {
         }
         let id = reader.id;
         let file = reader.file.clone();
+        let source = reader.source.clone();
         let tx = self.reader.tx.clone();
         for index in wanted {
             reader.pending.insert(index);
             let name = reader.pages[index].clone();
             let file = file.clone();
+            let source = source.clone();
             let tx = tx.clone();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let msg = match chapter::page(&file, &name).and_then(|bytes| chapter::decode(&bytes)) {
+                let msg = match read_page(&source, &file, &name).and_then(|bytes| chapter::decode(&bytes)) {
                     Ok(image) => ReaderMsg::Page { id, index, image },
                     Err(error) => ReaderMsg::Failed { id, index: Some(index), error },
                 };
@@ -3537,7 +3555,7 @@ fn next_chapter<'a>(names: impl Iterator<Item = &'a str>, current: &str) -> Opti
 
 enum ReaderMsg {
     /// `index` é a página em que o leitor começa: a que ficou salva do capítulo, ou a primeira.
-    Opened { id: u64, pages: Vec<String>, index: usize, image: image::RgbaImage },
+    Opened { id: u64, pages: Vec<String>, index: usize, image: image::RgbaImage, source: ReaderSource },
     /// O arquivo é um contêiner: guarda capítulos, não páginas (o acervo tem `Caps. 101-200.zip`
     /// com 100 `.zip` dentro).
     Chapters { id: u64, chapters: Vec<String> },
@@ -3592,7 +3610,12 @@ impl<'a> RemoteZip<'a> {
         if !probe.partial || probe.total == 0 {
             return Err("servidor não aceita Range".to_owned());
         }
-        Ok(Self { client, remote, len: probe.total, pos: 0, block: Vec::new(), block_start: 0 })
+        Ok(Self::with_len(client, remote, probe.total))
+    }
+
+    /// Mesmo leitor com o tamanho já sabido: cada página seguinte economiza um `probe`.
+    fn with_len(client: &'a anitsu::Client, remote: String, len: u64) -> Self {
+        Self { client, remote, len, pos: 0, block: Vec::new(), block_start: 0 }
     }
 
     /// Busca o bloco que cobre `pos` (e pelo menos `want` bytes), sem passar do fim do arquivo.
@@ -3642,14 +3665,50 @@ impl std::io::Seek for RemoteZip<'_> {
     }
 }
 
-/// Capítulos do zip remoto, sem baixar o arquivo. `Ok(None)` quando não é contêiner (ou quando o
-/// servidor não aceita `Range`): aí o caminho continua sendo baixar e abrir como sempre.
-fn remote_container(client: &anitsu::Client, remote: &str) -> Option<Vec<String>> {
-    let mut source = RemoteZip::open(client, remote.to_owned()).ok()?;
-    match chapter::contents_from(&mut source) {
-        Ok(chapter::Contents::Chapters(chapters)) => Some(chapters),
-        _ => None,
+/// De onde saem as páginas de um capítulo: do arquivo em cache (o caso de sempre) ou do zip remoto,
+/// uma página por `Range` — é o que evita baixar um `.cbz` de capítulo único inteiro para ver a
+/// primeira página.
+#[derive(Clone)]
+enum ReaderSource {
+    File,
+    Remote { client: anitsu::Client, remote: String, len: u64 },
+}
+
+/// Bytes de uma página, da fonte que o capítulo usa. A página remota custa o trecho dela, não o
+/// arquivo.
+fn read_page(source: &ReaderSource, file: &std::path::Path, name: &str) -> Result<Vec<u8>, String> {
+    match source {
+        ReaderSource::File => chapter::page(file, name),
+        ReaderSource::Remote { client, remote, len } => {
+            let mut zip = RemoteZip::with_len(client, remote.clone(), *len);
+            chapter::page_from(&mut zip, name)
+        }
     }
+}
+
+/// O que um zip remoto entrega sem baixar o arquivo.
+enum RemoteContents {
+    /// As páginas do capítulo, com a página inicial já decodificada e o tamanho do arquivo.
+    Pages { pages: Vec<String>, index: usize, image: image::RgbaImage, len: u64 },
+    /// O arquivo guarda capítulos, não páginas.
+    Chapters(Vec<String>),
+}
+
+/// Abre o zip remoto pelo diretório central e lê só o que é preciso: a lista de páginas (ou de
+/// capítulos) e a página pedida.
+fn open_remote_contents(client: &anitsu::Client, remote: &str, start: usize) -> Result<RemoteContents, String> {
+    let mut zip = RemoteZip::open(client, remote.to_owned())?;
+    let len = zip.len;
+    let pages = match chapter::contents_from(&mut zip)? {
+        chapter::Contents::Pages(pages) => pages,
+        chapter::Contents::Chapters(chapters) => return Ok(RemoteContents::Chapters(chapters)),
+    };
+    let Some(last) = pages.len().checked_sub(1) else {
+        return Err("capítulo sem imagens dentro".to_owned());
+    };
+    let index = start.min(last);
+    let image = chapter::decode(&chapter::page_from(&mut zip, &pages[index])?)?;
+    Ok(RemoteContents::Pages { pages, index, image, len })
 }
 
 /// Teto do cache em `data_dir()/leitor/`. Cada capítulo extraído de um contêiner grava ~10 MB, então
@@ -3698,6 +3757,8 @@ struct Reader {
     title: String,
     remote: String,
     file: std::path::PathBuf,
+    /// De onde saem as páginas que ainda não estão decodificadas.
+    source: ReaderSource,
     pages: Vec<String>,
     index: usize,
     status: ReaderStatus,
@@ -3742,7 +3803,7 @@ fn open_contents(id: u64, file: &std::path::Path, start: usize) -> Result<Reader
             };
             let index = start.min(last);
             let image = chapter::decode(&chapter::page(file, &pages[index])?)?;
-            Ok(ReaderMsg::Opened { id, pages, index, image })
+            Ok(ReaderMsg::Opened { id, pages, index, image, source: ReaderSource::File })
         }
         chapter::Contents::Chapters(chapters) => Ok(ReaderMsg::Chapters { id, chapters }),
     }
@@ -3764,7 +3825,8 @@ fn apply_reader_msg(
         return false;
     }
     match msg {
-        ReaderMsg::Opened { pages, index, image, .. } => {
+        ReaderMsg::Opened { pages, index, image, source, .. } => {
+            reader.source = source;
             let texture = load_tex(&format!("cbz-{id}"), &image);
             reader.ratios.insert(index, image.height() as f32 / image.width() as f32);
             if reader.mode.is_webtoon() {
@@ -5699,6 +5761,56 @@ mod tests {
     }
 
     #[test]
+    fn remote_cbz_single_chapter_reads_the_page_range_by_range() {
+        use std::io::Write as _;
+        // Capítulo único (um `.cbz` com as páginas dentro), grande o bastante para os blocos de
+        // 256 KB não cobrirem o arquivo: 60 páginas de ruído em PNG, que o deflate não encolhe.
+        let page_png = |page: u32| {
+            let mut img = image::RgbaImage::new(100, 100);
+            let mut seed = page.wrapping_mul(2_654_435_761).wrapping_add(1);
+            for pixel in img.pixels_mut() {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *pixel = image::Rgba([(seed >> 24) as u8, (seed >> 16) as u8, (seed >> 8) as u8, 255]);
+            }
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            bytes.into_inner()
+        };
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for page in 1..=60 {
+            zip.start_file(format!("{page}.png"), opts).unwrap();
+            zip.write_all(&page_png(page)).unwrap();
+        }
+        let body = zip.finish().unwrap().into_inner();
+        let total = body.len();
+        assert!(total > 1_000_000, "arquivo pequeno demais para o teste valer: {total}");
+
+        let (base, served) = serve_ranges(body, 0);
+        let client = anitsu::Client::new(&base, "a=1").unwrap();
+
+        // Abertura: a lista de páginas e a página salva, sem baixar o capítulo.
+        let (pages, index, len) = match open_remote_contents(&client, "Mangás/x/Cap 01.cbz", 4).unwrap() {
+            RemoteContents::Pages { pages, index, len, .. } => (pages, index, len),
+            RemoteContents::Chapters(_) => panic!("capítulo único tem páginas, não capítulos"),
+        };
+        assert_eq!(pages.len(), 60);
+        assert_eq!(pages[0], "1.png");
+        assert_eq!(index, 4, "começa na página que ficou salva");
+        assert_eq!(len as usize, total);
+
+        // A virada usa a mesma fonte: a página vem do zip remoto, não de um arquivo em disco.
+        let source = ReaderSource::Remote { client, remote: "Mangás/x/Cap 01.cbz".to_owned(), len };
+        let bytes = read_page(&source, std::path::Path::new("nao-existe.cbz"), "6.png").unwrap();
+        assert_eq!(bytes, page_png(6), "a página que veio por Range é a do zip, byte a byte");
+
+        // O ponto do exercício: abrir e virar uma página custa uma fração do arquivo.
+        let ranges = served.lock().unwrap().clone();
+        let baixado: usize = ranges.iter().map(|(a, b)| (b - a + 1) as usize).sum();
+        assert!(baixado < total / 2, "baixou {baixado} de {total} bytes em {} pedidos", ranges.len());
+    }
+
+    #[test]
     fn reader_cache_separates_same_title_from_different_folders() {
         let a = reader_cache_file("Mangás/Mangá A/Capítulo 01.cbz", "Capítulo 01.cbz");
         let b = reader_cache_file("Mangás/Mangá B/Capítulo 01.cbz", "Capítulo 01.cbz");
@@ -5714,6 +5826,7 @@ mod tests {
             title: "teste".into(),
             remote: "Mangás/teste.cbz".into(),
             file: "teste.cbz".into(),
+            source: ReaderSource::File,
             pages: (0..pages).map(|i| format!("{i}.png")).collect(),
             index: 0,
             status: ReaderStatus::Loading,
@@ -5745,7 +5858,7 @@ mod tests {
 
         assert!(apply_reader_msg(
             &mut reader,
-            ReaderMsg::Opened { id: 2, pages: vec!["b1.png".into(), "b2.png".into()], index: 0, image: img.clone() },
+            ReaderMsg::Opened { id: 2, pages: vec!["b1.png".into(), "b2.png".into()], index: 0, image: img.clone(), source: ReaderSource::File },
             |_, _| None,
         ));
         assert!(matches!(reader.status, ReaderStatus::Ready));
@@ -5754,7 +5867,7 @@ mod tests {
         // Respostas atrasadas do capítulo 1 (Opened, Page e Failed) não afetam o capítulo 2.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Opened { id: 1, pages: vec!["a1.png".into()], index: 0, image: img.clone() },
+            ReaderMsg::Opened { id: 1, pages: vec!["a1.png".into()], index: 0, image: img.clone(), source: ReaderSource::File },
             |_, _| None,
         ));
         assert!(!apply_reader_msg(
