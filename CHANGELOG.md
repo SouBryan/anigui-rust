@@ -6,8 +6,25 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Página por `Range` no leitor**: `.zip`/`.cbz` de capítulo único — zip com as páginas dentro, e não
+  com capítulos dentro — agora entrega as páginas uma a uma, sem baixar o arquivo inteiro. Abrir um
+  `.cbz` de 230 MB cai de 230 MB para uns 2 a 3 MB, e cada página custa o trecho dela mais um bloco de
+  256 KB. `.rar`, contêiner de capítulos e servidor sem `Range` continuam baixando o arquivo.
+- **Barra de progresso ao abrir capítulo**: enquanto o arquivo desce para o cache do leitor, o lugar do
+  "Abrindo mangá…" mostra a mesma barra do download de anime — centrada, cores do tema e `baixado /
+  total` embaixo —, e o texto normal volta quando a primeira página está na tela. Vale para contêiner e
+  para `.rar` de capítulo único.
+
 ### Corrigido
 
+- **Página que falhava ficava presa em "carregando"** até reabrir o capítulo. Agora passar por ela de
+  novo tenta outra vez, tanto na virada quanto na rolagem do modo contínuo.
+- **Token vencido com o capítulo aberto**: a página seguinte falhava até reabrir. Agora o cliente é
+  renovado e a página é pedida de novo.
+- **Fechar o leitor no meio de uma leitura remota** agora cancela o que estava descendo, em vez de
+  deixar a thread terminar sozinha.
 - **Cancelar nas configurações agora desfaz a troca de tema**: o seletor gravava o tema no disco no
   próprio clique e o **Cancelar** só voltava os outros campos, então sair sem salvar deixava o tema
   novo, na tela e no arquivo. Agora a troca só aplica na hora, quem grava é o **Salvar**, e o
