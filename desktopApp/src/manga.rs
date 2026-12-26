@@ -135,6 +135,24 @@ pub fn volume_gap(entries: &[Entry], folder: &str, chapters: usize) -> Option<(u
     (chapters > 0 && chapters < want).then_some((chapters, want))
 }
 
+/// O que está torto no `mal_id` do catálogo publicado: as séries sem id (o app não mostra o botão do
+/// MyAnimeList) e os ids que aparecem em duas séries (uma delas está com o metadado da outra). É o
+/// relatório do `--mangas`: quem mantém a API corrige em `data/overrides.json`, e não aqui.
+pub fn mal_id_issues(entries: &[Entry]) -> (Vec<String>, Vec<(i64, Vec<String>)>) {
+    let sem = entries.iter().filter(|e| e.mal_id.is_none()).map(|e| e.name.clone()).collect();
+    let mut por_id: Vec<(i64, Vec<String>)> = Vec::new();
+    for entry in entries {
+        let Some(id) = entry.mal_id else { continue };
+        match por_id.iter_mut().find(|(outro, _)| *outro == id) {
+            Some((_, nomes)) => nomes.push(entry.name.clone()),
+            None => por_id.push((id, vec![entry.name.clone()])),
+        }
+    }
+    por_id.retain(|(_, nomes)| nomes.len() > 1);
+    por_id.sort_by_key(|(id, _)| *id);
+    (sem, por_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,6 +219,30 @@ mod tests {
 
     fn entradas() -> Vec<Entry> {
         parse_page(&body())
+    }
+
+    #[test]
+    fn o_relatorio_do_mal_id_acha_o_que_falta_e_o_que_se_repete() {
+        let entries = parse_page(&serde_json::json!({
+            "mangas": [
+                { "id": 1, "name": "Com id (2001)", "title": "Com id", "mal_id": 10 },
+                { "id": 2, "name": "Sem id (2002)", "title": "Sem id" },
+                { "id": 3, "name": "Outra com o mesmo (2003)", "title": "Outra", "mal_id": 10 }
+            ]
+        }));
+        let (sem, repetidos) = mal_id_issues(&entries);
+        assert_eq!(sem, vec!["Sem id (2002)".to_owned()]);
+        assert_eq!(repetidos.len(), 1);
+        assert_eq!(repetidos[0].0, 10);
+        assert_eq!(
+            repetidos[0].1,
+            vec!["Com id (2001)".to_owned(), "Outra com o mesmo (2003)".to_owned()]
+        );
+
+        // Catálogo sadio não inventa problema.
+        let (sem, repetidos) = mal_id_issues(&entradas());
+        assert_eq!(sem, vec!["One Piece (1997)".to_owned()]);
+        assert!(repetidos.is_empty());
     }
 
     #[test]

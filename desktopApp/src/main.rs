@@ -4793,6 +4793,16 @@ fn main() -> eframe::Result<()> {
                 for entry in entries.iter().take(3) {
                     println!("{}\t{}\t{}\t{:?}", entry.title, entry.year.unwrap_or(0), entry.episodes.unwrap_or(0), entry.folder());
                 }
+                // O que está torto no `mal_id` do catálogo publicado, para corrigir em overrides.json.
+                let (sem, repetidos) = manga::mal_id_issues(&entries);
+                println!("MAL_SEM {}", sem.len());
+                for name in sem {
+                    println!("\t{name}");
+                }
+                println!("MAL_REPETIDO {}", repetidos.len());
+                for (id, nomes) in repetidos {
+                    println!("\t{id}\t{}", nomes.join(" | "));
+                }
             }
             Err(e) => {
                 eprintln!("FALHOU mangás: {e}");
