@@ -1338,12 +1338,13 @@ impl App {
                 self.session.avatar = Some(tex);
             }
         }
-        if self.resume_pending(ctx) {
-            return;
-        }
+        // Antes de retomar o clique: quem abre o app direto no player (ou cai no login e volta
+        // para ele) precisa do catálogo tanto quanto quem abre a tela, senão a série fica sem capa,
+        // sem nome bonito e sem o botão do site.
         if !self.demo && self.catalog.entries.is_none() {
             self.catalog.load_catalog(ctx);
         }
+        self.resume_pending(ctx);
     }
 
     /// O que o clique pediu antes do login: player, pasta, leitor ou capítulo de contêiner. Devolve
@@ -2096,6 +2097,11 @@ impl App {
             self.player.error = Some("sessão expirada: entre de novo para abrir o mangá".to_owned());
             return;
         };
+        // Playlist e `--cbz` abrem o capítulo sem passar pela pasta dele: sem o catálogo de mangá a
+        // série fica sem nome e sem o botão do site, como o player abrindo direto.
+        if remote.starts_with("Mangás") && self.catalog.manga_entries.is_none() {
+            self.catalog.load_mangas(ctx);
+        }
         self.player.mpv = None;
         self.player.proxy = None;
         self.reader.close();

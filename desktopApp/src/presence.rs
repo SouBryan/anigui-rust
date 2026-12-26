@@ -162,6 +162,11 @@ pub fn resolve_media(
                 }
             }
         }
+        // Pasta de série com subpastas demais para o par acima (`Serie/[2022] Serie/[BD] Serie/ep.mkv`):
+        // o catálogo tem a pasta da série, e ela está acima do arquivo.
+        if let Some(entry) = deepest_ancestor(entries, folder) {
+            return info_from_entry(entry, episode);
+        }
         // Fallback: busca exata pelo nome da pasta ou título limpo sem arriscar falsos positivos.
         let candidates = [
             folder.rsplit('/').next().unwrap_or(""),
@@ -188,6 +193,22 @@ pub fn resolve_media(
         cover: None,
         mal_id: None,
     }
+}
+
+/// Entrada do catálogo cuja pasta está acima do arquivo: `Animes/Letra B/Serie/[2022] Serie/[BD]
+/// Serie/ep.mkv` casa com `Animes/Letra B/Serie`. Exige a barra depois do nome, senão `Naruto`
+/// casaria com `Naruto Shippuden`, e fica com a pasta mais funda quando o catálogo tem as duas.
+fn deepest_ancestor<'a>(entries: &'a [crate::catalog::Entry], folder: &str) -> Option<&'a crate::catalog::Entry> {
+    let bytes = folder.as_bytes();
+    entries
+        .iter()
+        .filter(|entry| {
+            let pasta = entry.folder();
+            pasta.len() < bytes.len()
+                && bytes[..pasta.len()].eq_ignore_ascii_case(pasta.as_bytes())
+                && bytes[pasta.len()] == b'/'
+        })
+        .max_by_key(|entry| entry.folder().len())
 }
 
 fn with_subfolder(subfolder: &str, episode: Option<String>) -> Option<String> {
@@ -540,6 +561,7 @@ mod tests {
             episodes: Some(49),
             image: "https://cdn.myanimelist.net/images/anime/1/1.jpg".into(),
             mal_id: Some(1519),
+            source: String::new(),
         }];
         let info = resolve_media(
             Some("Animes/Letra F/Futari wa Pretty Cure/[Aenianos]_Futari_wa_Pretty_Cure_01_[960x720][290930D1].mkv"),
@@ -571,6 +593,48 @@ mod tests {
         assert_eq!(info.title, "B't X");
         assert_eq!(info.episode.as_deref(), Some("Temporada 1 · Episódio 12"));
         assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/2/2.jpg"));
+    }
+
+    #[test]
+    fn resolves_series_folder_above_two_levels_of_subfolder() {
+        // O caso do Bocchi: a série tem subpasta de ano e, dentro dela, a pasta do lançamento.
+        let catalog = vec![crate::catalog::Entry {
+            id: 3,
+            name: "Bocchi the Rock".into(),
+            path: "Animes/Letra B".into(),
+            title: "Bocchi the Rock!".into(),
+            image: "https://cdn.myanimelist.net/images/anime/3/3.jpg".into(),
+            mal_id: Some(47917),
+            ..Default::default()
+        }];
+        let info = resolve_media(
+            Some("Animes/Letra B/Bocchi the Rock/[2022] Bocchi the Rock!/Bocchi the Rock [BD 1080p x265 OPUS][DUAL][Anipakku]/Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL][Anipakku].mkv"),
+            "Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL][Anipakku].mkv",
+            Some(&catalog),
+        );
+        assert_eq!(info.title, "Bocchi the Rock!");
+        assert_eq!(info.episode.as_deref(), Some("Episódio 01"));
+        assert_eq!(info.mal_id, Some(47917), "sem isto o botão do MyAnimeList não aparece");
+        assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/3/3.jpg"));
+    }
+
+    #[test]
+    fn a_series_whose_name_only_starts_the_same_does_not_steal_the_match() {
+        // `Naruto` não pode casar com `Naruto Shippuden`: a comparação exige a barra depois do nome.
+        let catalog = vec![crate::catalog::Entry {
+            id: 4,
+            name: "Naruto".into(),
+            path: "Animes/Letra N".into(),
+            title: "Naruto".into(),
+            ..Default::default()
+        }];
+        let info = resolve_media(
+            Some("Animes/Letra N/Naruto Shippuden/[Anitsu] Naruto Shippuden - 12.mkv"),
+            "[Anitsu] Naruto Shippuden - 12.mkv",
+            Some(&catalog),
+        );
+        assert!(info.title.starts_with("Naruto Shippuden"), "veio: {}", info.title);
+        assert!(info.mal_id.is_none());
     }
 
     #[test]
