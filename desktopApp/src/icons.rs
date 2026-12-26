@@ -98,6 +98,74 @@ impl<'a> Pen<'a> {
     }
 }
 
+/// Marca do AniList: os dois paths do SVG oficial (https://anilist.co/img/icons/icon.svg, viewBox 172),
+/// copiados sem alteração nenhuma. Os ícones daqui são traçados; esta é cheia e tem vazado, então é
+/// rasterizada uma vez numa máscara e pintada com a cor pedida.
+const ANILIST_BAND: &str = "M111.322,111.157 L111.322,41.029 C111.322,37.010 109.105,34.792 105.086,34.792 L91.365,34.792 C87.346,34.792 85.128,37.010 85.128,41.029 C85.128,41.029 85.128,56.337 85.128,74.333 C85.128,75.271 94.165,79.626 94.401,80.547 C101.286,107.449 95.897,128.980 89.370,129.985 C100.042,130.513 101.216,135.644 93.267,132.138 C94.483,117.784 99.228,117.812 112.869,131.610 C112.986,131.729 115.666,137.351 115.833,137.351 C131.170,137.351 148.050,137.351 148.050,137.351 C152.069,137.351 154.286,135.134 154.286,131.115 L154.286,117.394 C154.286,113.375 152.069,111.157 148.050,111.157 L111.322,111.157 Z";
+const ANILIST_A: &str = "M54.365,34.792 L18.331,137.351 L46.327,137.351 L52.425,119.611 L82.915,119.611 L88.875,137.351 L116.732,137.351 L80.836,34.792 L54.365,34.792 ZM58.800,96.882 L67.531,68.470 L77.094,96.882 L58.800,96.882 Z";
+
+/// Lado do viewBox do SVG oficial e resolução da máscara (dá folga para a interpolação linear).
+const ANILIST_BOX: f32 = 172.0;
+const ANILIST_PX: usize = 96;
+
+/// Máscara branca da marca: cada contorno é preenchido pela regra par-ímpar, e os dois paths são
+/// somados (o SVG pinta um sobre o outro, e é isso que faz o "A" aparecer sobre a faixa).
+fn anilist_mask() -> &'static eframe::egui::ColorImage {
+    static MASK: std::sync::OnceLock<eframe::egui::ColorImage> = std::sync::OnceLock::new();
+    MASK.get_or_init(|| {
+        let faixa = path(ANILIST_BAND);
+        let letra = path(ANILIST_A);
+        let dentro = |pontos: &[Vec<Pos2>], x: f32, y: f32| {
+            let mut cruza = false;
+            for sub in pontos {
+                for i in 0..sub.len() {
+                    let (a, b) = (sub[i], sub[(i + 1) % sub.len()]);
+                    if (a.y > y) != (b.y > y) {
+                        let xc = a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x);
+                        if xc > x {
+                            cruza = !cruza;
+                        }
+                    }
+                }
+            }
+            cruza
+        };
+        let mut pixels = vec![Color32::TRANSPARENT; ANILIST_PX * ANILIST_PX];
+        // 2×2 amostras por pixel: a borda sai suave sem nenhuma conta de antialias além desta.
+        let amostras = [(0.25f32, 0.25f32), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
+        for py in 0..ANILIST_PX {
+            for px in 0..ANILIST_PX {
+                let mut cheias = 0u8;
+                for (ox, oy) in amostras {
+                    let x = (px as f32 + ox) / ANILIST_PX as f32 * ANILIST_BOX;
+                    let y = (py as f32 + oy) / ANILIST_PX as f32 * ANILIST_BOX;
+                    if dentro(&faixa, x, y) || dentro(&letra, x, y) {
+                        cheias += 1;
+                    }
+                }
+                if cheias > 0 {
+                    pixels[py * ANILIST_PX + px] =
+                        Color32::from_white_alpha((cheias as u16 * 255 / 4) as u8);
+                }
+            }
+        }
+        eframe::egui::ColorImage::new([ANILIST_PX, ANILIST_PX], pixels)
+    })
+}
+
+/// Textura da marca, criada na primeira vez que alguém desenha a pílula.
+fn anilist_texture(ctx: &eframe::egui::Context) -> &'static eframe::egui::TextureHandle {
+    static TEX: std::sync::OnceLock<eframe::egui::TextureHandle> = std::sync::OnceLock::new();
+    TEX.get_or_init(|| ctx.load_texture("anilist", anilist_mask().clone(), eframe::egui::TextureOptions::LINEAR))
+}
+
+/// Pinta a marca do AniList em `rect`, na cor pedida (a máscara é branca, então a cor entra como
+/// tingimento).
+pub fn draw_anilist(p: &Painter, ctx: &eframe::egui::Context, rect: Rect, color: Color32) {
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    p.image(anilist_texture(ctx).id(), rect, uv, color);
+}
+
 pub fn draw(p: &Painter, rect: Rect, icon: Icon, color: Color32, stroke: f32) {
     let g = Pen::new(p, rect, color, stroke);
 
@@ -555,6 +623,25 @@ fn arc(from: Pos2, rx: f32, ry: f32, phi: f32, large: bool, sweep: bool, to: Pos
 
 #[cfg(test)]
 mod tests {
+
+    /// Amostra da máscara no ponto `(x, y)` do viewBox 172 do SVG oficial.
+    fn amostra(x: f32, y: f32) -> eframe::egui::Color32 {
+        let img = anilist_mask();
+        let px = ((x / ANILIST_BOX) * ANILIST_PX as f32) as usize;
+        let py = ((y / ANILIST_BOX) * ANILIST_PX as f32) as usize;
+        img.pixels[py * ANILIST_PX + px]
+    }
+
+    #[test]
+    fn a_marca_do_anilist_preenche_a_letra_e_deixa_o_vazado() {
+        // Perna esquerda do "A" e a ponta da faixa azul: cheias.
+        assert!(amostra(32.0, 130.0).a() > 200, "perna do A");
+        assert!(amostra(150.0, 120.0).a() > 200, "faixa");
+        // Triângulo de dentro do "A": vazado.
+        assert_eq!(amostra(67.8, 87.4).a(), 0, "o vazado do A");
+        // Canto de fora: nada.
+        assert_eq!(amostra(4.0, 4.0).a(), 0);
+    }
     use super::*;
 
     #[test]

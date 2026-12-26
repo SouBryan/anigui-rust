@@ -2466,6 +2466,14 @@ impl App {
         manga::series_for(self.catalog.manga_entries.as_deref().unwrap_or(&[]), remote)?.mal_id
     }
 
+    /// Id no AniList da série aberta, quando ela veio de lá e não tem par no MAL: é o caso em que o
+    /// botão do leitor aponta para o AniList em vez do MyAnimeList.
+    fn reader_anilist_id(&self) -> Option<i64> {
+        let remote = &self.reader.current.as_ref()?.remote;
+        let entry = manga::series_for(self.catalog.manga_entries.as_deref().unwrap_or(&[]), remote)?;
+        (entry.mal_id.is_none() && entry.source == "anilist").then_some(entry.id)
+    }
+
     fn reader_cycle_mode(&mut self) {
         let mode = ReaderMode::of(&self.settings.current).next();
         self.settings.current.reader_mode = mode.as_str().to_owned();
@@ -2976,6 +2984,23 @@ fn reader_pill(
     let w = text_width_p(p, label, font(11.5, 600));
     let color = if active { FOREGROUND() } else { MUTED() };
     text(p, pos2(rect.center().x - w / 2.0, rect.center().y - 7.0), label, font(11.5, 600), color);
+    resp
+}
+
+/// Pílula com a marca do AniList no lugar do texto: mesmo fundo, mesmo tamanho e mesma cor da do
+/// MAL, para as duas se lerem como o mesmo botão.
+fn reader_pill_anilist(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id: egui::Id,
+    tooltip: &str,
+) -> egui::Response {
+    let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
+    let bg = if resp.hovered() { Color32::from_rgb(28, 28, 36) } else { Color32::from_rgb(20, 20, 26) };
+    p.rect_filled(rect, CornerRadius::same(6), bg);
+    let marca = Rect::from_center_size(rect.center(), vec2(15.0, 15.0));
+    icons::draw_anilist(p, ui.ctx(), marca, MUTED());
     resp
 }
 
@@ -3566,6 +3591,12 @@ fn filter_mangas(entries: &[catalog::Entry], query: &str, letter: Option<char>) 
 fn mal_url(manga: bool, id: i64) -> String {
     let kind = if manga { "manga" } else { "anime" };
     format!("https://myanimelist.net/{kind}/{id}")
+}
+
+/// Ficha no AniList, para a série que não tem par no MyAnimeList.
+fn anilist_url(manga: bool, id: i64) -> String {
+    let kind = if manga { "manga" } else { "anime" };
+    format!("https://anilist.co/{kind}/{id}")
 }
 
 /// Próximo capítulo depois de `current`, em ordem natural. Só nome que abre no leitor entra na conta.

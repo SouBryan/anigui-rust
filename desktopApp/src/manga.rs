@@ -16,8 +16,9 @@ pub const CACHE_SECS: i64 = 4 * 3600;
 /// Teto do Worker é 500 por página.
 const PAGE: u32 = 500;
 
-/// Sobe quando o `Entry` ganha campo que só o servidor fornece (foi o caso do `mal_id`).
-const CACHE_VERSION: u32 = 2;
+/// Sobe quando o `Entry` ganha campo que só o servidor fornece (foi o caso do `mal_id` e, depois,
+/// do `source` da série).
+const CACHE_VERSION: u32 = 3;
 
 fn file() -> std::path::PathBuf {
     crate::vault::data_dir().join("manga-catalog.json")
@@ -62,6 +63,7 @@ pub fn parse_page(body: &serde_json::Value) -> Vec<Entry> {
             episodes: item["volumes"].as_i64(),
             image: item["image"].as_str().unwrap_or("").to_owned(),
             mal_id: item["mal_id"].as_i64(),
+            source: item["source"].as_str().unwrap_or_default().to_owned(),
         });
     }
     out
@@ -183,6 +185,20 @@ mod tests {
         assert_eq!(entries[0].episodes, Some(10));
         assert_eq!(entries[0].year, Some(2014));
         assert_eq!(entries[0].folder(), "Mangás/Séries Mangás/Letra S/Sabaku no Harem (2014)");
+    }
+
+    #[test]
+    fn a_fonte_do_registro_chega_ao_entry() {
+        let entries = parse_page(&serde_json::json!({
+            "mangas": [
+                { "id": 1, "name": "Do AniList (2001)", "title": "Do AniList", "source": "anilist" },
+                { "id": 2, "name": "Do MAL (2002)", "title": "Do MAL", "source": "mal", "mal_id": 7 },
+                { "id": 3, "name": "Sem fonte (2003)", "title": "Sem fonte" }
+            ]
+        }));
+        assert_eq!(entries[0].source, "anilist");
+        assert_eq!(entries[1].source, "mal");
+        assert_eq!(entries[2].source, "", "campo ausente não vira lixo");
     }
 
     #[test]
