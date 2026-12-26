@@ -179,12 +179,14 @@ impl App {
         if icon_button(
             ui,
             p,
-            clean_r,
-            ui.scope_id().with("queue-clean"),
+            ButtonSpec {
+                rect: clean_r,
+                id: ui.scope_id().with("queue-clean"),
+                enabled: has_done,
+                tooltip: "Limpar concluídos",
+            },
             Icon::Check,
             FOREGROUND(),
-            has_done,
-            "Limpar concluídos",
         )
         .clicked()
         {
@@ -193,12 +195,14 @@ impl App {
         if icon_button(
             ui,
             p,
-            pause_r,
-            ui.scope_id().with("queue-pause"),
+            ButtonSpec {
+                rect: pause_r,
+                id: ui.scope_id().with("queue-pause"),
+                enabled: has_active,
+                tooltip: if any_paused { "Retomar fila" } else { "Pausar fila" },
+            },
             if any_paused { Icon::Play } else { Icon::Pause },
             FOREGROUND(),
-            has_active,
-            if any_paused { "Retomar fila" } else { "Pausar fila" },
         )
         .clicked()
         {
@@ -207,12 +211,14 @@ impl App {
         if icon_button(
             ui,
             p,
-            cancel_r,
-            ui.scope_id().with("queue-cancel"),
+            ButtonSpec {
+                rect: cancel_r,
+                id: ui.scope_id().with("queue-cancel"),
+                enabled: !self.downloads.is_empty(),
+                tooltip: "Cancelar todas as transferências",
+            },
             Icon::X,
             FOREGROUND(),
-            !self.downloads.is_empty(),
-            "Cancelar todas as transferências",
         )
         .clicked()
         {
@@ -289,12 +295,14 @@ impl App {
         if icon_button(
             ui,
             tp,
-            play_btn,
-            ui.scope_id().with(("job-pause", job.id)),
+            ButtonSpec {
+                rect: play_btn,
+                id: ui.scope_id().with(("job-pause", job.id)),
+                enabled: active,
+                tooltip: if paused || !job.started { "Retomar" } else { "Pausar" },
+            },
             if paused || !job.started { Icon::Play } else { Icon::Pause },
             FOREGROUND(),
-            active,
-            if paused || !job.started { "Retomar" } else { "Pausar" },
         )
         .clicked()
         {
@@ -309,12 +317,14 @@ impl App {
         if icon_button(
             ui,
             tp,
-            dis_btn,
-            ui.scope_id().with(("job-cancel", job.id)),
+            ButtonSpec {
+                rect: dis_btn,
+                id: ui.scope_id().with(("job-cancel", job.id)),
+                enabled: active,
+                tooltip: "Cancelar download",
+            },
             Icon::X,
             MUTED(),
-            active,
-            "Cancelar download",
         )
         .clicked()
         {

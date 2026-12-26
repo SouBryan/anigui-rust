@@ -323,7 +323,16 @@ impl App {
             let (card, check_hit, check_visual) = grid_hover_lift(card, hovered);
 
             let check_clicked = if hovered || is_selected {
-                draw_checkbox(ui, p, check_hit, check_visual, ui.scope_id().with(("card-chk", i)), is_selected)
+                draw_checkbox(
+                    ui,
+                    p,
+                    CheckSpec {
+                        hit: check_hit,
+                        visual: check_visual,
+                        id: ui.scope_id().with(("card-chk", i)),
+                        checked: is_selected,
+                    },
+                )
             } else {
                 false
             };
@@ -462,7 +471,16 @@ impl App {
         let all_selected = !files.is_empty() && files.iter().all(|f| self.explorer.selected.contains(&f.name));
         let hdr_chk_hit = Rect::from_min_size(pos2(head.left() + 8.0, head.center().y - HIT_BOX / 2.0), vec2(HIT_BOX, HIT_BOX));
         let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(CHK_VIS, CHK_VIS));
-        if draw_checkbox(ui, p, hdr_chk_hit, hdr_chk_vis, ui.scope_id().with("tbl-chk-all"), all_selected) {
+        if draw_checkbox(
+            ui,
+            p,
+            CheckSpec {
+                hit: hdr_chk_hit,
+                visual: hdr_chk_vis,
+                id: ui.scope_id().with("tbl-chk-all"),
+                checked: all_selected,
+            },
+        ) {
             action.select_all = Some(if all_selected {
                 Vec::new()
             } else {
@@ -523,7 +541,16 @@ impl App {
         }
         draw_focus_ring(p, row, 0, resp.has_focus());
 
-        if draw_checkbox(ui, p, chk_hit, chk_vis, ui.scope_id().with(("tbl-chk", i)), is_selected) {
+        if draw_checkbox(
+            ui,
+            p,
+            CheckSpec {
+                hit: chk_hit,
+                visual: chk_vis,
+                id: ui.scope_id().with(("tbl-chk", i)),
+                checked: is_selected,
+            },
+        ) {
             action.select = Some((entry.name.clone(), !is_selected));
         }
         paint_checkbox(p, chk_vis, is_selected);
@@ -560,7 +587,18 @@ impl App {
 
         let act_icon = if entry.is_directory { Icon::ChevronRight } else { Icon::Download };
         let act_tip = if entry.is_directory { "Abrir pasta" } else { "Baixar arquivo" };
-        let act_resp = icon_button(ui, p, act_btn, ui.scope_id().with(("tbl-act", i)), act_icon, MUTED(), true, act_tip);
+        let act_resp = icon_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: act_btn,
+                id: ui.scope_id().with(("tbl-act", i)),
+                enabled: true,
+                tooltip: act_tip,
+            },
+            act_icon,
+            MUTED(),
+        );
 
         if act_resp.clicked() {
             // Botão de ação: baixar arquivo ou abrir pasta.

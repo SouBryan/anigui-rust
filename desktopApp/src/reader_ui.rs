@@ -119,7 +119,18 @@ impl App {
         // Controles, da direita para a esquerda: fechar, zoom, encaixe e modo de leitura.
         let close = Rect::from_min_size(pos2(bar.right() - 46.0, bar.center().y - 15.0), vec2(30.0, 30.0));
         let close_clicked =
-            icon_button(ui, p, close, ui.scope_id().with("reader-close"), Icon::X, FOREGROUND(), true, "Fechar (Esc)").clicked();
+            icon_button(
+                ui,
+                p,
+                ButtonSpec {
+                    rect: close,
+                    id: ui.scope_id().with("reader-close"),
+                    enabled: true,
+                    tooltip: "Fechar (Esc)",
+                },
+                Icon::X,
+                FOREGROUND(),
+            ).clicked();
         let zoom_rect = Rect::from_min_size(
             pos2(close.left() - ZOOM_PILL_W - PILL_GAP, bar.center().y - PILL_H / 2.0),
             vec2(ZOOM_PILL_W, PILL_H),

@@ -262,12 +262,32 @@ impl App {
     ) {
         let tx = mosaic.right() + PL_COVER_GAP;
         let by = mosaic.bottom() - 42.0;
-        if primary_button(ui, p, Rect::from_min_size(pos2(tx, by), vec2(148.0, PL_BTN_H)), ui.scope_id().with("pl-play"), "Reproduzir", has_items, "Tocar a playlist").clicked()
+        if primary_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: Rect::from_min_size(pos2(tx, by), vec2(148.0, PL_BTN_H)),
+                id: ui.scope_id().with("pl-play"),
+                enabled: has_items,
+                tooltip: "Tocar a playlist",
+            },
+            "Reproduzir",
+        ).clicked()
             && has_items
         {
             action.play = Some((0, false));
         }
-        if secondary_button(ui, p, Rect::from_min_size(pos2(tx + 160.0, by), vec2(118.0, PL_BTN_H)), ui.scope_id().with("pl-shuffle"), "Aleatório", has_items, "Ordem aleatória").clicked()
+        if secondary_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: Rect::from_min_size(pos2(tx + 160.0, by), vec2(118.0, PL_BTN_H)),
+                id: ui.scope_id().with("pl-shuffle"),
+                enabled: has_items,
+                tooltip: "Ordem aleatória",
+            },
+            "Aleatório",
+        ).clicked()
             && has_items
         {
             action.play = Some((0, true));
@@ -275,11 +295,13 @@ impl App {
         if secondary_button(
             ui,
             p,
-            Rect::from_min_size(pos2(tx + 290.0, by), vec2(188.0, PL_BTN_H)),
-            ui.scope_id().with("pl-add"),
+            ButtonSpec {
+                rect: Rect::from_min_size(pos2(tx + 290.0, by), vec2(188.0, PL_BTN_H)),
+                id: ui.scope_id().with("pl-add"),
+                enabled: true,
+                tooltip: "Voltar ao acervo e escolher o que entra",
+            },
             "Adicionar episódios",
-            true,
-            "Voltar ao acervo e escolher o que entra",
         )
         .clicked()
         {
@@ -480,11 +502,13 @@ impl App {
         if secondary_button(
             ui,
             p,
-            file_btn,
-            ui.scope_id().with("pl-cover-file"),
+            ButtonSpec {
+                rect: file_btn,
+                id: ui.scope_id().with("pl-cover-file"),
+                enabled: true,
+                tooltip: "Abrir um PNG ou JPG do computador",
+            },
             "Escolher imagem…",
-            true,
-            "Abrir um PNG ou JPG do computador",
         )
         .clicked()
         {
@@ -498,11 +522,13 @@ impl App {
             if secondary_button(
                 ui,
                 p,
-                reset,
-                ui.scope_id().with("pl-cover-reset"),
+                ButtonSpec {
+                    rect: reset,
+                    id: ui.scope_id().with("pl-cover-reset"),
+                    enabled: true,
+                    tooltip: "Remove a capa escolhida",
+                },
                 "Voltar à capa do anime",
-                true,
-                "Remove a capa escolhida",
             )
             .clicked()
             {
