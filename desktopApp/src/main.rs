@@ -3125,16 +3125,8 @@ fn reader_pill_anilist(
     resp
 }
 
-fn player_button(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
-    icon: Icon,
-    size: f32,
-    tooltip: &str,
-    enabled: bool,
-) -> egui::Response {
+fn player_button(ui: &mut egui::Ui, p: &egui::Painter, spec: ButtonSpec, icon: Icon, size: f32) -> egui::Response {
+    let ButtonSpec { rect, id, enabled, tooltip } = spec;
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
     if enabled && resp.hovered() {

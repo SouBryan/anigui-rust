@@ -412,12 +412,14 @@ impl App {
         if player_button(
             ui,
             p,
-            play_r,
-            ui.scope_id().with("player-play"),
+            ButtonSpec {
+                rect: play_r,
+                id: ui.scope_id().with("player-play"),
+                enabled: live,
+                tooltip: if snap.paused { "Reproduzir (espaço)" } else { "Pausar (espaço)" },
+            },
             if snap.paused { Icon::Play } else { Icon::Pause },
             20.0,
-            if snap.paused { "Reproduzir (espaço)" } else { "Pausar (espaço)" },
-            live,
         )
         .clicked()
         {
@@ -428,12 +430,14 @@ impl App {
         if player_button(
             ui,
             p,
-            next_r,
-            ui.scope_id().with("player-next"),
+            ButtonSpec {
+                rect: next_r,
+                id: ui.scope_id().with("player-next"),
+                enabled: has_next,
+                tooltip: "Próximo episódio",
+            },
             Icon::Next,
             22.0,
-            "Próximo episódio",
-            has_next,
         )
         .clicked()
         {
@@ -466,7 +470,18 @@ impl App {
             (4, Icon::Fwd10, "Avançar 10s", 10.0),
         ] {
             let r = box_at(bars.row.left() + CTRL_BOX * slot as f32);
-            if player_button(ui, p, r, ui.scope_id().with(("player-skip", label)), icon, 22.0, label, live)
+            if player_button(
+                ui,
+                p,
+                ButtonSpec {
+                    rect: r,
+                    id: ui.scope_id().with(("player-skip", label)),
+                    enabled: live,
+                    tooltip: label,
+                },
+                icon,
+                22.0,
+            )
                 .clicked()
             {
                 action.skip = Some(delta);
@@ -491,12 +506,14 @@ impl App {
         if player_button(
             ui,
             p,
-            fs_r,
-            ui.scope_id().with("player-fs"),
+            ButtonSpec {
+                rect: fs_r,
+                id: ui.scope_id().with("player-fs"),
+                enabled: true,
+                tooltip: if fullscreen { "Sair da tela cheia (F)" } else { "Tela cheia (F)" },
+            },
             if fullscreen { Icon::Minimize } else { Icon::Maximize },
             20.0,
-            if fullscreen { "Sair da tela cheia (F)" } else { "Tela cheia (F)" },
-            true,
         )
         .clicked()
         {
@@ -506,12 +523,14 @@ impl App {
         if player_button(
             ui,
             p,
-            gear_r,
-            ui.scope_id().with("player-gear"),
+            ButtonSpec {
+                rect: gear_r,
+                id: ui.scope_id().with("player-gear"),
+                enabled: true,
+                tooltip: "Configurações do player",
+            },
             Icon::Settings,
             20.0,
-            "Configurações do player",
-            true,
         )
         .clicked()
         {
@@ -524,12 +543,14 @@ impl App {
         if player_button(
             ui,
             p,
-            close_r,
-            ui.scope_id().with("player-close"),
+            ButtonSpec {
+                rect: close_r,
+                id: ui.scope_id().with("player-close"),
+                enabled: true,
+                tooltip: "Fechar player",
+            },
             Icon::X,
             20.0,
-            "Fechar player",
-            true,
         )
         .clicked()
         {
