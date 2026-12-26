@@ -125,7 +125,7 @@ impl App {
             centered(p, rect.center().x, head_y + 80.0, "Playlist vazia: adicione episódios pelo acervo");
             return action;
         }
-        self.playlist_rows(ui, p, outer, rect, pl, head_y, &mut action);
+        self.playlist_rows(ui, p, RowsSpec { outer, clip: rect, pl, head_y }, &mut action);
         action
     }
 
@@ -288,16 +288,8 @@ impl App {
     }
 
     /// As linhas da playlist: numeração, capa, título, anime e tamanho, cada uma com o X de remover.
-    fn playlist_rows(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        outer: Rect,
-        clip: Rect,
-        pl: &playlist::Playlist,
-        head_y: f32,
-        action: &mut PlaylistAction,
-    ) {
+    fn playlist_rows(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: RowsSpec, action: &mut PlaylistAction) {
+        let RowsSpec { outer, clip, pl, head_y } = spec;
         let mut play = None;
         let mut remove = None;
         for (i, item) in pl.items.iter().enumerate() {
@@ -697,6 +689,16 @@ fn playlist_height(n: usize) -> f32 {
 /// Retângulo da linha `i`, abaixo da faixa de títulos.
 fn playlist_row_rect(outer: Rect, head_y: f32, i: usize) -> Rect {
     Rect::from_min_size(pos2(outer.left(), head_y + PL_ROWS_TOP + i as f32 * PL_ROW_H), vec2(outer.width(), PL_ROW_H))
+}
+
+/// As linhas da playlist enquanto se desenham: onde a lista inteira cai, o recorte visível, a
+/// playlist aberta e a linha da faixa de títulos.
+#[derive(Clone, Copy)]
+struct RowsSpec<'a> {
+    outer: Rect,
+    clip: Rect,
+    pl: &'a playlist::Playlist,
+    head_y: f32,
 }
 
 /// Id do anime dentro de uma capa `anime:<id>`; qualquer outra especificação não aponta para o
