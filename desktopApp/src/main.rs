@@ -2141,7 +2141,8 @@ impl App {
                 // baixar o capítulo inteiro. Com o arquivo já no cache, o caminho local sai mais
                 // barato que alguns blocos de rede.
                 if !file.exists() && matches!(chapter::kind_of(&title), chapter::Kind::Zip) {
-                    match open_remote_contents(&client, &remote, start, Some(&cancel)) {
+                    let tail = std::sync::Arc::new(RemoteTail::new());
+                    match open_remote_contents(&client, &remote, start, Some(&cancel), &tail) {
                         Ok(RemoteContents::Chapters(chapters)) => {
                             return Ok(ReaderMsg::Chapters { id, chapters })
                         }
@@ -2151,7 +2152,7 @@ impl App {
                                 pages,
                                 index,
                                 image,
-                                source: ReaderSource::Remote { client, session, remote, len },
+                                source: ReaderSource::Remote { client, session, remote, len, tail },
                             })
                         }
                         // Servidor sem `Range`, zip estranho ou rede fora: baixar e abrir como antes.
@@ -2235,7 +2236,7 @@ impl App {
                             // índice remoto, então baixa uma vez para o cache e extrai dali, que é o
                             // mesmo caminho de quando o contêiner já estava em disco.
                             if chapter::kind_of(&container) == chapter::Kind::Zip {
-                                let mut source = RemoteZip::open(&client, container.clone(), None)?;
+                                let mut source = RemoteZip::open(&client, container.clone(), None, None)?;
                                 chapter::extract_from(&mut source, &name, &file)?;
                             } else {
                                 let nome = std::path::Path::new(&container)
@@ -3625,25 +3626,37 @@ struct RemoteZip<'a> {
     remote: String,
     len: u64,
     pos: u64,
-    block: Vec<u8>,
+    block: std::sync::Arc<Vec<u8>>,
     block_start: u64,
     /// Fechar o leitor no meio de uma página não precisa esperar o resto dos blocos descer.
     cancel: Option<&'a std::sync::atomic::AtomicBool>,
+    /// Onde o bloco do fim fica guardado entre as páginas do capítulo.
+    tail: Option<&'a RemoteTail>,
 }
 
+/// Bloco do fim do arquivo, que é o mesmo em toda página: o zip relê o diretório central cada vez que
+/// abre, e guardá-lo aqui economiza uma requisição por página. Preenchido pela primeira leitura.
+type RemoteTail = std::sync::OnceLock<std::sync::Arc<Vec<u8>>>;
+
 const REMOTE_BLOCK: u64 = 256 * 1024;
+
+/// Início do último bloco do arquivo, onde fica o fim do diretório central.
+fn tail_start(len: u64) -> u64 {
+    len.saturating_sub(1) / REMOTE_BLOCK * REMOTE_BLOCK
+}
 
 impl<'a> RemoteZip<'a> {
     fn open(
         client: &'a anitsu::Client,
         remote: String,
         cancel: Option<&'a std::sync::atomic::AtomicBool>,
+        tail: Option<&'a RemoteTail>,
     ) -> Result<Self, String> {
         let probe = client.probe(&remote).map_err(|e| e.to_string())?;
         if !probe.partial || probe.total == 0 {
             return Err("servidor não aceita Range".to_owned());
         }
-        Ok(Self::with_len(client, remote, probe.total, cancel))
+        Ok(Self::with_len(client, remote, probe.total, cancel, tail))
     }
 
     /// Mesmo leitor com o tamanho já sabido: cada página seguinte economiza um `probe`.
@@ -3652,8 +3665,18 @@ impl<'a> RemoteZip<'a> {
         remote: String,
         len: u64,
         cancel: Option<&'a std::sync::atomic::AtomicBool>,
+        tail: Option<&'a RemoteTail>,
     ) -> Self {
-        Self { client, remote, len, pos: 0, block: Vec::new(), block_start: 0, cancel }
+        Self {
+            client,
+            remote,
+            len,
+            pos: 0,
+            block: std::sync::Arc::new(Vec::new()),
+            block_start: 0,
+            cancel,
+            tail,
+        }
     }
 
     /// Busca o bloco que cobre `pos` (e pelo menos `want` bytes), sem passar do fim do arquivo.
@@ -3662,12 +3685,24 @@ impl<'a> RemoteZip<'a> {
             return Err(std::io::Error::other("leitura cancelada"));
         }
         let start = self.pos - self.pos % REMOTE_BLOCK;
+        // O bloco do fim é sempre o mesmo: depois da primeira leitura, vem da semente em vez da rede.
+        let tail = start == tail_start(self.len);
+        if tail && let Some(guardado) = self.tail.and_then(|tail| tail.get()) {
+            self.block = std::sync::Arc::clone(guardado);
+            self.block_start = start;
+            return Ok(());
+        }
         let span = REMOTE_BLOCK.max(want as u64);
         let end = (start + span - 1).min(self.len.saturating_sub(1));
-        self.block = self
-            .client
-            .range(&self.remote, start, end)
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        let block = std::sync::Arc::new(
+            self.client
+                .range(&self.remote, start, end)
+                .map_err(|e| std::io::Error::other(e.to_string()))?,
+        );
+        if tail && let Some(semente) = self.tail {
+            let _ = semente.set(std::sync::Arc::clone(&block));
+        }
+        self.block = block;
         self.block_start = start;
         Ok(())
     }
@@ -3712,14 +3747,19 @@ impl std::io::Seek for RemoteZip<'_> {
 #[derive(Clone)]
 enum ReaderSource {
     File,
-    /// Zip remoto: cliente da sessão, caminho, tamanho e a sessão, que serve para refazer o cliente
-    /// quando o token vence no meio do capítulo.
-    Remote { client: anitsu::Client, session: Value, remote: String, len: u64 },
+    /// Zip remoto: cliente da sessão, caminho, tamanho, a sessão, que serve para refazer o cliente
+    /// quando o token vence no meio do capítulo, e o bloco do fim já lido.
+    Remote {
+        client: anitsu::Client,
+        session: Value,
+        remote: String,
+        len: u64,
+        tail: std::sync::Arc<RemoteTail>,
+    },
 }
 
-/// Bytes de uma página, da fonte que o capítulo usa. A página remota custa o trecho dela; como cada
-/// leitura abre o zip do zero, ela custa também o bloco onde fica o diretório central (medido: dois
-/// blocos de 256 KB por página, um no fim e um no membro).
+/// Bytes de uma página, da fonte que o capítulo usa. A página remota custa o trecho dela mais o bloco
+/// que o guarda; o bloco do fim (o do diretório central) vem da semente do capítulo, não da rede.
 fn read_page(
     source: &ReaderSource,
     file: &std::path::Path,
@@ -3728,8 +3768,8 @@ fn read_page(
 ) -> Result<Vec<u8>, String> {
     match source {
         ReaderSource::File => chapter::page(file, name),
-        ReaderSource::Remote { client, session, remote, len } => {
-            let mut zip = RemoteZip::with_len(client, remote.clone(), *len, cancel);
+        ReaderSource::Remote { client, session, remote, len, tail } => {
+            let mut zip = RemoteZip::with_len(client, remote.clone(), *len, cancel, Some(tail));
             match chapter::page_from(&mut zip, name) {
                 // O token vale uma hora: aberto o capítulo, ele pode vencer antes da última página.
                 // Aqui o cliente é refeito pela sessão (que se renova se precisar) e a página é
@@ -3737,7 +3777,7 @@ fn read_page(
                 Err(e) if e.contains("HTTP 401") => {
                     let (_, novo) = session_client(session.clone()).map_err(|e| e.to_string())?;
                     chapter::page_from(
-                        &mut RemoteZip::with_len(&novo, remote.clone(), *len, cancel),
+                        &mut RemoteZip::with_len(&novo, remote.clone(), *len, cancel, Some(tail)),
                         name,
                     )
                 }
@@ -3762,8 +3802,9 @@ fn open_remote_contents(
     remote: &str,
     start: usize,
     cancel: Option<&std::sync::atomic::AtomicBool>,
+    tail: &RemoteTail,
 ) -> Result<RemoteContents, String> {
-    let mut zip = RemoteZip::open(client, remote.to_owned(), cancel)?;
+    let mut zip = RemoteZip::open(client, remote.to_owned(), cancel, Some(tail))?;
     let len = zip.len;
     let pages = match chapter::contents_from(&mut zip)? {
         chapter::Contents::Pages(pages) => pages,
@@ -5797,7 +5838,7 @@ mod tests {
         // inteiro em vez de listar o contêiner, que é justamente o que o retry evita.
         let (base, _served) = serve_ranges(body, 1);
         let client = anitsu::Client::new(&base, "a=1").unwrap();
-        let mut source = RemoteZip::open(&client, "Mangás/x/Caps.zip".to_owned(), None).unwrap();
+        let mut source = RemoteZip::open(&client, "Mangás/x/Caps.zip".to_owned(), None, None).unwrap();
         assert_eq!(
             chapter::contents_from(&mut source).unwrap(),
             chapter::Contents::Chapters(vec!["Cap. 1.zip".to_owned()])
@@ -5830,7 +5871,8 @@ mod tests {
 
         let (base, served) = serve_ranges(body, 0);
         let client = anitsu::Client::new(&base, "a=1").unwrap();
-        let mut source = RemoteZip::open(&client, "Mangás/Serie/Caps. 1-1000.zip".to_owned(), None).unwrap();
+        let mut source =
+            RemoteZip::open(&client, "Mangás/Serie/Caps. 1-1000.zip".to_owned(), None, None).unwrap();
         match chapter::contents_from(&mut source).unwrap() {
             chapter::Contents::Chapters(chapters) => {
                 assert_eq!(chapters.len(), 1000);
@@ -5884,20 +5926,34 @@ mod tests {
         let client = anitsu::Client::new(&base, "a=1").unwrap();
 
         // Abertura: a lista de páginas e a página salva, sem baixar o capítulo.
-        let (pages, index, len) = match open_remote_contents(&client, "Mangás/x/Cap 01.cbz", 4, None).unwrap() {
-            RemoteContents::Pages { pages, index, len, .. } => (pages, index, len),
-            RemoteContents::Chapters(_) => panic!("capítulo único tem páginas, não capítulos"),
-        };
+        let tail = std::sync::Arc::new(RemoteTail::new());
+        let (pages, index, len) =
+            match open_remote_contents(&client, "Mangás/x/Cap 01.cbz", 4, None, &tail).unwrap() {
+                RemoteContents::Pages { pages, index, len, .. } => (pages, index, len),
+                RemoteContents::Chapters(_) => panic!("capítulo único tem páginas, não capítulos"),
+            };
         assert_eq!(pages.len(), 60);
         assert_eq!(pages[0], "1.png");
         assert_eq!(index, 4, "começa na página que ficou salva");
         assert_eq!(len as usize, total);
 
         // A virada usa a mesma fonte: a página vem do zip remoto, não de um arquivo em disco.
-        let source =
-            ReaderSource::Remote { client, session: Value::Null, remote: "Mangás/x/Cap 01.cbz".to_owned(), len };
+        let source = ReaderSource::Remote {
+            client,
+            session: Value::Null,
+            remote: "Mangás/x/Cap 01.cbz".to_owned(),
+            len,
+            tail,
+        };
+        // O bloco do fim veio na abertura e ficou guardado: a página seguinte custa um pedido só.
+        let antes = served.lock().unwrap().len();
         let bytes = read_page(&source, std::path::Path::new("nao-existe.cbz"), "6.png", None).unwrap();
         assert_eq!(bytes, page_png(6), "a página que veio por Range é a do zip, byte a byte");
+        assert_eq!(
+            served.lock().unwrap().len(),
+            antes + 1,
+            "a página seguinte não relê o diretório central"
+        );
 
         // O ponto do exercício: abrir e virar uma página custa uma fração do arquivo.
         let ranges = served.lock().unwrap().clone();
@@ -5930,6 +5986,7 @@ mod tests {
             session: Value::Null,
             remote: remote.to_owned(),
             len,
+            tail: std::sync::Arc::new(RemoteTail::new()),
         };
         // O leitor fechou: a thread da página que estava na fila não pede mais nada.
         let cancel = std::sync::atomic::AtomicBool::new(true);
