@@ -13,6 +13,14 @@ const PAD: f32 = 24.0;
 /// Altura dos campos de texto e dos chips de escolha.
 const FIELD_H: f32 = 36.0;
 const CHIP_H: f32 = 34.0;
+/// Largura e altura dos botões do pé do modal: Cancelar, Salvar e Fechar. A altura é a mesma
+/// dos campos.
+const MODAL_BTN_W: f32 = 100.0;
+const MODAL_BTN_H: f32 = 36.0;
+/// Distância da base do card até o topo dos botões do pé.
+const MODAL_FOOTER: f32 = 56.0;
+/// Respiro entre o rótulo de um campo e o controle dele.
+const MODAL_LABEL_GAP: f32 = 22.0;
 
 /// O que o modal pediu, para aplicar depois de desenhar. Os campos de texto e os chips devolvem o
 /// valor novo em vez de gravar em `settings.current`.
@@ -97,7 +105,7 @@ fn chip(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, id: egui::Id, label: &str
 /// Créditos do legado e do Rust, um parágrafo por nome. Devolve o y livre embaixo.
 fn about_credits(p: &egui::Painter, card: Rect) -> f32 {
     let mut y = card.top() + 86.0;
-    let width = card.width() - 48.0;
+    let width = card.width() - PAD * 2.0;
     text(p, pos2(card.left() + PAD, y), "Créditos:", font(15.0, 700), FOREGROUND());
     y += 26.0;
 
@@ -230,11 +238,11 @@ impl App {
             text(p, pos2(card.left() + PAD, y), &truncate(err, 60), font(12.0, 400), DESTRUCTIVE());
         }
 
-        let cancel_btn = Rect::from_min_size(pos2(card.right() - 236.0, card.bottom() - 56.0), vec2(100.0, 36.0));
+        let cancel_btn = Rect::from_min_size(pos2(card.right() - 236.0, card.bottom() - MODAL_FOOTER), vec2(MODAL_BTN_W, MODAL_BTN_H));
         if secondary_button(ui, p, cancel_btn, ui.scope_id().with("settings-cancel"), "Cancelar", true, "Descartar").clicked() {
             action.cancel = true;
         }
-        let save_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
+        let save_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - MODAL_FOOTER), vec2(MODAL_BTN_W, MODAL_BTN_H));
         if primary_button(ui, p, save_btn, ui.scope_id().with("settings-save"), "Salvar", true, "Salvar preferências").clicked() {
             action.save = true;
         }
@@ -243,7 +251,7 @@ impl App {
     /// Onde os downloads vão parar.
     fn settings_dest(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
         text(p, pos2(card.left() + PAD, y), "Destino dos downloads", font(13.0, 500), FOREGROUND());
-        let r = Rect::from_min_size(pos2(card.left() + PAD, y + 22.0), vec2(card.width() - 48.0, FIELD_H));
+        let r = Rect::from_min_size(pos2(card.left() + PAD, y + MODAL_LABEL_GAP), vec2(card.width() - PAD * 2.0, FIELD_H));
         // O campo desenha o texto que está digitando; quem guarda é o apply.
         let mut dir = self.settings.current.download_dir.clone();
         field_box(ui, p, r, &mut dir, 13.0, vec2(10.0, 7.0));
@@ -265,7 +273,7 @@ impl App {
         {
             let x = card.left() + PAD + i as f32 * (col_w + 12.0);
             text(p, pos2(x, y), label, font(13.0, 500), FOREGROUND());
-            let box_r = Rect::from_min_size(pos2(x, y + 22.0), vec2(col_w, FIELD_H));
+            let box_r = Rect::from_min_size(pos2(x, y + MODAL_LABEL_GAP), vec2(col_w, FIELD_H));
             p.rect_filled(box_r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
             p.rect_stroke(box_r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
             text(p, pos2(box_r.left() + 12.0, box_r.center().y - 9.0), &value.to_string(), font(14.0, 500), FOREGROUND());
@@ -295,9 +303,9 @@ impl App {
             ("TWICE", "twice"),
             ("TWICE escuro", "twice-dark"),
         ];
-        let pw = (card.width() - 48.0 + 10.0) / themes.len() as f32 - 10.0;
+        let pw = (card.width() - PAD * 2.0 + 10.0) / themes.len() as f32 - 10.0;
         for (i, (label, value)) in themes.into_iter().enumerate() {
-            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (pw + 10.0), y + 22.0), vec2(pw, CHIP_H));
+            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (pw + 10.0), y + MODAL_LABEL_GAP), vec2(pw, CHIP_H));
             let active = self.settings.current.theme == value;
             let resp = ui.interact(r, ui.scope_id().with(("theme", value)), Sense::click());
             let rad = if theme::is_twice() { 17 } else { RADIUS_CONTROL };
@@ -327,7 +335,7 @@ impl App {
             .into_iter()
             .enumerate()
         {
-            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (nw + 10.0), y + 22.0), vec2(nw, CHIP_H));
+            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (nw + 10.0), y + MODAL_LABEL_GAP), vec2(nw, CHIP_H));
             let active = self.settings.current.acervo_notice_period == value;
             let id = ui.scope_id().with(("acervo-notice", value));
             if chip(ui, p, r, id, label, active, 12.0).clicked() {
@@ -342,7 +350,7 @@ impl App {
         let col_w = two_cols(card);
         text(p, pos2(card.left() + PAD, y), "Discord Rich Presence", font(13.0, 500), FOREGROUND());
         for (i, (label, value)) in [("Ligado", true), ("Desligado", false)].into_iter().enumerate() {
-            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (col_w + 12.0), y + 22.0), vec2(col_w, CHIP_H));
+            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (col_w + 12.0), y + MODAL_LABEL_GAP), vec2(col_w, CHIP_H));
             let active = self.settings.current.discord_presence == value;
             let id = ui.scope_id().with(("discord-rpc", value));
             if chip(ui, p, r, id, label, active, 13.0).clicked() {
@@ -369,7 +377,7 @@ impl App {
             .into_iter()
             .enumerate()
         {
-            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (pw + 10.0), y + 22.0), vec2(pw, CHIP_H));
+            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (pw + 10.0), y + MODAL_LABEL_GAP), vec2(pw, CHIP_H));
             let active = self.settings.current.player == value;
             let id = ui.scope_id().with(("player", value));
             if chip(ui, p, r, id, label, active, 12.0).clicked() {
@@ -418,7 +426,7 @@ impl App {
         let y = about_credits(p, card);
         about_footer(p, card, y);
 
-        let ok_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
+        let ok_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - MODAL_FOOTER), vec2(MODAL_BTN_W, MODAL_BTN_H));
         if primary_button(ui, p, ok_btn, ui.scope_id().with("about-ok"), "Fechar", true, "Fechar").clicked() {
             action.close = true;
         }
