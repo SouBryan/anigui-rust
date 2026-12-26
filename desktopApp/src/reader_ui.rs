@@ -33,6 +33,11 @@ impl App {
                 reader.webtoon_scroll = rest.scroll;
                 reader.webtoon_step = rest.step;
                 reader.webtoon_anchor = None;
+                // Igual ao modo paginado: chegar na página que falhou limpa a marca, e a pré-busca
+                // pede ela de novo.
+                if rest.index != reader.index {
+                    reader.failed.remove(&rest.index);
+                }
                 reader.index = rest.index;
             }
         }
