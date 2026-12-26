@@ -411,7 +411,7 @@ impl App {
         let inner_w = outer.right() - 1.0 - inner_left;
         let cols = table_cols(self.explorer.table_cols, inner_w);
         let head = Rect::from_min_size(pos2(inner_left, outer.top()), vec2(inner_w, TABLE_HEAD_H));
-        self.table_head(ui, p, files, head, cols, clip, &mut action);
+        self.table_head(ui, p, HeadSpec { files, rect: head, cols, clip }, &mut action);
 
         let now = ui.input(|i| i.time);
 
@@ -458,16 +458,8 @@ impl App {
     }
 
     /// Faixa de títulos da lista: marcar todos, nome das colunas e as divisórias arrastáveis.
-    fn table_head(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        files: &[FileInfo],
-        head: Rect,
-        cols: TableCols,
-        clip: Rect,
-        action: &mut ExplorerAction,
-    ) {
+    fn table_head(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: HeadSpec, action: &mut ExplorerAction) {
+        let HeadSpec { files, rect: head, cols, clip } = spec;
         let all_selected = !files.is_empty() && files.iter().all(|f| self.explorer.selected.contains(&f.name));
         let hdr_chk_hit = Rect::from_min_size(pos2(head.left() + 8.0, head.center().y - HIT_BOX / 2.0), vec2(HIT_BOX, HIT_BOX));
         let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(CHK_VIS, CHK_VIS));
@@ -639,6 +631,16 @@ struct TableCols {
     size_w: f32,
     date_w: f32,
     action_w: f32,
+}
+
+/// A faixa de títulos da lista e o que ela precisa para se desenhar: a listagem (para o marcar
+/// todos), o retângulo da faixa, as colunas e o recorte visível das divisórias.
+#[derive(Clone, Copy)]
+struct HeadSpec<'a> {
+    files: &'a [FileInfo],
+    rect: Rect,
+    cols: TableCols,
+    clip: Rect,
 }
 
 /// Uma linha da lista enquanto se desenha: onde ela cai, o que mostra e as colunas do quadro.
