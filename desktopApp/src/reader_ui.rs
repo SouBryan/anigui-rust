@@ -138,28 +138,42 @@ impl App {
         let zoom_clicked = reader_pill(
             ui,
             p,
-            zoom_rect,
-            ui.scope_id().with("reader-zoom"),
+            PillSpec {
+                rect: zoom_rect,
+                id: ui.scope_id().with("reader-zoom"),
+                active: view.zoom != 1.0,
+                tooltip: "+ / - ampliam, 0 volta a 100%",
+            },
             &format!("{}%", (view.zoom * 100.0).round() as i32),
-            view.zoom != 1.0,
-            "+ / - ampliam, 0 volta a 100%",
         )
         .clicked();
         // No contínuo a coluna já acompanha a largura: o encaixe não tem o que alternar.
         let fit_rect = Rect::from_min_size(pos2(zoom_rect.left() - PILL_W - PILL_GAP, bar.center().y - PILL_H / 2.0), vec2(PILL_W, PILL_H));
         let fit_clicked = !view.mode.is_webtoon()
-            && reader_pill(ui, p, fit_rect, ui.scope_id().with("reader-fit"), "FIT", view.fit_width, "Ajustar pela largura (F)")
+            && reader_pill(
+                ui,
+                p,
+                PillSpec {
+                    rect: fit_rect,
+                    id: ui.scope_id().with("reader-fit"),
+                    active: view.fit_width,
+                    tooltip: "Ajustar pela largura (F)",
+                },
+                "FIT",
+            )
                 .clicked();
         let mode_left = if view.mode.is_webtoon() { fit_rect.left() } else { fit_rect.left() - PILL_W - PILL_GAP };
         let mode_rect = Rect::from_min_size(pos2(mode_left, bar.center().y - PILL_H / 2.0), vec2(PILL_W, PILL_H));
         let mode_clicked = reader_pill(
             ui,
             p,
-            mode_rect,
-            ui.scope_id().with("reader-mode"),
+            PillSpec {
+                rect: mode_rect,
+                id: ui.scope_id().with("reader-mode"),
+                active: view.mode != ReaderMode::Ltr,
+                tooltip: "Modo de leitura: LTR ocidental, RTL mangá, WEB coluna contínua",
+            },
             view.mode.label(),
-            view.mode != ReaderMode::Ltr,
-            "Modo de leitura: LTR ocidental, RTL mangá, WEB coluna contínua",
         )
         .clicked();
         // A série aberta pode ter par no MyAnimeList; quando não tem e veio do AniList, o mesmo
@@ -168,10 +182,29 @@ impl App {
         let anilist_id = self.reader_anilist_id();
         let mal_rect = Rect::from_min_size(pos2(mode_rect.left() - PILL_W - PILL_GAP, bar.center().y - PILL_H / 2.0), vec2(PILL_W, PILL_H));
         let mal_clicked = if mal_id.is_some() {
-            reader_pill(ui, p, mal_rect, ui.scope_id().with("reader-mal"), "MAL", false, "Abrir no MyAnimeList")
+            reader_pill(
+                ui,
+                p,
+                PillSpec {
+                    rect: mal_rect,
+                    id: ui.scope_id().with("reader-mal"),
+                    active: false,
+                    tooltip: "Abrir no MyAnimeList",
+                },
+                "MAL",
+            )
                 .clicked()
         } else if anilist_id.is_some() {
-            reader_pill_anilist(ui, p, mal_rect, ui.scope_id().with("reader-anilist"), "Abrir no AniList")
+            reader_pill_anilist(
+                ui,
+                p,
+                PillSpec {
+                    rect: mal_rect,
+                    id: ui.scope_id().with("reader-anilist"),
+                    active: false,
+                    tooltip: "Abrir no AniList",
+                },
+            )
                 .clicked()
         } else {
             false

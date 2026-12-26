@@ -362,7 +362,17 @@ impl App {
         let mal_rect =
             Rect::from_min_size(pos2(video.left() + mal_x, video.top() + 12.0), vec2(44.0, 24.0));
         let mal_clicked = mal_id.is_some()
-            && reader_pill(ui, p, mal_rect, ui.scope_id().with("player-mal"), "MAL", false, "Abrir no MyAnimeList")
+            && reader_pill(
+                ui,
+                p,
+                PillSpec {
+                    rect: mal_rect,
+                    id: ui.scope_id().with("player-mal"),
+                    active: false,
+                    tooltip: "Abrir no MyAnimeList",
+                },
+                "MAL",
+            )
                 .clicked();
         if mal_clicked {
             action.open_mal = true;

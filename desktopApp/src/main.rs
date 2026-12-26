@@ -3082,17 +3082,20 @@ impl App {
 }
 
 
-/// Botão do player: 44x44, ícone branco e realce redondo de 10% no hover.
-/// Etiqueta clicável do cabeçalho do leitor (modo, encaixe, zoom).
-fn reader_pill(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
+/// Etiqueta do cabeçalho do leitor (modo, encaixe, zoom) e a do AniList: mesmo fundo redondo, com o
+/// texto ou a marca por cima.
+#[derive(Clone, Copy)]
+struct PillSpec<'a> {
     rect: Rect,
     id: egui::Id,
-    label: &str,
+    /// Ligada (o modo em uso) pinta o fundo com o acento e o texto forte; desligada fica em cinza.
     active: bool,
-    tooltip: &str,
-) -> egui::Response {
+    tooltip: &'a str,
+}
+
+/// Etiqueta clicável do cabeçalho do leitor, com o texto por cima do fundo.
+fn reader_pill(ui: &mut egui::Ui, p: &egui::Painter, spec: PillSpec, label: &str) -> egui::Response {
+    let PillSpec { rect, id, active, tooltip } = spec;
     let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
     let bg = if active {
         PRIMARY_HALF()
@@ -3110,13 +3113,8 @@ fn reader_pill(
 
 /// Pílula com a marca do AniList no lugar do texto: mesmo fundo, mesmo tamanho e mesma cor da do
 /// MAL, para as duas se lerem como o mesmo botão.
-fn reader_pill_anilist(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
-    tooltip: &str,
-) -> egui::Response {
+fn reader_pill_anilist(ui: &mut egui::Ui, p: &egui::Painter, spec: PillSpec) -> egui::Response {
+    let PillSpec { rect, id, tooltip, .. } = spec;
     let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
     let bg = if resp.hovered() { Color32::from_rgb(28, 28, 36) } else { Color32::from_rgb(20, 20, 26) };
     p.rect_filled(rect, CornerRadius::same(6), bg);
@@ -3125,6 +3123,7 @@ fn reader_pill_anilist(
     resp
 }
 
+/// Botão do player: 44x44, ícone branco e realce redondo de 10% no hover.
 fn player_button(ui: &mut egui::Ui, p: &egui::Painter, spec: ButtonSpec, icon: Icon, size: f32) -> egui::Response {
     let ButtonSpec { rect, id, enabled, tooltip } = spec;
     let sense = if enabled { Sense::click() } else { Sense::hover() };
