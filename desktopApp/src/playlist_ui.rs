@@ -7,6 +7,20 @@ use super::*;
 const PL_HEADER_H: f32 = 152.0;
 /// Altura de uma linha da lista e o respiro entre a linha de títulos e a primeira.
 const PL_ROW_H: f32 = 56.0;
+/// Respiro entre a capa e a faixa de títulos.
+const PL_HEAD_GAP: f32 = 20.0;
+/// Respiro entre a capa e a coluna de texto ao lado dela.
+const PL_COVER_GAP: f32 = 22.0;
+/// Altura dos três botões do cabeçalho da playlist.
+const PL_BTN_H: f32 = 42.0;
+/// Colunas da lista: onde o título começa, e a distância do anime até a direita.
+const PL_TITLE_X: f32 = 110.0;
+const PL_ANIME_X: f32 = 250.0;
+/// Passo das linhas do seletor de capa e o recuo lateral dele.
+const COVER_ROW_H: f32 = 44.0;
+const COVER_PAD: f32 = 8.0;
+/// Recuo lateral das linhas do seletor de playlists.
+const PICK_PAD: f32 = 6.0;
 const PL_ROWS_TOP: f32 = 26.0;
 
 impl App {
@@ -104,7 +118,7 @@ impl App {
         let has_items = !pl.items.is_empty();
         self.playlist_actions(ui, p, mosaic, has_items, &mut action);
 
-        let head_y = outer.top() + PL_HEADER_H + 20.0;
+        let head_y = outer.top() + PL_HEADER_H + PL_HEAD_GAP;
         playlist_table_head(p, outer, head_y);
 
         if !has_items {
@@ -181,7 +195,7 @@ impl App {
         pl: &playlist::Playlist,
         action: &mut PlaylistAction,
     ) {
-        let tx = mosaic.right() + 22.0;
+        let tx = mosaic.right() + PL_COVER_GAP;
         text(p, pos2(tx, mosaic.top() + 4.0), "PLAYLIST", font(11.0, 700), PRIMARY());
 
         let mut rename_to: Option<(String, bool)> = None;
@@ -246,14 +260,14 @@ impl App {
         has_items: bool,
         action: &mut PlaylistAction,
     ) {
-        let tx = mosaic.right() + 22.0;
+        let tx = mosaic.right() + PL_COVER_GAP;
         let by = mosaic.bottom() - 42.0;
-        if primary_button(ui, p, Rect::from_min_size(pos2(tx, by), vec2(148.0, 42.0)), ui.scope_id().with("pl-play"), "Reproduzir", has_items, "Tocar a playlist").clicked()
+        if primary_button(ui, p, Rect::from_min_size(pos2(tx, by), vec2(148.0, PL_BTN_H)), ui.scope_id().with("pl-play"), "Reproduzir", has_items, "Tocar a playlist").clicked()
             && has_items
         {
             action.play = Some((0, false));
         }
-        if secondary_button(ui, p, Rect::from_min_size(pos2(tx + 160.0, by), vec2(118.0, 42.0)), ui.scope_id().with("pl-shuffle"), "Aleatório", has_items, "Ordem aleatória").clicked()
+        if secondary_button(ui, p, Rect::from_min_size(pos2(tx + 160.0, by), vec2(118.0, PL_BTN_H)), ui.scope_id().with("pl-shuffle"), "Aleatório", has_items, "Ordem aleatória").clicked()
             && has_items
         {
             action.play = Some((0, true));
@@ -261,7 +275,7 @@ impl App {
         if secondary_button(
             ui,
             p,
-            Rect::from_min_size(pos2(tx + 290.0, by), vec2(188.0, 42.0)),
+            Rect::from_min_size(pos2(tx + 290.0, by), vec2(188.0, PL_BTN_H)),
             ui.scope_id().with("pl-add"),
             "Adicionar episódios",
             true,
@@ -319,8 +333,8 @@ impl App {
                 .map(|e| e.title.clone())
                 .or_else(|| anime_of(&item.path).and_then(|p| p.rsplit('/').next().map(|s| s.to_owned())))
                 .unwrap_or_default();
-            let title_x = row.left() + 110.0;
-            let anime_x = outer.right() - 250.0;
+            let title_x = row.left() + PL_TITLE_X;
+            let anime_x = outer.right() - PL_ANIME_X;
             let title = truncate_w(p, &item.name, font(14.0, 600), anime_x - title_x - 24.0);
             text(p, pos2(title_x, row.center().y - 9.0), &title, font(14.0, 600), FOREGROUND());
             text(
@@ -420,7 +434,7 @@ impl App {
 
         let custom = pl.cover.is_some();
         let w = 300.0;
-        let h = 30.0 + picks.len() as f32 * 44.0 + 8.0 + 40.0 + if custom { 40.0 } else { 0.0 } + 26.0;
+        let h = 30.0 + picks.len() as f32 * COVER_ROW_H + 8.0 + 40.0 + if custom { 40.0 } else { 0.0 } + 26.0;
         let max_x = (ui.clip_rect().right() - 8.0).max(anchor.left() + w);
         let x = (anchor.right() + 12.0).min(max_x - w).max(anchor.left());
         let panel = Rect::from_min_size(pos2(x, anchor.top()), vec2(w, h));
@@ -441,7 +455,7 @@ impl App {
         let mut set: Option<Option<String>> = None;
         let mut y = panel.top() + 30.0;
         for e in &picks {
-            let row = Rect::from_min_size(pos2(panel.left() + 8.0, y), vec2(w - 16.0, 40.0));
+            let row = Rect::from_min_size(pos2(panel.left() + COVER_PAD, y), vec2(w - COVER_PAD * 2.0, 40.0));
             let resp = ui.interact(row, ui.scope_id().with(("pl-cover-pick", e.id)), Sense::click());
             if resp.hovered() {
                 p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
@@ -466,11 +480,11 @@ impl App {
             if resp.clicked() {
                 set = Some(Some(spec));
             }
-            y += 44.0;
+            y += COVER_ROW_H;
         }
 
         y += 8.0;
-        let file_btn = Rect::from_min_size(pos2(panel.left() + 8.0, y), vec2(w - 16.0, 32.0));
+        let file_btn = Rect::from_min_size(pos2(panel.left() + COVER_PAD, y), vec2(w - COVER_PAD * 2.0, 32.0));
         if secondary_button(
             ui,
             p,
@@ -488,7 +502,7 @@ impl App {
         y += 40.0;
 
         if custom {
-            let reset = Rect::from_min_size(pos2(panel.left() + 8.0, y), vec2(w - 16.0, 32.0));
+            let reset = Rect::from_min_size(pos2(panel.left() + COVER_PAD, y), vec2(w - COVER_PAD * 2.0, 32.0));
             if secondary_button(
                 ui,
                 p,
@@ -575,7 +589,7 @@ impl App {
 
         let mut chosen = None;
         for (i, pl) in self.playlists.store.playlists.iter().take(6).enumerate() {
-            let row = Rect::from_min_size(pos2(panel.left() + 6.0, panel.top() + 8.0 + i as f32 * row_h), vec2(w - 12.0, row_h));
+            let row = Rect::from_min_size(pos2(panel.left() + PICK_PAD, panel.top() + 8.0 + i as f32 * row_h), vec2(w - PICK_PAD * 2.0, row_h));
             let resp = ui.interact(row, ui.scope_id().with(("pl-pick", i)), Sense::click());
             if resp.hovered() {
                 p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
@@ -593,7 +607,7 @@ impl App {
             }
         }
 
-        let new_row = Rect::from_min_size(pos2(panel.left() + 6.0, panel.top() + 8.0 + shown as f32 * row_h), vec2(w - 12.0, row_h));
+        let new_row = Rect::from_min_size(pos2(panel.left() + PICK_PAD, panel.top() + 8.0 + shown as f32 * row_h), vec2(w - PICK_PAD * 2.0, row_h));
         let new_resp = ui.interact(new_row, ui.scope_id().with("pl-pick-new"), Sense::click());
         if new_resp.hovered() {
             p.rect_filled(new_row, CornerRadius::same(6), SECONDARY_HALF());
@@ -677,7 +691,7 @@ struct PickerAction {
 
 /// Altura total da playlist aberta: cabeçalho, faixa dos títulos e as linhas.
 fn playlist_height(n: usize) -> f32 {
-    PL_HEADER_H + 20.0 + PL_ROWS_TOP + n as f32 * PL_ROW_H + 8.0
+    PL_HEADER_H + PL_HEAD_GAP + PL_ROWS_TOP + n as f32 * PL_ROW_H + 8.0
 }
 
 /// Retângulo da linha `i`, abaixo da faixa de títulos.
@@ -706,8 +720,8 @@ fn playlist_meta(items: &[playlist::Item]) -> String {
 /// Faixa de títulos acima das linhas, com o nome de cada coluna.
 fn playlist_table_head(p: &egui::Painter, outer: Rect, head_y: f32) {
     p.hline(outer.left()..=outer.right(), head_y, Stroke::new(1.0, BORDER_HALF()));
-    text(p, pos2(outer.left() + 110.0, head_y + 8.0), "TÍTULO", font(11.0, 600), MUTED());
-    text(p, pos2(outer.right() - 250.0, head_y + 8.0), "ANIME", font(11.0, 600), MUTED());
+    text(p, pos2(outer.left() + PL_TITLE_X, head_y + 8.0), "TÍTULO", font(11.0, 600), MUTED());
+    text(p, pos2(outer.right() - PL_ANIME_X, head_y + 8.0), "ANIME", font(11.0, 600), MUTED());
     text(p, pos2(outer.right() - 96.0, head_y + 8.0), "TAMANHO", font(11.0, 600), MUTED());
 }
 
