@@ -170,25 +170,69 @@ impl App {
         let can_up = !self.explorer.path.is_empty();
 
         let back_r = Rect::from_min_size(pos2(x, cy - HEADER_CTRL_H / 2.0), vec2(HEADER_CTRL_H, HEADER_CTRL_H));
-        if icon_button(ui, p, back_r, ui.scope_id().with("nav-back"), Icon::ArrowLeft, FOREGROUND(), can_back, "Voltar").clicked() {
+        if icon_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: back_r,
+                id: ui.scope_id().with("nav-back"),
+                enabled: can_back,
+                tooltip: "Voltar",
+            },
+            Icon::ArrowLeft,
+            FOREGROUND(),
+        ).clicked() {
             action.back = true;
         }
         x += NAV_STEP;
 
         let fwd_r = Rect::from_min_size(pos2(x, cy - HEADER_CTRL_H / 2.0), vec2(HEADER_CTRL_H, HEADER_CTRL_H));
-        if icon_button(ui, p, fwd_r, ui.scope_id().with("nav-fwd"), Icon::ArrowRight, FOREGROUND(), can_fwd, "Avançar").clicked() {
+        if icon_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: fwd_r,
+                id: ui.scope_id().with("nav-fwd"),
+                enabled: can_fwd,
+                tooltip: "Avançar",
+            },
+            Icon::ArrowRight,
+            FOREGROUND(),
+        ).clicked() {
             action.forward = true;
         }
         x += NAV_STEP;
 
         let up_r = Rect::from_min_size(pos2(x, cy - HEADER_CTRL_H / 2.0), vec2(HEADER_CTRL_H, HEADER_CTRL_H));
-        if icon_button(ui, p, up_r, ui.scope_id().with("nav-up"), Icon::ArrowUp, FOREGROUND(), can_up, "Subir um nível").clicked() {
+        if icon_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: up_r,
+                id: ui.scope_id().with("nav-up"),
+                enabled: can_up,
+                tooltip: "Subir um nível",
+            },
+            Icon::ArrowUp,
+            FOREGROUND(),
+        ).clicked() {
             action.up = true;
         }
         x += NAV_STEP;
 
         let ref_r = Rect::from_min_size(pos2(x, cy - HEADER_CTRL_H / 2.0), vec2(HEADER_CTRL_H, HEADER_CTRL_H));
-        if icon_button(ui, p, ref_r, ui.scope_id().with("nav-refresh"), Icon::RefreshCw, FOREGROUND(), !self.demo && self.session.value.is_some(), "Atualizar").clicked() {
+        if icon_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: ref_r,
+                id: ui.scope_id().with("nav-refresh"),
+                enabled: !self.demo && self.session.value.is_some(),
+                tooltip: "Atualizar",
+            },
+            Icon::RefreshCw,
+            FOREGROUND(),
+        ).clicked() {
             action.refresh = true;
         }
         x += 44.0;

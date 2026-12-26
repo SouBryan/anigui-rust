@@ -3,6 +3,27 @@
 
 use super::*;
 
+/// O que um botão precisa para existir: o retângulo, o id estável do clique, se ele responde e o
+/// recado que o rato mostra. O conteúdo (ícone ou rótulo) vai à parte, porque muda de botão para
+/// botão.
+#[derive(Clone, Copy)]
+pub(crate) struct ButtonSpec<'a> {
+    pub(crate) rect: Rect,
+    pub(crate) id: egui::Id,
+    /// Botão desligado não recebe clique e é desenhado apagado.
+    pub(crate) enabled: bool,
+    pub(crate) tooltip: &'a str,
+}
+
+/// O que uma marcação precisa: a área do clique, o quadrado desenhado e quem guarda o estado.
+#[derive(Clone, Copy)]
+pub(crate) struct CheckSpec {
+    pub(crate) hit: Rect,
+    pub(crate) visual: Rect,
+    pub(crate) id: egui::Id,
+    pub(crate) checked: bool,
+}
+
 pub(crate) fn draw_panel(p: &egui::Painter, rect: Rect, radius: u8) {
     if theme::is_twice() {
         let r = radius.max(16);
@@ -25,13 +46,11 @@ pub(crate) fn draw_focus_ring(p: &egui::Painter, rect: Rect, radius: u8, has_foc
 pub(crate) fn icon_button(
     ui: &mut egui::Ui,
     p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
+    spec: ButtonSpec,
     icon: Icon,
     color: Color32,
-    enabled: bool,
-    tooltip: &str,
 ) -> egui::Response {
+    let ButtonSpec { rect, id, enabled, tooltip } = spec;
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect.intersect(p.clip_rect()), id, sense).on_hover_text(tooltip);
     if enabled && resp.hovered() {
@@ -52,12 +71,10 @@ pub(crate) fn icon_button(
 pub(crate) fn primary_button(
     ui: &mut egui::Ui,
     p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
+    spec: ButtonSpec,
     label: &str,
-    enabled: bool,
-    tooltip: &str,
 ) -> egui::Response {
+    let ButtonSpec { rect, id, enabled, tooltip } = spec;
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
     let bg = if !enabled {
@@ -104,12 +121,10 @@ pub(crate) fn primary_button(
 pub(crate) fn secondary_button(
     ui: &mut egui::Ui,
     p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
+    spec: ButtonSpec,
     label: &str,
-    enabled: bool,
-    tooltip: &str,
 ) -> egui::Response {
+    let ButtonSpec { rect, id, enabled, tooltip } = spec;
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
     let twice = theme::is_twice();
@@ -145,17 +160,16 @@ pub(crate) fn secondary_button(
 pub(crate) fn notice_button(
     ui: &mut egui::Ui,
     p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
+    spec: ButtonSpec,
     icon: Icon,
     label: &str,
     primary: bool,
-    tooltip: &str,
 ) -> egui::Response {
+    let ButtonSpec { rect, .. } = spec;
     let resp = if primary {
-        primary_button(ui, p, rect, id, "", true, tooltip)
+        primary_button(ui, p, spec, "")
     } else {
-        secondary_button(ui, p, rect, id, "", true, tooltip)
+        secondary_button(ui, p, spec, "")
     };
     let twice = theme::is_twice();
     let f = font(12.0, if twice { 700 } else { 500 });
@@ -185,14 +199,8 @@ pub(crate) fn draw_badge(p: &egui::Painter, pos: Pos2, count: &str, label: &str,
     w
 }
 
-pub(crate) fn draw_checkbox(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    hit: Rect,
-    visual: Rect,
-    id: egui::Id,
-    checked: bool,
-) -> bool {
+pub(crate) fn draw_checkbox(ui: &mut egui::Ui, p: &egui::Painter, spec: CheckSpec) -> bool {
+    let CheckSpec { hit, visual, id, checked } = spec;
     let resp = ui.interact(hit.intersect(p.clip_rect()), id, Sense::click());
     draw_focus_ring(p, visual, RADIUS_CHECKBOX, resp.has_focus());
     let _ = checked;
@@ -257,10 +265,30 @@ pub(crate) fn confirm_card(ui: &mut egui::Ui, p: &egui::Painter, full: Rect, tit
     let by = card.bottom() - 24.0 - 36.0;
     let cancel = Rect::from_min_size(pos2(card.right() - 24.0 - 200.0, by), vec2(96.0, 36.0));
     let accept = Rect::from_min_size(pos2(card.right() - 24.0 - 96.0, by), vec2(96.0, 36.0));
-    if secondary_button(ui, p, cancel, ui.scope_id().with("conf-no"), "Cancelar", true, "Voltar").clicked() {
+    if secondary_button(
+        ui,
+        p,
+        ButtonSpec {
+            rect: cancel,
+            id: ui.scope_id().with("conf-no"),
+            enabled: true,
+            tooltip: "Voltar",
+        },
+        "Cancelar",
+    ).clicked() {
         return Some(false);
     }
-    if primary_button(ui, p, accept, ui.scope_id().with("conf-yes"), ok, true, ok).clicked() {
+    if primary_button(
+        ui,
+        p,
+        ButtonSpec {
+            rect: accept,
+            id: ui.scope_id().with("conf-yes"),
+            enabled: true,
+            tooltip: ok,
+        },
+        ok,
+    ).clicked() {
         return Some(true);
     }
     None

@@ -1643,23 +1643,29 @@ impl App {
         let closed = notice_button(
             ui,
             p,
-            close,
-            ui.scope_id().with("star-notice-close"),
+            ButtonSpec {
+                rect: close,
+                id: ui.scope_id().with("star-notice-close"),
+                enabled: true,
+                tooltip: "Fechar, já dei uma estrela",
+            },
             Icon::Heart,
             "Já dei",
             false,
-            "Fechar, já dei uma estrela",
         )
         .clicked();
         let starred = notice_button(
             ui,
             p,
-            star,
-            ui.scope_id().with("star-notice-star"),
+            ButtonSpec {
+                rect: star,
+                id: ui.scope_id().with("star-notice-star"),
+                enabled: true,
+                tooltip: "Abrir o repositório no GitHub",
+            },
             Icon::Star,
             "Dar estrela",
             true,
-            "Abrir o repositório no GitHub",
         )
         .clicked();
         if starred && let Err(e) = auth::open_url(STAR_NOTICE_URL) {
@@ -1688,12 +1694,15 @@ impl App {
         let open = notice_button(
             ui,
             p,
-            acervo_notice_button(card),
-            ui.scope_id().with("acervo-notice-open"),
+            ButtonSpec {
+                rect: acervo_notice_button(card),
+                id: ui.scope_id().with("acervo-notice-open"),
+                enabled: true,
+                tooltip: "Abrir o acervo no navegador",
+            },
             Icon::Cloud,
             "Abrir o acervo",
             true,
-            "Abrir o acervo no navegador",
         )
         .clicked();
         if open {
@@ -1809,7 +1818,17 @@ impl App {
                 let msg = format!("Falhou: {e}");
                 centered(p, inner.center().x, inner.center().y - 30.0, &msg);
                 let btn = Rect::from_center_size(pos2(inner.center().x, inner.center().y + 18.0), vec2(160.0, 36.0));
-                if secondary_button(ui, p, btn, ui.scope_id().with("inline-retry"), "Tentar de novo", true, "Recarregar pasta").clicked() {
+                if secondary_button(
+                    ui,
+                    p,
+                    ButtonSpec {
+                        rect: btn,
+                        id: ui.scope_id().with("inline-retry"),
+                        enabled: true,
+                        tooltip: "Recarregar pasta",
+                    },
+                    "Tentar de novo",
+                ).clicked() {
                     self.refresh(ui.ctx());
                 }
                 return;
@@ -1879,7 +1898,17 @@ impl App {
             let msg = format!("Catálogo indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
             let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
-            if secondary_button(ui, p, btn, ui.scope_id().with("catalog-retry"), "Tentar de novo", true, "Recarregar catálogo").clicked() {
+            if secondary_button(
+                ui,
+                p,
+                ButtonSpec {
+                    rect: btn,
+                    id: ui.scope_id().with("catalog-retry"),
+                    enabled: true,
+                    tooltip: "Recarregar catálogo",
+                },
+                "Tentar de novo",
+            ).clicked() {
                 self.catalog.error = None;
                 self.catalog.load_catalog(ui.ctx());
             }
@@ -1965,7 +1994,17 @@ impl App {
             let msg = format!("Catálogo de mangá indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
             let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
-            if secondary_button(ui, p, btn, ui.scope_id().with("mangas-retry"), "Tentar de novo", true, "Recarregar catálogo de mangá").clicked() {
+            if secondary_button(
+                ui,
+                p,
+                ButtonSpec {
+                    rect: btn,
+                    id: ui.scope_id().with("mangas-retry"),
+                    enabled: true,
+                    tooltip: "Recarregar catálogo de mangá",
+                },
+                "Tentar de novo",
+            ).clicked() {
                 self.catalog.manga_error = None;
                 self.catalog.load_mangas(ui.ctx());
             }
@@ -2001,7 +2040,17 @@ impl App {
     fn search_results(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let q = self.catalog.query.trim().to_owned();
         let back = Rect::from_min_size(pos2(rect.right() - 132.0, rect.top()), vec2(132.0, 30.0));
-        if secondary_button(ui, p, back, ui.scope_id().with("search-back"), "Voltar às pastas", true, "Limpar busca").clicked() {
+        if secondary_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: back,
+                id: ui.scope_id().with("search-back"),
+                enabled: true,
+                tooltip: "Limpar busca",
+            },
+            "Voltar às pastas",
+        ).clicked() {
             self.catalog.search_page = false;
             return;
         }
@@ -2802,11 +2851,13 @@ impl App {
         if secondary_button(
             ui,
             p,
-            folder_btn,
-            ui.scope_id().with("pl-add-folder"),
+            ButtonSpec {
+                rect: folder_btn,
+                id: ui.scope_id().with("pl-add-folder"),
+                enabled: !folder_items.is_empty(),
+                tooltip: "Adicionar todos os vídeos desta pasta à playlist",
+            },
             "Adicionar pasta",
-            !folder_items.is_empty(),
-            "Adicionar todos os vídeos desta pasta à playlist",
         )
         .clicked()
         {
@@ -2818,11 +2869,13 @@ impl App {
             if secondary_button(
                 ui,
                 p,
-                stream_btn,
-                ui.scope_id().with("folder-stream"),
+                ButtonSpec {
+                    rect: stream_btn,
+                    id: ui.scope_id().with("folder-stream"),
+                    enabled: true,
+                    tooltip: "Reproduzir todos os episódios desta pasta em sequência",
+                },
                 "Streamar pasta",
-                true,
-                "Reproduzir todos os episódios desta pasta em sequência",
             )
             .clicked()
             {
@@ -2846,7 +2899,17 @@ impl App {
         } else {
             "Marque itens no checkbox para baixar em lote"
         };
-        if primary_button(ui, p, dl_rect, ui.scope_id().with("bulk-dl"), "Baixar selecionados", sel_count > 0, dl_tip)
+        if primary_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: dl_rect,
+                id: ui.scope_id().with("bulk-dl"),
+                enabled: sel_count > 0,
+                tooltip: dl_tip,
+            },
+            "Baixar selecionados",
+        )
             .clicked()
         {
             let items = self.explorer.selected_items();
@@ -2865,11 +2928,13 @@ impl App {
             if secondary_button(
                 ui,
                 p,
-                add_rect,
-                ui.scope_id().with("pl-add-selected"),
+                ButtonSpec {
+                    rect: add_rect,
+                    id: ui.scope_id().with("pl-add-selected"),
+                    enabled: true,
+                    tooltip: "Adicionar os marcados à playlist",
+                },
                 "Adicionar à playlist",
-                true,
-                "Adicionar os marcados à playlist",
             )
             .clicked()
             {
@@ -2881,7 +2946,17 @@ impl App {
             let clr_w = 72.0;
             rx -= clr_w;
             let clr_rect = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(clr_w, 32.0));
-            if secondary_button(ui, p, clr_rect, ui.scope_id().with("bulk-clear"), "Limpar", true, "Limpar seleção").clicked() {
+            if secondary_button(
+                ui,
+                p,
+                ButtonSpec {
+                    rect: clr_rect,
+                    id: ui.scope_id().with("bulk-clear"),
+                    enabled: true,
+                    tooltip: "Limpar seleção",
+                },
+                "Limpar",
+            ).clicked() {
                 self.explorer.selected.clear();
             }
             let sel_label = if sel_count == 1 { "1 selecionado".to_owned() } else { format!("{sel_count} selecionados") };
@@ -2926,7 +3001,17 @@ impl App {
                 if let Some(url) = self.session.url.clone() {
                     text(p, pos2(card.left() + 28.0, card.top() + 156.0), &truncate(&url, 52), font(11.0, 400), MUTED());
                     let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(160.0, 36.0));
-                    if primary_button(ui, p, btn, ui.scope_id().with("copy-login"), "Copiar link", true, "Copiar o link de login").clicked() {
+                    if primary_button(
+                        ui,
+                        p,
+                        ButtonSpec {
+                            rect: btn,
+                            id: ui.scope_id().with("copy-login"),
+                            enabled: true,
+                            tooltip: "Copiar o link de login",
+                        },
+                        "Copiar link",
+                    ).clicked() {
                         ui.ctx().copy_text(url);
                     }
                 }
@@ -2943,7 +3028,17 @@ impl App {
                     }
                 }
                 let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(200.0, 36.0));
-                if primary_button(ui, p, btn, ui.scope_id().with("login"), "Entrar com Discord", true, "Abrir login no navegador").clicked() {
+                if primary_button(
+                    ui,
+                    p,
+                    ButtonSpec {
+                        rect: btn,
+                        id: ui.scope_id().with("login"),
+                        enabled: true,
+                        tooltip: "Abrir login no navegador",
+                    },
+                    "Entrar com Discord",
+                ).clicked() {
                     self.login_start(ui.ctx());
                 }
             }
@@ -2952,11 +3047,31 @@ impl App {
                 text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Falha na conexão", font(20.0, 600), FOREGROUND());
                 text(p, pos2(card.left() + 28.0, card.top() + 126.0), &truncate(&err, 48), font(14.0, 400), DESTRUCTIVE());
                 let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(160.0, 36.0));
-                if primary_button(ui, p, btn, ui.scope_id().with("retry"), "Tentar de novo", true, "Reconectar").clicked() {
+                if primary_button(
+                    ui,
+                    p,
+                    ButtonSpec {
+                        rect: btn,
+                        id: ui.scope_id().with("retry"),
+                        enabled: true,
+                        tooltip: "Reconectar",
+                    },
+                    "Tentar de novo",
+                ).clicked() {
                     self.load_start(ui.ctx());
                 }
                 let out = Rect::from_min_size(pos2(btn.right() + 12.0, card.bottom() - 64.0), vec2(110.0, 36.0));
-                if secondary_button(ui, p, out, ui.scope_id().with("error-logout"), "Sair", true, "Esquecer a sessão e entrar com outra conta").clicked() {
+                if secondary_button(
+                    ui,
+                    p,
+                    ButtonSpec {
+                        rect: out,
+                        id: ui.scope_id().with("error-logout"),
+                        enabled: true,
+                        tooltip: "Esquecer a sessão e entrar com outra conta",
+                    },
+                    "Sair",
+                ).clicked() {
                     self.logout();
                 }
             }

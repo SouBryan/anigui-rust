@@ -209,7 +209,18 @@ impl App {
         draw_panel(p, card, RADIUS_CARD);
 
         let close_btn = Rect::from_min_size(pos2(card.right() - 48.0, card.top() + 16.0), vec2(32.0, 32.0));
-        if icon_button(ui, p, close_btn, ui.scope_id().with("modal-close-x"), Icon::X, MUTED(), true, "Fechar").clicked() {
+        if icon_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: close_btn,
+                id: ui.scope_id().with("modal-close-x"),
+                enabled: true,
+                tooltip: "Fechar",
+            },
+            Icon::X,
+            MUTED(),
+        ).clicked() {
             action.cancel = true;
             return action;
         }
@@ -239,11 +250,31 @@ impl App {
         }
 
         let cancel_btn = Rect::from_min_size(pos2(card.right() - 236.0, card.bottom() - MODAL_FOOTER), vec2(MODAL_BTN_W, MODAL_BTN_H));
-        if secondary_button(ui, p, cancel_btn, ui.scope_id().with("settings-cancel"), "Cancelar", true, "Descartar").clicked() {
+        if secondary_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: cancel_btn,
+                id: ui.scope_id().with("settings-cancel"),
+                enabled: true,
+                tooltip: "Descartar",
+            },
+            "Cancelar",
+        ).clicked() {
             action.cancel = true;
         }
         let save_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - MODAL_FOOTER), vec2(MODAL_BTN_W, MODAL_BTN_H));
-        if primary_button(ui, p, save_btn, ui.scope_id().with("settings-save"), "Salvar", true, "Salvar preferências").clicked() {
+        if primary_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: save_btn,
+                id: ui.scope_id().with("settings-save"),
+                enabled: true,
+                tooltip: "Salvar preferências",
+            },
+            "Salvar",
+        ).clicked() {
             action.save = true;
         }
     }
@@ -427,7 +458,17 @@ impl App {
         about_footer(p, card, y);
 
         let ok_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - MODAL_FOOTER), vec2(MODAL_BTN_W, MODAL_BTN_H));
-        if primary_button(ui, p, ok_btn, ui.scope_id().with("about-ok"), "Fechar", true, "Fechar").clicked() {
+        if primary_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: ok_btn,
+                id: ui.scope_id().with("about-ok"),
+                enabled: true,
+                tooltip: "Fechar",
+            },
+            "Fechar",
+        ).clicked() {
             action.close = true;
         }
     }
