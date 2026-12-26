@@ -2140,7 +2140,7 @@ impl App {
                 // Zip: o diretório central remoto dá a lista e o `Range` dá a página pedida, sem
                 // baixar o capítulo inteiro. Com o arquivo já no cache, o caminho local sai mais
                 // barato que alguns blocos de rede.
-                if !file.exists() && matches!(chapter::kind_of(&title), chapter::Kind::Zip) {
+                if !file.exists() && remote_is_zip(&client, &remote, &title) {
                     let tail = std::sync::Arc::new(RemoteTail::new());
                     match open_remote_contents(&client, &remote, start, Some(&cancel), &tail) {
                         Ok(RemoteContents::Chapters(chapters)) => {
@@ -3784,6 +3784,20 @@ fn read_page(
                 outro => outro,
             }
         }
+    }
+}
+
+/// O arquivo remoto é zip? O nome responde quando já é `.cbz`; quando é `.cbr`/`.rar`, o cabeçalho
+/// responde com um pedido de 8 bytes — o acervo tem `.cbr` que é zip por dentro, e baixar 200 MB só
+/// para descobrir isso é o que o caminho `Range` existe para evitar.
+fn remote_is_zip(client: &anitsu::Client, remote: &str, name: &str) -> bool {
+    match chapter::kind_of(name) {
+        chapter::Kind::Zip => true,
+        chapter::Kind::Rar => {
+            client.range(remote, 0, 7).ok().and_then(|head| chapter::kind_of_head(&head))
+                == Some(chapter::Kind::Zip)
+        }
+        chapter::Kind::Image | chapter::Kind::Unsupported => false,
     }
 }
 
@@ -5997,6 +6011,35 @@ mod tests {
             pedidos,
             "cancelado não deveria pedir bloco nenhum"
         );
+    }
+
+    #[test]
+    fn um_cbr_que_e_zip_vai_por_range_sem_baixar_o_arquivo() {
+        use std::io::Write as _;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([9, 9, 9, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("1.png", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(&png.into_inner()).unwrap();
+        let body = zip.finish().unwrap().into_inner();
+
+        let (base, served) = serve_ranges(body, 0);
+        let client = anitsu::Client::new(&base, "a=1").unwrap();
+        // `.cbr` que é zip: quem responde é o cabeçalho, e o preço é um pedido de 8 bytes.
+        assert!(remote_is_zip(&client, "Mangás/x/Cap 01.cbr", "Cap 01.cbr"));
+        assert_eq!(served.lock().unwrap().len(), 1, "só o cabeçalho");
+
+        // `.cbz` já sabe pelo nome e não pergunta nada.
+        assert!(remote_is_zip(&client, "Mangás/x/Cap 02.cbz", "Cap 02.cbz"));
+        assert_eq!(served.lock().unwrap().len(), 1, "nenhum pedido a mais");
+
+        // RAR de verdade: um pedido de cabeçalho e o caminho volta a ser o download.
+        let (base2, served2) = serve_ranges(b"Rar!\x1a\x07\x01\x00nao importa".to_vec(), 0);
+        let client2 = anitsu::Client::new(&base2, "a=1").unwrap();
+        assert!(!remote_is_zip(&client2, "Mangás/x/Cap 03.cbr", "Cap 03.cbr"));
+        assert_eq!(served2.lock().unwrap().len(), 1, "um pedido e desiste");
     }
 
     #[test]
