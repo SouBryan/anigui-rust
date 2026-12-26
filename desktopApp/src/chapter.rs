@@ -48,6 +48,33 @@ pub fn is_chapter(name: &str) -> bool {
     kind_of(name) != Kind::Unsupported
 }
 
+/// Tipo pelo cabeçalho do arquivo, que é o que não mente: o acervo tem `.cbr` que é zip. `None`
+/// quando os primeiros bytes não são nem zip nem rar.
+pub fn kind_of_head(head: &[u8]) -> Option<Kind> {
+    if head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06") || head.starts_with(b"PK\x07\x08") {
+        Some(Kind::Zip)
+    } else if head.starts_with(b"Rar!\x1a\x07") {
+        Some(Kind::Rar)
+    } else {
+        None
+    }
+}
+
+/// Como abrir o arquivo de verdade: o cabeçalho manda, e a extensão só decide quando ele não diz
+/// nada (ou quando o nome nem é zip/rar). Sem isso um `.cbr` que é zip morria em "rar inválido".
+pub fn kind_at(path: &Path) -> Kind {
+    let by_name = kind_of(&file_name(path));
+    if !matches!(by_name, Kind::Zip | Kind::Rar) {
+        return by_name;
+    }
+    let mut head = [0u8; 8];
+    let read = std::fs::File::open(path).and_then(|mut file| std::io::Read::read(&mut file, &mut head));
+    match read {
+        Ok(n) => kind_of_head(&head[..n]).unwrap_or(by_name),
+        Err(_) => by_name,
+    }
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned()
 }
@@ -55,7 +82,7 @@ fn file_name(path: &Path) -> String {
 /// Páginas do capítulo, em ordem natural (`2` antes de `10`).
 pub fn pages(path: &Path) -> Result<Vec<String>, String> {
     let name = file_name(path);
-    let mut pages = match kind_of(&name) {
+    let mut pages = match kind_at(path) {
         Kind::Zip => zip_pages(path)?,
         Kind::Rar => rar_pages(path)?,
         Kind::Image => vec![name],
@@ -114,7 +141,7 @@ pub fn extract_from<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str
 
 /// Capítulos guardados dentro do arquivo, em ordem natural. Vazio quando não é contêiner.
 pub fn inner_chapters(path: &Path) -> Result<Vec<String>, String> {
-    let mut names = match kind_of(&file_name(path)) {
+    let mut names = match kind_at(path) {
         Kind::Zip => {
             let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
             zip_entries(&mut file, is_inner_chapter)?
@@ -134,7 +161,7 @@ pub fn page_from<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str) -
 
 /// Copia um capítulo guardado no contêiner para `dest`, que passa a ser lido como qualquer outro.
 pub fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
-    match kind_of(&file_name(path)) {
+    match kind_at(path) {
         Kind::Zip => {
             let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
                 .map_err(|e| format!("zip inválido: {e}"))?;
@@ -159,7 +186,7 @@ pub fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
 
 /// Bytes de uma página listada por [`pages`].
 pub fn page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
-    match kind_of(&file_name(path)) {
+    match kind_at(path) {
         Kind::Zip => zip_page(path, name),
         Kind::Rar => rar_page(path, name),
         Kind::Image => std::fs::read(path).map_err(|e| format!("página {name}: {e}")),
@@ -322,6 +349,49 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         assert!(is_inner_chapter("volume.CBR"));
         assert!(!is_inner_chapter("1.png"));
         assert!(!is_inner_chapter("leia.txt"));
+    }
+
+    #[test]
+    fn o_cabecalho_reconhece_zip_e_rar() {
+        assert_eq!(kind_of_head(b"PK\x03\x04resto"), Some(Kind::Zip), "zip com membro");
+        assert_eq!(kind_of_head(b"PK\x05\x06"), Some(Kind::Zip), "zip vazio");
+        assert_eq!(kind_of_head(b"PK\x07\x08"), Some(Kind::Zip), "zip dividido");
+        assert_eq!(kind_of_head(b"Rar!\x1a\x07\x01\x00"), Some(Kind::Rar), "RAR 5");
+        assert_eq!(kind_of_head(b"Rar!\x1a\x07\x00"), Some(Kind::Rar), "RAR 4");
+        assert_eq!(kind_of_head(b"%PDF-1.7"), None);
+        assert_eq!(kind_of_head(b""), None);
+    }
+
+    #[test]
+    fn o_cabecalho_vence_a_extensao_no_arquivo() {
+        use std::io::Write as _;
+        let dir = temp_dir("cbr-zip");
+        // O caso do relato: `Tokyo Summer of the Dead 01.cbr` é zip por dentro.
+        let cbr = dir.join("Tokyo Summer of the Dead 01.cbr");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&cbr).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("1.png", opts).unwrap();
+        zip.write_all(&tiny_png()).unwrap();
+        zip.finish().unwrap();
+        assert_eq!(kind_of("Tokyo Summer of the Dead 01.cbr"), Kind::Rar, "pelo nome");
+        assert_eq!(kind_at(&cbr), Kind::Zip, "pelo cabeçalho");
+        assert_eq!(pages(&cbr).unwrap(), vec!["1.png".to_owned()]);
+        assert_eq!(decode(&page(&cbr, "1.png").unwrap()).unwrap().dimensions(), (2, 2));
+
+        // E o contrário, que o acervo também tem: `.cbz` com RAR dentro.
+        let cbz = dir.join("volume.cbz");
+        std::fs::write(&cbz, from_hex(RAR5_FIXTURE)).unwrap();
+        assert_eq!(kind_of("volume.cbz"), Kind::Zip, "pelo nome");
+        assert_eq!(kind_at(&cbz), Kind::Rar, "pelo cabeçalho");
+        assert_eq!(pages(&cbz).unwrap().len(), 3);
+
+        // Arquivo que não diz nada fica com o que o nome diz.
+        let falso = dir.join("leia.rar");
+        std::fs::write(&falso, b"nao e arquivo").unwrap();
+        assert_eq!(kind_at(&falso), Kind::Rar);
+        // Arquivo que não abre (não existe): o nome decide, como antes.
+        assert_eq!(kind_at(&dir.join("nao-existe.cbz")), Kind::Zip);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

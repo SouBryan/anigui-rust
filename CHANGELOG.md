@@ -19,6 +19,11 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ### Corrigido
 
+- **Capítulo com a extensão trocada agora abre**: parte do acervo tem `.cbr` que é zip por dentro
+  (`Tokyo Summer of the Dead 01.cbr` é o caso relatado) e o leitor confiava só no nome do arquivo,
+  então esses capítulos morriam em "rar inválido". Agora são os primeiros bytes do arquivo que decidem,
+  localmente e também no caminho remoto — ali com um pedido de 8 bytes, sem baixar o capítulo —, e vale
+  nos dois sentidos (`.cbr` que é zip e `.cbz` que é rar).
 - **Página que falhava ficava presa em "carregando"** até reabrir o capítulo. Agora passar por ela de
   novo tenta outra vez, tanto na virada quanto na rolagem do modo contínuo.
 - **Token vencido com o capítulo aberto**: a página seguinte falhava até reabrir. Agora o cliente é
