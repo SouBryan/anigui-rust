@@ -418,7 +418,7 @@ impl App {
         action: &mut PlayerAction,
     ) {
         let live = player.lock().is_ok();
-        let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(44.0, 44.0));
+        let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
 
         let play_r = box_at(bars.row.left());
         if player_button(
@@ -435,7 +435,7 @@ impl App {
         {
             action.toggle_pause = true;
         }
-        let next_r = box_at(bars.row.left() + 44.0);
+        let next_r = box_at(bars.row.left() + CTRL_BOX);
         let has_next = self.queue_pos + 1 < self.queue.len();
         if player_button(
             ui,
@@ -451,7 +451,7 @@ impl App {
         {
             action.queue_step = Some(1 as isize);
         }
-        let vol_r = box_at(bars.row.left() + 88.0);
+        let vol_r = box_at(bars.row.left() + CTRL_BOX * 2.0);
         let vol_panel = volume_panel_rect(vol_r);
         // Aberto enquanto o mouse estiver no ícone **ou no próprio controle**: antes ele fechava
         // no meio do caminho, porque o ícone deixa de estar em hover quando o mouse sobe.
@@ -477,7 +477,7 @@ impl App {
             (3usize, Icon::Back10, "Voltar 10s", -10.0),
             (4, Icon::Fwd10, "Avançar 10s", 10.0),
         ] {
-            let r = box_at(bars.row.left() + 44.0 * slot as f32);
+            let r = box_at(bars.row.left() + CTRL_BOX * slot as f32);
             if player_button(ui, p, r, ui.scope_id().with(("player-skip", label)), icon, 22.0, label, live)
                 .clicked()
             {
@@ -498,8 +498,8 @@ impl App {
         fullscreen: bool,
         action: &mut PlayerAction,
     ) {
-        let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(44.0, 44.0));
-        let fs_r = box_at(bars.row.right() - 44.0);
+        let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
+        let fs_r = box_at(bars.row.right() - CTRL_BOX);
         if player_button(
             ui,
             p,
@@ -514,7 +514,7 @@ impl App {
         {
             action.fullscreen = Some(!fullscreen);
         }
-        let gear_r = box_at(bars.row.right() - 88.0);
+        let gear_r = box_at(bars.row.right() - CTRL_BOX * 2.0);
         if player_button(
             ui,
             p,
@@ -532,7 +532,7 @@ impl App {
         if self.player.track_menu.is_some() {
             p.circle_filled(gear_r.center(), 20.0, Color32::from_white_alpha(26));
         }
-        let close_r = box_at(bars.row.right() - 132.0);
+        let close_r = box_at(bars.row.right() - CTRL_BOX * 3.0);
         if player_button(
             ui,
             p,
@@ -900,14 +900,14 @@ impl App {
         let tx = if matches!(row.act, MenuAction::Voltar) {
             icons::draw(
                 p,
-                Rect::from_center_size(pos2(rect.left() + 20.0, cy), vec2(16.0, 16.0)),
+                Rect::from_center_size(pos2(rect.left() + MENU_PAD, cy), vec2(16.0, 16.0)),
                 Icon::ArrowLeft,
                 MUTED(),
                 2.0,
             );
             rect.left() + 44.0
         } else {
-            rect.left() + 20.0
+            rect.left() + MENU_PAD
         };
         let label_color = if row.disabled { MUTED() } else { WHITE() };
         text(p, pos2(tx, cy - 9.0), &truncate(&row.label, 34), font(14.0, 500), label_color);
@@ -916,7 +916,7 @@ impl App {
             let vw = text_width_p(p, &v, font(14.0, 400));
             text(
                 p,
-                pos2(rect.right() - 20.0 - 20.0 - vw, cy - 9.0),
+                pos2(rect.right() - MENU_PAD * 2.0 - vw, cy - 9.0),
                 &v,
                 font(14.0, 400),
                 Color32::from_rgb(0xbb, 0xbb, 0xbb),
@@ -1076,7 +1076,7 @@ impl VolumeKeys {
 
 /// Retângulo do controle vertical de volume, aberto acima do ícone (44x100, como a referência).
 pub(crate) fn volume_panel_rect(anchor: Rect) -> Rect {
-    Rect::from_min_size(pos2(anchor.center().x - 22.0, anchor.top() - 108.0), vec2(44.0, 100.0))
+    Rect::from_min_size(pos2(anchor.center().x - CTRL_BOX / 2.0, anchor.top() - (VOL_PANEL_H + 8.0)), vec2(CTRL_BOX, VOL_PANEL_H))
 }
 
 /// Balão com a porcentagem atual do volume, no desenho da barra (preto translúcido com borda).
@@ -1117,7 +1117,7 @@ fn player_render_video(ui: &egui::Ui, player: &player::SharedPlayer, video: Rect
 
 /// Retângulo da engrenagem na barra: é a âncora do menu de trilhas.
 fn player_gear_rect(bars: PlayerBar) -> Rect {
-    Rect::from_min_size(pos2(bars.row.right() - 88.0, bars.row.top()), vec2(44.0, 44.0))
+    Rect::from_min_size(pos2(bars.row.right() - CTRL_BOX * 2.0, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX))
 }
 
 /// Formato usado enquanto o mpv não informa o do arquivo.
@@ -1127,6 +1127,10 @@ const PLAYER_CARD_MARGIN: f32 = 80.0;
 /// Teto do card: em monitor grande o vídeo não estica além das medidas de referência.
 const PLAYER_CARD_MAX_W: f32 = 1100.0;
 const PLAYER_CARD_MAX_H: f32 = 760.0;
+/// Lado dos botoes da fileira do player, que e tambem o passo entre eles.
+const CTRL_BOX: f32 = 44.0;
+/// Altura do controle de volume vertical; ele fica 8 px acima do icone.
+const VOL_PANEL_H: f32 = 100.0;
 
 /// Área disponível para o card: em tela cheia é a tela inteira; fora dela, um retângulo centrado
 /// com margem e teto.
@@ -1192,6 +1196,10 @@ struct PlayerAction {
 /// Largura do menu da engrenagem e altura de cada linha dele.
 const MENU_W: f32 = 320.0;
 const MENU_ROW_H: f32 = 50.0;
+/// Recuo do conteudo dentro da linha do menu.
+const MENU_PAD: f32 = 20.0;
+/// Respiro entre o painel do menu e a borda do video.
+const MENU_MARGIN: f32 = 8.0;
 
 /// Uma linha do menu da engrenagem: o que mostra, o valor à direita, se está marcada, se está
 /// desabilitada e o que o clique pede.
@@ -1207,8 +1215,8 @@ struct MenuRow {
 /// com 8 px de respiro nas bordas.
 fn menu_panel(anchor: Rect, bounds: Rect, rows: usize) -> Rect {
     let h = rows as f32 * MENU_ROW_H;
-    let x = (anchor.right() - MENU_W).clamp(bounds.left() + 8.0, (bounds.right() - MENU_W - 8.0).max(bounds.left() + 8.0));
-    let y = (anchor.top() - h).clamp(bounds.top() + 8.0, (bounds.bottom() - h - 8.0).max(bounds.top() + 8.0));
+    let x = (anchor.right() - MENU_W).clamp(bounds.left() + MENU_MARGIN, (bounds.right() - MENU_W - MENU_MARGIN).max(bounds.left() + MENU_MARGIN));
+    let y = (anchor.top() - h).clamp(bounds.top() + MENU_MARGIN, (bounds.bottom() - h - MENU_MARGIN).max(bounds.top() + MENU_MARGIN));
     Rect::from_min_size(pos2(x, y), vec2(MENU_W, h))
 }
 
