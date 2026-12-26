@@ -5,6 +5,13 @@
 
 use super::*;
 
+/// Altura das pílulas da barra do leitor (FIT, modo, MAL) e o respiro entre elas.
+const PILL_H: f32 = 24.0;
+const PILL_GAP: f32 = 8.0;
+/// Largura de uma pílula, e a da pílula do zoom, que é mais larga por causa da porcentagem.
+const PILL_W: f32 = 44.0;
+const ZOOM_PILL_W: f32 = 52.0;
+
 impl App {
     pub(crate) fn reader_overlay(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
         let action = self.reader_draw(ui, p, full);
@@ -72,7 +79,10 @@ impl App {
         let close = Rect::from_min_size(pos2(bar.right() - 46.0, bar.center().y - 15.0), vec2(30.0, 30.0));
         let close_clicked =
             icon_button(ui, p, close, ui.scope_id().with("reader-close"), Icon::X, FOREGROUND(), true, "Fechar (Esc)").clicked();
-        let zoom_rect = Rect::from_min_size(pos2(close.left() - 60.0, bar.center().y - 12.0), vec2(52.0, 24.0));
+        let zoom_rect = Rect::from_min_size(
+            pos2(close.left() - ZOOM_PILL_W - PILL_GAP, bar.center().y - PILL_H / 2.0),
+            vec2(ZOOM_PILL_W, PILL_H),
+        );
         let zoom_clicked = reader_pill(
             ui,
             p,
@@ -84,12 +94,12 @@ impl App {
         )
         .clicked();
         // No contínuo a coluna já acompanha a largura: o encaixe não tem o que alternar.
-        let fit_rect = Rect::from_min_size(pos2(zoom_rect.left() - 52.0, bar.center().y - 12.0), vec2(44.0, 24.0));
+        let fit_rect = Rect::from_min_size(pos2(zoom_rect.left() - PILL_W - PILL_GAP, bar.center().y - PILL_H / 2.0), vec2(PILL_W, PILL_H));
         let fit_clicked = !view.mode.is_webtoon()
             && reader_pill(ui, p, fit_rect, ui.scope_id().with("reader-fit"), "FIT", view.fit_width, "Ajustar pela largura (F)")
                 .clicked();
-        let mode_left = if view.mode.is_webtoon() { fit_rect.left() } else { fit_rect.left() - 52.0 };
-        let mode_rect = Rect::from_min_size(pos2(mode_left, bar.center().y - 12.0), vec2(44.0, 24.0));
+        let mode_left = if view.mode.is_webtoon() { fit_rect.left() } else { fit_rect.left() - PILL_W - PILL_GAP };
+        let mode_rect = Rect::from_min_size(pos2(mode_left, bar.center().y - PILL_H / 2.0), vec2(PILL_W, PILL_H));
         let mode_clicked = reader_pill(
             ui,
             p,
@@ -102,7 +112,7 @@ impl App {
         .clicked();
         // A série aberta pode ter par no MyAnimeList; sem id, o botão não aparece.
         let mal_id = self.reader_mal_id();
-        let mal_rect = Rect::from_min_size(pos2(mode_rect.left() - 52.0, bar.center().y - 12.0), vec2(44.0, 24.0));
+        let mal_rect = Rect::from_min_size(pos2(mode_rect.left() - PILL_W - PILL_GAP, bar.center().y - PILL_H / 2.0), vec2(PILL_W, PILL_H));
         let mal_clicked = mal_id.is_some()
             && reader_pill(ui, p, mal_rect, ui.scope_id().with("reader-mal"), "MAL", false, "Abrir no MyAnimeList")
                 .clicked();
