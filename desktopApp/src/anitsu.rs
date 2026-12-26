@@ -125,6 +125,7 @@ pub struct Probe {
     pub partial: bool,
 }
 
+#[derive(Clone)]
 pub struct Client {
     http: reqwest::blocking::Client,
     base: String,
