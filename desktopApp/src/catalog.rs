@@ -34,6 +34,11 @@ pub struct Entry {
     /// MyAnimeList"; série sem par no MAL fica com `None`.
     #[serde(default)]
     pub mal_id: Option<i64>,
+    /// Fonte do registro no catálogo de mangá: `anilist`, `mal` ou vazio (catálogo de anime, que não
+    /// manda este campo). Com `anilist`, o `id` é o do AniList, e é para lá que vai o botão quando a
+    /// série não tem par no MAL.
+    #[serde(default)]
+    pub source: String,
 }
 
 impl Entry {
@@ -353,6 +358,7 @@ pub fn fetch(report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String>
                 episodes: jikan["episodes"].as_i64(),
                 image,
                 mal_id: jikan["mal_id"].as_i64(),
+                source: String::new(),
             });
         }
         report(out.len(), total.max(out.len()));

@@ -83,6 +83,13 @@ impl App {
                 }
             }
         }
+        if action.open_anilist {
+            if let Some(id) = self.reader_anilist_id() {
+                if let Err(e) = auth::open_url(&anilist_url(true, id)) {
+                    self.player.error = Some(format!("abrir no AniList: {e}"));
+                }
+            }
+        }
         if action.cycle_mode {
             self.reader_cycle_mode();
         }
@@ -144,12 +151,20 @@ impl App {
             "Modo de leitura: LTR ocidental, RTL mangá, WEB coluna contínua",
         )
         .clicked();
-        // A série aberta pode ter par no MyAnimeList; sem id, o botão não aparece.
+        // A série aberta pode ter par no MyAnimeList; quando não tem e veio do AniList, o mesmo
+        // botão leva para lá, com a marca em vez do texto.
         let mal_id = self.reader_mal_id();
+        let anilist_id = self.reader_anilist_id();
         let mal_rect = Rect::from_min_size(pos2(mode_rect.left() - PILL_W - PILL_GAP, bar.center().y - PILL_H / 2.0), vec2(PILL_W, PILL_H));
-        let mal_clicked = mal_id.is_some()
-            && reader_pill(ui, p, mal_rect, ui.scope_id().with("reader-mal"), "MAL", false, "Abrir no MyAnimeList")
-                .clicked();
+        let mal_clicked = if mal_id.is_some() {
+            reader_pill(ui, p, mal_rect, ui.scope_id().with("reader-mal"), "MAL", false, "Abrir no MyAnimeList")
+                .clicked()
+        } else if anilist_id.is_some() {
+            reader_pill_anilist(ui, p, mal_rect, ui.scope_id().with("reader-anilist"), "Abrir no AniList")
+                .clicked()
+        } else {
+            false
+        };
 
         let body = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
         if view.mode.is_webtoon() {
@@ -158,7 +173,8 @@ impl App {
             self.reader_paged(ui, p, body, &view, &mut action);
         }
         if mal_clicked {
-            action.open_mal = true;
+            action.open_mal = mal_id.is_some();
+            action.open_anilist = mal_id.is_none();
         }
         if mode_clicked {
             action.cycle_mode = true;
@@ -336,6 +352,8 @@ struct ReaderAction {
     reset_zoom: bool,
     /// Abrir a série no MyAnimeList.
     open_mal: bool,
+    /// Abrir a série no AniList (quando ela não tem par no MyAnimeList).
+    open_anilist: bool,
     /// Fechar o leitor.
     close: bool,
 }
