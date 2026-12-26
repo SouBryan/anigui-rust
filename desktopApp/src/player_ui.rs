@@ -79,7 +79,7 @@ impl App {
         self.player_video_clicks(ui, video, bars, fullscreen, now, &mut action);
         player_render_video(ui, player, video);
 
-        let PlayerSnapshot { pos, dur, err, .. } = frame.snapshot.clone();
+        let PlayerSnapshot { err, .. } = frame.snapshot.clone();
         // As peças da barra leem a foto do mpv por aqui, em vez de receberem cada valor solto.
         let view = BarView { frame, bars };
 
@@ -91,7 +91,7 @@ impl App {
             if action.close {
                 return action;
             }
-            self.player_skip_chapter(ui, p, bars, dur, pos, now, &mut action);
+            self.player_skip_chapter(ui, p, &view, &mut action);
             if let Some(kind) = self.player.track_menu.clone() {
                 action.menu = self.player_menu_ui(ui, p, player, kind.as_str(), player_gear_rect(bars), video);
             }
@@ -569,16 +569,10 @@ impl App {
     }
 
     /// Pular abertura/encerramento: o capítulo do arquivo diz onde começa e termina.
-    fn player_skip_chapter(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        bars: PlayerBar,
-        dur: f64,
-        pos: f64,
-        now: f64,
-        action: &mut PlayerAction,
-    ) {
+    fn player_skip_chapter(&self, ui: &mut egui::Ui, p: &egui::Painter, view: &BarView, action: &mut PlayerAction) {
+        let bars = view.bars;
+        let now = view.frame.now;
+        let (dur, pos) = (view.frame.snapshot.dur, view.frame.snapshot.pos);
         // Pular abertura/encerramento: o capítulo do arquivo diz onde começa e termina.
         if let Some((kind, target)) = skip_chapter_at(&self.player.chapters, dur, pos) {
             let label = match kind {
