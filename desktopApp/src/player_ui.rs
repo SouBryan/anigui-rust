@@ -79,12 +79,14 @@ impl App {
         self.player_video_clicks(ui, video, bars, fullscreen, now, &mut action);
         player_render_video(ui, player, video);
 
-        let PlayerSnapshot { pos, dur, paused, err, volume, muted, cache } = frame.snapshot.clone();
+        let PlayerSnapshot { pos, dur, err, .. } = frame.snapshot.clone();
+        // As peças da barra leem a foto do mpv por aqui, em vez de receberem cada valor solto.
+        let view = BarView { frame, bars };
 
         if controls_visible {
             self.player_top_info(ui, p, video, &err, &mut action);
-            self.player_bar_draw(ui, p, bars, pos, dur, cache, &mut action);
-            self.player_transport(ui, p, player, video, bars, paused, muted, volume, now, &mut action);
+            self.player_bar_draw(ui, p, &view, &mut action);
+            self.player_transport(ui, p, &view, &mut action);
             self.player_view_buttons(ui, p, bars, fullscreen, &mut action);
             if action.close {
                 return action;
@@ -383,40 +385,26 @@ impl App {
     }
 
     /// Barra de baixo: horários, trilho da linha do tempo e o gradiente que dá contraste.
-    fn player_bar_draw(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        bars: PlayerBar,
-        pos: f64,
-        dur: f64,
-        cache: f64,
-        action: &mut PlayerAction,
-    ) {
+    fn player_bar_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, view: &BarView, action: &mut PlayerAction) {
+        let bars = view.bars;
+        let snap = &view.frame.snapshot;
         vgradient(p, bars.bar, Color32::TRANSPARENT, Color32::BLACK);
 
-        text(p, pos2(bars.time_l.left(), bars.time_l.top()), &mmss(pos), font(14.0, 700), WHITE());
-        let total = mmss(dur);
+        text(p, pos2(bars.time_l.left(), bars.time_l.top()), &mmss(snap.pos), font(14.0, 700), WHITE());
+        let total = mmss(snap.dur);
         let tw = text_width_p(p, &total, font(14.0, 700));
         text(p, pos2(bars.time_r.right() - tw, bars.time_r.top()), &total, font(14.0, 700), WHITE());
-        self.player_timeline(ui, p, bars.track, pos, dur, pos + cache, action);
+        self.player_timeline(ui, p, view, action);
 
     }
 
     /// Transporte à esquerda: play/pausa, próximo episódio, volume com o painel e os 10 segundos.
-    fn player_transport(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        player: &player::SharedPlayer,
-        video: Rect,
-        bars: PlayerBar,
-        paused: bool,
-        muted: bool,
-        volume: f64,
-        now: f64,
-        action: &mut PlayerAction,
-    ) {
+    fn player_transport(&self, ui: &mut egui::Ui, p: &egui::Painter, view: &BarView, action: &mut PlayerAction) {
+        let bars = view.bars;
+        let player = view.frame.player;
+        let video = view.frame.video;
+        let now = view.frame.now;
+        let snap = &view.frame.snapshot;
         let live = player.lock().is_ok();
         let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
 
@@ -426,9 +414,9 @@ impl App {
             p,
             play_r,
             ui.scope_id().with("player-play"),
-            if paused { Icon::Play } else { Icon::Pause },
+            if snap.paused { Icon::Play } else { Icon::Pause },
             20.0,
-            if paused { "Reproduzir (espaço)" } else { "Pausar (espaço)" },
+            if snap.paused { "Reproduzir (espaço)" } else { "Pausar (espaço)" },
             live,
         )
         .clicked()
@@ -465,13 +453,13 @@ impl App {
             action.toggle_mute = true;
         }
         let vol_color = if vol_resp.hovered() { WHITE() } else { Color32::from_white_alpha(235) };
-        player_icon(p, vol_r, if muted { Icon::VolumeX } else { Icon::Volume }, vol_color, 22.0);
+        player_icon(p, vol_r, if snap.muted { Icon::VolumeX } else { Icon::Volume }, vol_color, 22.0);
         let volume_open = pointer_over || self.player.volume_drag || now - self.player.volume_at < 0.4;
         if volume_open {
-            self.player_volume_ui(ui, p, vol_panel, volume, muted, action);
+            self.player_volume_ui(ui, p, vol_panel, snap.volume, snap.muted, action);
         }
         if now - self.player.volume_hint_at < 1.6 {
-            volume_popup(p, vol_r, vol_panel, video, volume, volume_open);
+            volume_popup(p, vol_r, vol_panel, video, snap.volume, volume_open);
         }
         for (slot, icon, label, delta) in [
             (3usize, Icon::Back10, "Voltar 10s", -10.0),
@@ -609,25 +597,19 @@ impl App {
 
     /// Linha do tempo: trilho de 4 px (laranja = tocado, cinza claro = em cache, cinza = resto),
     /// bolinha só com o mouse em cima, e clique/arraste busca.
-    fn player_timeline(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        track: Rect,
-        pos: f64,
-        dur: f64,
-        buffered: f64,
-        action: &mut PlayerAction,
-    ) {
+    fn player_timeline(&self, ui: &mut egui::Ui, p: &egui::Painter, view: &BarView, action: &mut PlayerAction) {
+        let track = view.bars.track;
+        let snap = &view.frame.snapshot;
         let hit = Rect::from_min_max(
             pos2(track.left(), track.center().y - 22.0),
             pos2(track.right(), track.center().y + 22.0),
         );
         let resp = ui.interact(hit, ui.scope_id().with("player-timeline"), Sense::click_and_drag());
         let hovered = resp.hovered() || resp.dragged();
-        let total = dur.max(0.001);
-        let frac = (pos / total).clamp(0.0, 1.0) as f32;
+        let total = snap.dur.max(0.001);
+        let frac = (snap.pos / total).clamp(0.0, 1.0) as f32;
         // Arquivo local (ou remoto já todo em cache) não tem trecho "carregando" para mostrar.
+        let buffered = snap.pos + snap.cache;
         let cache = if buffered >= total - 0.5 {
             0.0
         } else {
@@ -1248,6 +1230,15 @@ struct PlayerFrame<'a> {
     controls_visible: bool,
     snapshot: PlayerSnapshot,
     now: f64,
+}
+
+/// A barra do player num quadro: onde cada pedaço dela está e a foto do mpv que ela desenha. Existe
+/// para as peças da barra não receberem posição, duração, volume e pausa soltos — e para a foto não
+/// ser copiada por parâmetro.
+#[derive(Clone, Copy)]
+struct BarView<'a> {
+    frame: &'a PlayerFrame<'a>,
+    bars: PlayerBar,
 }
 
 /// Foto do mpv num quadro: uma leitura só do cadeado, com o recado de erro quando ele não responde.
