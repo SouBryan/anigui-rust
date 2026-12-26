@@ -411,7 +411,7 @@ impl App {
             if !clip.intersects(row) {
                 continue;
             }
-            match self.table_row(ui, p, row, entry, i, cols, &mut action) {
+            match self.table_row(ui, p, RowSpec { row, entry, index: i, cols }, &mut action) {
                 RowAction::None => {}
                 RowAction::Open => action.nav = Some(join_path(&self.explorer.path, &entry.name)),
                 RowAction::OpenClick => {
@@ -503,16 +503,8 @@ impl App {
     }
 
     /// Uma linha da lista: marcação, ícone, nome, tamanho, data e o botão de ação.
-    fn table_row(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        row: Rect,
-        entry: &FileInfo,
-        i: usize,
-        cols: TableCols,
-        action: &mut ExplorerAction,
-    ) -> RowAction {
+    fn table_row(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: RowSpec, action: &mut ExplorerAction) -> RowAction {
+        let RowSpec { row, entry, index: i, cols } = spec;
         let is_selected = self.explorer.selected.contains(&entry.name);
         let chk_hit = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - HIT_BOX / 2.0), vec2(HIT_BOX, HIT_BOX));
         let chk_vis = Rect::from_center_size(chk_hit.center(), vec2(CHK_VIS, CHK_VIS));
@@ -609,6 +601,16 @@ struct TableCols {
     size_w: f32,
     date_w: f32,
     action_w: f32,
+}
+
+/// Uma linha da lista enquanto se desenha: onde ela cai, o que mostra e as colunas do quadro.
+#[derive(Clone, Copy)]
+struct RowSpec<'a> {
+    row: Rect,
+    entry: &'a FileInfo,
+    /// Posição na lista, que também separa os ids de clique de cada linha.
+    index: usize,
+    cols: TableCols,
 }
 
 /// O que a linha pediu neste quadro.
