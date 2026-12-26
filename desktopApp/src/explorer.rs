@@ -460,8 +460,8 @@ impl App {
         action: &mut ExplorerAction,
     ) {
         let all_selected = !files.is_empty() && files.iter().all(|f| self.explorer.selected.contains(&f.name));
-        let hdr_chk_hit = Rect::from_min_size(pos2(head.left() + 8.0, head.center().y - 16.0), vec2(32.0, 32.0));
-        let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(20.0, 20.0));
+        let hdr_chk_hit = Rect::from_min_size(pos2(head.left() + 8.0, head.center().y - HIT_BOX / 2.0), vec2(HIT_BOX, HIT_BOX));
+        let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(CHK_VIS, CHK_VIS));
         if draw_checkbox(ui, p, hdr_chk_hit, hdr_chk_vis, ui.scope_id().with("tbl-chk-all"), all_selected) {
             action.select_all = Some(if all_selected {
                 Vec::new()
@@ -514,9 +514,9 @@ impl App {
         action: &mut ExplorerAction,
     ) -> RowAction {
         let is_selected = self.explorer.selected.contains(&entry.name);
-        let chk_hit = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 16.0), vec2(32.0, 32.0));
-        let chk_vis = Rect::from_center_size(chk_hit.center(), vec2(20.0, 20.0));
-        let act_btn = Rect::from_min_size(pos2(row.right() - cols.action_w + 16.0, row.center().y - 16.0), vec2(32.0, 32.0));
+        let chk_hit = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - HIT_BOX / 2.0), vec2(HIT_BOX, HIT_BOX));
+        let chk_vis = Rect::from_center_size(chk_hit.center(), vec2(CHK_VIS, CHK_VIS));
+        let act_btn = Rect::from_min_size(pos2(row.right() - cols.action_w + 16.0, row.center().y - HIT_BOX / 2.0), vec2(HIT_BOX, HIT_BOX));
         let row_hit = Rect::from_min_max(pos2(chk_hit.right(), row.top()), pos2(act_btn.left(), row.bottom()));
         let clip = p.clip_rect();
 
@@ -590,6 +590,13 @@ impl App {
 
 }
 
+/// Alvo de clique padrão das linhas e do cartão: o checkbox e o botão de ação.
+const HIT_BOX: f32 = 32.0;
+/// Lado do desenho do checkbox, menor que a área do clique.
+const CHK_VIS: f32 = 20.0;
+/// Quadro do ícone dentro do cartão da grade e o recuo dele no canto.
+const CARD_TILE: f32 = 48.0;
+const CARD_PAD: f32 = 16.0;
 /// Altura da faixa de títulos e de uma linha da lista.
 const TABLE_HEAD_H: f32 = 44.5;
 const TABLE_ROW_H: f32 = 49.0;
@@ -726,8 +733,8 @@ fn grid_card_rect(clip: Rect, i: usize, grid: GridMetrics, scroll: f32) -> Rect 
 /// Com o rato em cima, o cartão e o checkbox sobem 4 pixels. Devolve o cartão, a área clicável do
 /// checkbox e o desenho dele.
 fn grid_hover_lift(card: Rect, hovered: bool) -> (Rect, Rect, Rect) {
-    let check_hit = Rect::from_min_size(pos2(card.right() - 36.0, card.top() + 10.0), vec2(32.0, 32.0));
-    let check_visual = Rect::from_center_size(check_hit.center(), vec2(20.0, 20.0));
+    let check_hit = Rect::from_min_size(pos2(card.right() - 36.0, card.top() + 10.0), vec2(HIT_BOX, HIT_BOX));
+    let check_visual = Rect::from_center_size(check_hit.center(), vec2(CHK_VIS, CHK_VIS));
     if hovered {
         let up = vec2(0.0, -4.0);
         (card.translate(up), check_hit.translate(up), check_visual.translate(up))
@@ -803,7 +810,7 @@ fn grid_card_twice(
     }
     draw_focus_ring(p, card, 18, focused);
 
-    let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
+    let tile = Rect::from_min_size(card.min + vec2(CARD_PAD, CARD_PAD), vec2(CARD_TILE, CARD_TILE));
     p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), tile_bg);
     p.rect_stroke(tile, CornerRadius::same(RADIUS_TILE), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
     let icon_color = if neon && !entry.is_directory {
@@ -860,7 +867,7 @@ fn grid_card_plain(p: &egui::Painter, card: Rect, check_visual: Rect, entry: &Fi
     );
     draw_focus_ring(p, card, RADIUS_CARD, focused);
 
-    let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
+    let tile = Rect::from_min_size(card.min + vec2(CARD_PAD, CARD_PAD), vec2(CARD_TILE, CARD_TILE));
     if entry.is_directory {
         gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
     } else {
