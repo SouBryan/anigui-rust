@@ -112,9 +112,17 @@ impl App {
 
         // Empilhado, a busca usa a linha de baixo inteira.
         let rx = if stacked { rect.right() - HEADER_PAD } else { rx };
-        let busca_rect = self.header_search(ui, p, x, rx, linha_nav, neon, &mut action);
-        self.header_crumbs(ui, p, x, busca_rect, linha_nav, rect, &mut action);
-        (action, Some(busca_rect))
+        let mut space = HeaderSpace {
+            rect,
+            x,
+            right: rx,
+            cy: linha_nav,
+            neon,
+            search: Rect::ZERO,
+        };
+        self.header_search(ui, p, &mut space, &mut action);
+        self.header_crumbs(ui, p, &space, &mut action);
+        (action, Some(space.search))
     }
 
     /// Marca do app: a nuvem com AniGUI, ou o logo do TWICE com a tag da galeria. Devolve o x
@@ -347,19 +355,11 @@ impl App {
         rx
     }
 
-    /// Caixa de busca com o campo, o atalho do Enter e o X de limpar. Devolve o retângulo dela,
-    /// que ancora as sugestões.
-    fn header_search(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        x: f32,
-        rx: f32,
-        cy: f32,
-        neon: bool,
-        action: &mut HeaderAction,
-    ) -> Rect {
-        let mut rx = rx;
+    /// Caixa de busca com o campo, o atalho do Enter e o X de limpar. Deixa o retângulo dela no
+    /// `search` do espaço, que ancora as sugestões e limita as migalhas.
+    fn header_search(&self, ui: &mut egui::Ui, p: &egui::Painter, space: &mut HeaderSpace, action: &mut HeaderAction) {
+        let (x, cy, neon) = (space.x, space.cy, space.neon);
+        let mut rx = space.right;
         // Busca compacta.
         let search_w = search_width(x, rx);
         rx -= search_w;
@@ -420,14 +420,13 @@ impl App {
                 action.search_clear = true;
             }
         }
-
-
-        search_rect
+        space.search = search_rect;
     }
 
     /// Breadcrumb entre a navegação e a busca: a raiz (Acervo ou Playlists), o nome da playlist
     /// aberta e os segmentos do caminho, cada um clicável.
-    fn header_crumbs(&self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, search_rect: Rect, cy: f32, rect: Rect, action: &mut HeaderAction) {
+    fn header_crumbs(&self, ui: &mut egui::Ui, p: &egui::Painter, space: &HeaderSpace, action: &mut HeaderAction) {
+        let (x, cy, rect, search_rect) = (space.x, space.cy, space.rect, space.search);
         // Caminho atual / Breadcrumb no espaço restante entre nav e busca.
         let crumb_max_x = search_rect.left() - 12.0;
         if crumb_max_x > x + 40.0 {
@@ -611,6 +610,24 @@ const SEARCH_MAX_W: f32 = 250.0;
 const SEARCH_DEBOUNCE_S: f64 = 0.35;
 /// Largura máxima do nome no chip do perfil, antes de cortar com reticências.
 const PROFILE_NAME_W: f32 = 110.0;
+
+/// O espaço do cabeçalho num quadro: onde a linha vive, a faixa livre entre a navegação e a busca e
+/// o retângulo que a busca ocupou — que as migalhas usam para não invadir a caixa.
+#[derive(Clone, Copy)]
+struct HeaderSpace {
+    /// O cabeçalho inteiro, a faixa onde as migalhas desenham.
+    rect: Rect,
+    /// Onde a busca começa.
+    x: f32,
+    /// Onde ela pode terminar, antes de encolher pela largura calculada.
+    right: f32,
+    /// A linha em que a busca e as migalhas vivem.
+    cy: f32,
+    /// Tema TWICE escuro, que troca o contorno por brilho.
+    neon: bool,
+    /// O retângulo da busca: preenchido por `header_search`, lido por `header_crumbs`.
+    search: Rect,
+}
 
 /// O que os cliques do cabeçalho pedem, para aplicar depois de desenhar. Só a barra de busca mexe
 /// no meio do desenho (o `TextEdit` precisa do buffer), e mesmo ela devolve o texto em vez de
