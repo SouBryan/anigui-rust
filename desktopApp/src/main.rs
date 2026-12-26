@@ -4137,8 +4137,12 @@ impl eframe::App for App {
                 && let Ok(p) = jogador.lock()
             {
                 p.seek_exact(secs);
-                // Congela no instante: com o vídeo correndo, o quadro da captura anda junto.
-                p.set_pause(true);
+                // Congela no instante: com o vídeo correndo, o quadro da captura anda junto. A
+                // imagem de documentação abre mão do congelamento (`ANIGUI_SHOT_PLAY=1`) para sair
+                // com o player tocando, e não com o botão de play.
+                if std::env::var_os("ANIGUI_SHOT_PLAY").is_none() {
+                    p.set_pause(true);
+                }
             }
             if *left == shot_at && !self.screenshot_sent {
                 self.screenshot_sent = true;
