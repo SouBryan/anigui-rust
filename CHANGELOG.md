@@ -8,6 +8,10 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ### Adicionado
 
+- **Botão do AniList no leitor**: quando a série não tem par no MyAnimeList — oito títulos do catálogo
+  de mangá, como `Senya Ichiya Monogatari` e `Umineko no Naku Koro ni` —, o botão do cabeçalho leva à
+  página do AniList em vez do MAL, com a marca do AniList no lugar do texto, no mesmo tamanho e na
+  mesma cor da pílula `MAL`.
 - **Página por `Range` no leitor**: `.zip`/`.cbz` de capítulo único — zip com as páginas dentro, e não
   com capítulos dentro — agora entrega as páginas uma a uma, sem baixar o arquivo inteiro. Abrir um
   `.cbz` de 230 MB cai de 230 MB para uns 2 a 3 MB, e cada página custa o trecho dela mais um bloco de
@@ -19,6 +23,16 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ### Corrigido
 
+- **Série em pasta acima de subpastas ficava sem nome, capa e botão do site** (relato do
+  `Bocchi the Rock`, cujo capítulo mora em `Bocchi the Rock/[2022] Bocchi the Rock!/<release>/`): a
+  série só era reconhecida quando o nome da pasta terminava o caminho, então o player e o Rich
+  Presence ficavam com o nome do arquivo. Agora vale a pasta de série mais funda que começa o caminho,
+  sem sequestrar a série cujo nome é prefixo de outra (`Naruto` x `Naruto Shippuden`).
+- **Abrir o app direto no player ou no leitor deixava a série sem os dados do catálogo**: quem clica
+  num episódio e cai no login, ou abre o app já no player, nunca carregava o catálogo, e a série
+  ficava sem o botão do site e o Rich Presence sem a capa. O catálogo de anime passou a carregar antes
+  de retomar o clique pendente, e o de mangá também carrega quando o capítulo é aberto por uma
+  playlist.
 - **Capítulo com a extensão trocada agora abre**: parte do acervo tem `.cbr` que é zip por dentro
   (`Tokyo Summer of the Dead 01.cbr` é o caso relatado) e o leitor confiava só no nome do arquivo,
   então esses capítulos morriam em "rar inválido". Agora são os primeiros bytes do arquivo que decidem,

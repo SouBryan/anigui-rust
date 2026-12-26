@@ -95,8 +95,9 @@ Clique em **Entrar com Discord** e autorize a conta que você já usa no Anitsu.
 | arrastar | move a página ampliada |
 | clique na metade esquerda/direita | página anterior ou próxima |
 | Esc | fecha o leitor |
+| etiqueta MAL / marca do AniList | abre a série no MyAnimeList, ou no AniList quando ela não tem par no MAL |
 
-Na última página, avançar abre o próximo capítulo da pasta (ou o próximo da lista, quando o capítulo veio de um contêiner `.zip`). O botão do cabeçalho alterna LTR → RTL → WEB, e o progresso de cada capítulo fica salvo.
+Na última página, avançar abre o próximo capítulo da pasta (ou o próximo da lista, quando o capítulo veio de um contêiner `.zip`). O botão do cabeçalho alterna LTR → RTL → WEB, e o progresso de cada capítulo fica salvo. A etiqueta `MAL` leva a série ao MyAnimeList; nas oito séries do catálogo que não têm par no MAL, o mesmo botão mostra a marca do AniList e leva para lá.
 
 ## Controles do player
 
