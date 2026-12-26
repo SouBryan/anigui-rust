@@ -2110,6 +2110,7 @@ impl App {
             remote: remote.clone(),
             file: file.clone(),
             source: ReaderSource::File,
+            loading: None,
             pages: Vec::new(),
             index: 0,
             status: ReaderStatus::Loading,
@@ -2159,8 +2160,15 @@ impl App {
                 }
                 if !file.exists() {
                     let pause = std::sync::atomic::AtomicBool::new(false);
+                    let mut last = None;
                     client
-                        .download(&remote, &file, &mut |_, _| {}, &cancel, &pause)
+                        .download(
+                            &remote,
+                            &file,
+                            &mut |done, total| report_loading(&tx, &ctx2, id, done, total, &mut last),
+                            &cancel,
+                            &pause,
+                        )
                         .map_err(|e| e.to_string())?;
                 }
                 open_contents(id, &file, start)
@@ -2191,6 +2199,7 @@ impl App {
             remote,
             file: file.clone(),
             source: ReaderSource::File,
+            loading: None,
             pages: Vec::new(),
             index: 0,
             status: ReaderStatus::Loading,
@@ -2238,8 +2247,17 @@ impl App {
                                 if !baixado.exists() {
                                     let parar = std::sync::atomic::AtomicBool::new(false);
                                     let pausa = std::sync::atomic::AtomicBool::new(false);
+                                    let mut last = None;
                                     client
-                                        .download(&container, &baixado, &mut |_, _| {}, &parar, &pausa)
+                                        .download(
+                                            &container,
+                                            &baixado,
+                                            &mut |done, total| {
+                                                report_loading(&tx, &ctx2, id, done, total, &mut last)
+                                            },
+                                            &parar,
+                                            &pausa,
+                                        )
                                         .map_err(|e| e.to_string())?;
                                 }
                                 chapter::extract(&baixado, &name, &file)?;
@@ -3566,6 +3584,9 @@ enum ReaderMsg {
     /// com 100 `.zip` dentro).
     Chapters { id: u64, chapters: Vec<String> },
     Page { id: u64, index: usize, image: image::RgbaImage },
+    /// Quanto do arquivo do capítulo (o `.rar`, ou o contêiner de onde ele sai) já desceu. O
+    /// leitor desenha a barra com isto enquanto não tem página nenhuma para mostrar.
+    Progress { id: u64, done: u64, total: u64 },
     /// `index` diz de qual página veio a falha: só a página atual derruba o leitor, vizinha
     /// que falhou é ignorada (a virada tenta de novo).
     Failed { id: u64, index: Option<usize>, error: String },
@@ -3804,6 +3825,8 @@ struct Reader {
     file: std::path::PathBuf,
     /// De onde saem as páginas que ainda não estão decodificadas.
     source: ReaderSource,
+    /// Arquivo do capítulo descendo: (baixado, total). Só existe enquanto não há páginas.
+    loading: Option<(u64, u64)>,
     pages: Vec<String>,
     index: usize,
     status: ReaderStatus,
@@ -3854,6 +3877,25 @@ fn open_contents(id: u64, file: &std::path::Path, start: usize) -> Result<Reader
     }
 }
 
+/// Avisa a tela de quanto do arquivo já desceu. Só quando a porcentagem inteira muda: o canal não
+/// precisa de um recado a cada bloco de 64 KB.
+fn report_loading(
+    tx: &std::sync::mpsc::Sender<ReaderMsg>,
+    ctx: &egui::Context,
+    id: u64,
+    done: u64,
+    total: u64,
+    last: &mut Option<u64>,
+) {
+    let pct = if total > 0 { done * 100 / total } else { 0 };
+    if *last == Some(pct) {
+        return;
+    }
+    *last = Some(pct);
+    let _ = tx.send(ReaderMsg::Progress { id, done, total });
+    ctx.request_repaint();
+}
+
 fn apply_reader_msg(
     reader: &mut Reader,
     msg: ReaderMsg,
@@ -3864,7 +3906,8 @@ fn apply_reader_msg(
         | ReaderMsg::Chapters { id, .. }
         | ReaderMsg::Page { id, .. }
         | ReaderMsg::NextChapter { id, .. }
-        | ReaderMsg::Failed { id, .. } => *id,
+        | ReaderMsg::Failed { id, .. }
+        | ReaderMsg::Progress { id, .. } => *id,
     };
     if id != reader.id {
         return false;
@@ -3872,6 +3915,7 @@ fn apply_reader_msg(
     match msg {
         ReaderMsg::Opened { pages, index, image, source, .. } => {
             reader.source = source;
+            reader.loading = None;
             let texture = load_tex(&format!("cbz-{id}"), &image);
             reader.ratios.insert(index, image.height() as f32 / image.width() as f32);
             if reader.mode.is_webtoon() {
@@ -3926,6 +3970,7 @@ fn apply_reader_msg(
             reader.status = ReaderStatus::Failed(error);
             reader.texture = None;
         }
+        ReaderMsg::Progress { done, total, .. } => reader.loading = Some((done, total)),
         // Tratada por `poll_reader`, que abre o capítulo da versão seguinte.
         ReaderMsg::NextChapter { .. } => {}
     }
@@ -5894,6 +5939,65 @@ mod tests {
     }
 
     #[test]
+    fn a_barra_do_abrindo_fica_centrada_e_respeita_piso_e_teto() {
+        let body = Rect::from_min_size(pos2(0.0, 46.0), vec2(1000.0, 800.0));
+        let bar = loading_bar_rect(body);
+        assert_eq!(bar.center(), body.center(), "centralizada na área do leitor");
+        assert_eq!(bar.height(), 8.0);
+
+        let estreita = Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 600.0));
+        assert_eq!(loading_bar_rect(estreita).width(), 180.0, "janela estreita encosta no piso");
+        let larga = Rect::from_min_size(pos2(0.0, 0.0), vec2(2000.0, 600.0));
+        assert_eq!(loading_bar_rect(larga).width(), 380.0, "janela larga encosta no teto");
+    }
+
+    #[test]
+    fn o_progresso_do_arquivo_chega_ao_leitor_e_sai_quando_a_pagina_abre() {
+        let mut reader = reader_for_test(1, 0);
+        let aplicado = apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Progress { id: 1, done: 30, total: 100 },
+            |_, _| None,
+        );
+        assert!(aplicado);
+        assert_eq!(reader.loading, Some((30, 100)), "a tela desenha a barra com isto");
+
+        let img = image::RgbaImage::new(2, 2);
+        apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Opened {
+                id: 1,
+                pages: vec!["1.png".into()],
+                index: 0,
+                image: img,
+                source: ReaderSource::File,
+            },
+            |_, _| None,
+        );
+        assert_eq!(reader.loading, None, "com a página na mão, a barra sai de cena");
+    }
+
+    #[test]
+    fn o_progresso_do_arquivo_avisa_uma_vez_por_porcentagem() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = egui::Context::default();
+        let mut last = None;
+        // Três blocos de 64 KB dentro do mesmo 1%: um recado só.
+        for done in [0, 20, 60] {
+            report_loading(&tx, &ctx, 9, done, 10_000, &mut last);
+        }
+        report_loading(&tx, &ctx, 9, 120, 10_000, &mut last);
+
+        let mut avisos = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            if let ReaderMsg::Progress { id, done, total } = msg {
+                avisos.push((id, done, total));
+            }
+        }
+        assert_eq!(avisos, [(9, 0, 10_000), (9, 120, 10_000)]);
+    }
+
+    #[test]
     fn reader_cache_separates_same_title_from_different_folders() {
         let a = reader_cache_file("Mangás/Mangá A/Capítulo 01.cbz", "Capítulo 01.cbz");
         let b = reader_cache_file("Mangás/Mangá B/Capítulo 01.cbz", "Capítulo 01.cbz");
@@ -5910,6 +6014,7 @@ mod tests {
             remote: "Mangás/teste.cbz".into(),
             file: "teste.cbz".into(),
             source: ReaderSource::File,
+            loading: None,
             pages: (0..pages).map(|i| format!("{i}.png")).collect(),
             index: 0,
             status: ReaderStatus::Loading,

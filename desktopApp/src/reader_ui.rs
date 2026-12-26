@@ -5,6 +5,35 @@
 
 use super::*;
 
+/// Barra do "abrindo": centrada na área do leitor e um pouco maior que a do cartão de download,
+/// porque aqui há a tela inteira sobrando.
+pub(crate) fn loading_bar_rect(body: Rect) -> Rect {
+    let w = (body.width() * 0.5).clamp(180.0, 380.0);
+    Rect::from_center_size(body.center(), vec2(w, 8.0))
+}
+
+/// O "abrindo mangá" com a barra do arquivo que está descendo, no lugar do texto seco: mesma
+/// linguagem do cartão de download (trilho de borda, preenchimento no acento, tamanho embaixo).
+fn reader_loading(p: &egui::Painter, body: Rect, msg: &str, color: Color32, progress: Option<(u64, u64)>) {
+    let Some((done, total)) = progress else {
+        let x = body.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
+        text(p, pos2(x, body.center().y), msg, font(13.0, 500), color);
+        return;
+    };
+    let bar = loading_bar_rect(body);
+    let lx = bar.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
+    text(p, pos2(lx, bar.top() - 24.0), msg, font(13.0, 500), color);
+    p.rect_filled(bar, CornerRadius::same(4), BORDER());
+    let frac = transfer::bar_frac(done, total);
+    if frac > 0.0 {
+        let cheio = Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height()));
+        p.rect_filled(cheio, CornerRadius::same(4), PRIMARY());
+    }
+    let detalhe = format!("{} / {}", format_size(done as i64), format_size(total as i64));
+    let dx = bar.center().x - text_width_p(p, &detalhe, font(12.0, 400)) / 2.0;
+    text(p, pos2(dx, bar.bottom() + 10.0), &detalhe, font(12.0, 400), MUTED());
+}
+
 /// Altura das pílulas da barra do leitor (FIT, modo, MAL) e o respiro entre elas.
 const PILL_H: f32 = 24.0;
 const PILL_GAP: f32 = 8.0;
@@ -172,9 +201,7 @@ impl App {
             let x = body.center().x - text_width_p(p, err, font(13.0, 500)) / 2.0;
             text(p, pos2(x, body.center().y), err, font(13.0, 500), Color32::from_rgb(220, 120, 120));
         } else {
-            let msg = "Abrindo mangá…";
-            let x = body.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
-            text(p, pos2(x, body.center().y), msg, font(13.0, 500), MUTED());
+            reader_loading(p, body, "Abrindo mangá…", MUTED(), view.loading);
         }
 
         // Ctrl+roda (ou gesto de zoom) amplia; roda sozinha não mexe em nada.
@@ -208,8 +235,7 @@ impl App {
                 Some(err) => (err.as_str(), Color32::from_rgb(220, 120, 120)),
                 None => ("Abrindo mangá…", MUTED()),
             };
-            let x = body.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
-            text(p, pos2(x, body.center().y), msg, font(13.0, 500), color);
+            reader_loading(p, body, msg, color, view.loading);
             return;
         }
         let width = body.width() * view.zoom;
@@ -338,6 +364,8 @@ struct ReaderView {
     pages: usize,
     scroll: f32,
     anchor: Option<usize>,
+    /// Arquivo do capítulo descendo, quando ainda não há página para mostrar.
+    loading: Option<(u64, u64)>,
 }
 
 impl ReaderView {
@@ -364,6 +392,7 @@ impl ReaderView {
             pages: reader.pages.len(),
             scroll: reader.webtoon_scroll,
             anchor: reader.webtoon_anchor,
+            loading: reader.loading,
         }
     }
 }
