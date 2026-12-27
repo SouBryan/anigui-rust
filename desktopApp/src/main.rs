@@ -66,7 +66,7 @@ pub(crate) use reader_ui::*;
 pub(crate) use player_ui::*;
 pub(crate) use ui_kit::*;
 
-use anitsu::{DirectoryListing, FileInfo, SearchResponse};
+use anitsu::{DirectoryListing, FileInfo, ParallelSpec, SearchResponse};
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
@@ -416,7 +416,14 @@ impl App {
                 let mut result;
                 if settings.threads > 1 {
                     let cb: &(dyn Fn(u64, u64) + Send + Sync) = &report;
-                    result = client.download_parallel(&remote, &dest, settings.threads, cb, &cancel, &pause);
+                    result = client.download_parallel(ParallelSpec {
+                        path: &remote,
+                        dest: &dest,
+                        ranges: settings.threads,
+                        progress: cb,
+                        cancel: &cancel,
+                        pause: &pause,
+                    });
                     if matches!(result, Err(anitsu::Error::RangeIgnored)) {
                         anitsu::clear_parallel_parts(&dest);
                         result = client.download(&remote, &dest, &mut report, &cancel, &pause);
@@ -4754,7 +4761,14 @@ fn dl_cmd(path: String, resume: bool, stop_at: Option<u64>, ranges: u32) -> efra
     let mut result: Result<u64, anitsu::Error>;
     if ranges > 1 {
         let cb: &(dyn Fn(u64, u64) + Send + Sync) = &report;
-        result = client.download_parallel(&path, &dest, ranges, cb, &cancel, &pause);
+        result = client.download_parallel(ParallelSpec {
+            path: &path,
+            dest: &dest,
+            ranges,
+            progress: cb,
+            cancel: &cancel,
+            pause: &pause,
+        });
         if matches!(result, Err(anitsu::Error::RangeIgnored)) {
             anitsu::clear_parallel_parts(&dest);
             result = client.download(&path, &dest, &mut report, &cancel, &pause);

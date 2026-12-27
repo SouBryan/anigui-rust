@@ -326,16 +326,10 @@ impl Client {
 
     /// Baixa em `ranges` partes paralelas, cada uma em `.part.N`, concatenando no fim.
     /// Retoma pelo tamanho de cada parte; cancelar deixa as partes para a próxima execução.
-    pub fn download_parallel(
-        &self,
-        path: &str,
-        dest: &std::path::Path,
-        ranges: u32,
-        progress: &(dyn Fn(u64, u64) + Send + Sync),
-        cancel: &std::sync::atomic::AtomicBool,
-        pause: &std::sync::atomic::AtomicBool,
-    ) -> Result<u64, Error> {
+    pub fn download_parallel(&self, job: ParallelSpec) -> Result<u64, Error> {
         use std::sync::atomic::{AtomicU64, Ordering};
+
+        let ParallelSpec { path, dest, ranges, progress, cancel, pause } = job;
 
         let total = self.probe(path)?.total;
         if total == 0 {
@@ -363,6 +357,17 @@ impl Client {
         fetch_parts(&job)?;
         join_parts(dest, &chunks, total)
     }
+}
+
+/// O pedido de download em partes paralelas: o caminho no servidor, onde gravar, em quantas partes,
+/// quem acompanha o progresso e as duas bandeiras do trabalho.
+pub struct ParallelSpec<'a> {
+    pub path: &'a str,
+    pub dest: &'a std::path::Path,
+    pub ranges: u32,
+    pub progress: &'a (dyn Fn(u64, u64) + Send + Sync),
+    pub cancel: &'a std::sync::atomic::AtomicBool,
+    pub pause: &'a std::sync::atomic::AtomicBool,
 }
 
 /// O que uma parte precisa para baixar: endereço, fatia, o contador do progresso e o que a thread
@@ -960,10 +965,11 @@ mod tests {
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let pause = std::sync::atomic::AtomicBool::new(false);
         let last = AtomicU64::new(0);
+        let progress = |d, _| {
+            last.store(d, Ordering::Relaxed);
+        };
         client
-            .download_parallel("x", &dest, 2, &|d, _| {
-                last.store(d, Ordering::Relaxed);
-            }, &cancel, &pause)
+            .download_parallel(ParallelSpec { path: "x", dest: &dest, ranges: 2, progress: &progress, cancel: &cancel, pause: &pause })
             .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         assert_eq!(last.load(Ordering::Relaxed), data.len() as u64);
@@ -1011,7 +1017,7 @@ mod tests {
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let pause = std::sync::atomic::AtomicBool::new(false);
         client
-            .download_parallel("x", &dest, 2, &|_, _| {}, &cancel, &pause)
+            .download_parallel(ParallelSpec { path: "x", dest: &dest, ranges: 2, progress: &|_, _| {}, cancel: &cancel, pause: &pause })
             .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         assert!(!suffix_path(&dest, ".part.meta").exists());
@@ -1046,7 +1052,7 @@ mod tests {
         let client = Client::new(&base, "a=1").unwrap();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let pause = std::sync::atomic::AtomicBool::new(false);
-        client.download_parallel("x", &dest, 2, &|_, _| {}, &cancel, &pause).unwrap();
+        client.download_parallel(ParallelSpec { path: "x", dest: &dest, ranges: 2, progress: &|_, _| {}, cancel: &cancel, pause: &pause }).unwrap();
 
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         for i in 0..3 {
@@ -1077,7 +1083,7 @@ mod tests {
         let client = Client::new(&base, "a=1").unwrap();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let pause = std::sync::atomic::AtomicBool::new(false);
-        client.download_parallel("x", &dest, 3, &|_, _| {}, &cancel, &pause).unwrap();
+        client.download_parallel(ParallelSpec { path: "x", dest: &dest, ranges: 3, progress: &|_, _| {}, cancel: &cancel, pause: &pause }).unwrap();
 
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         assert!(!suffix_path(&dest, ".part.meta").exists());
@@ -1125,7 +1131,7 @@ mod tests {
         let dest = temp_dest("parallel-ignored");
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let pause = std::sync::atomic::AtomicBool::new(false);
-        let result = client.download_parallel("x", &dest, 2, &|_, _| {}, &cancel, &pause);
+        let result = client.download_parallel(ParallelSpec { path: "x", dest: &dest, ranges: 2, progress: &|_, _| {}, cancel: &cancel, pause: &pause });
         assert!(matches!(result, Err(Error::RangeIgnored)));
         server.join().unwrap();
     }
