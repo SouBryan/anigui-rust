@@ -70,18 +70,18 @@ impl App {
             p.rect_filled(video, CornerRadius::same(RADIUS_CARD), Color32::BLACK);
         }
         let bars = player_bar_geom(video);
+        // As peças do player leem a foto do mpv por aqui, em vez de receberem cada valor solto.
+        let view = BarView { frame, bars };
 
         // O fundo entra antes do vídeo e dos botões, então clique neles não conta como clique nele.
         if !fullscreen && self.player_backdrop_closes(ui, full, video) {
             action.close = true;
             return action;
         }
-        self.player_video_clicks(ui, video, bars, fullscreen, now, &mut action);
+        self.player_video_clicks(ui, &view, &mut action);
         player_render_video(ui, player, video);
 
         let PlayerSnapshot { err, .. } = frame.snapshot.clone();
-        // As peças da barra leem a foto do mpv por aqui, em vez de receberem cada valor solto.
-        let view = BarView { frame, bars };
 
         if controls_visible {
             self.player_top_info(ui, p, video, &err, &mut action);
@@ -282,15 +282,10 @@ impl App {
     }
 
     /// Clique e duplo clique no vídeo: pausa e entra ou sai da tela cheia.
-    fn player_video_clicks(
-        &self,
-        ui: &mut egui::Ui,
-        video: Rect,
-        bars: PlayerBar,
-        fullscreen: bool,
-        now: f64,
-        action: &mut PlayerAction,
-    ) {
+    fn player_video_clicks(&self, ui: &mut egui::Ui, view: &BarView, action: &mut PlayerAction) {
+        let video = view.frame.video;
+        let bars = view.bars;
+        let (fullscreen, now) = (view.frame.fullscreen, view.frame.now);
         let video_resp = ui.interact(video, ui.scope_id().with("player-video"), Sense::click());
         let on_bar = ui
             .input(|i| i.pointer.interact_pos())
