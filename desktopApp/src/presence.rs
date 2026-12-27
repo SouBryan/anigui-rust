@@ -79,6 +79,10 @@ pub struct Presence {
 impl Presence {
     pub fn start() -> Self {
         let generic = Arc::new(AtomicBool::new(false));
+        // Nos testes não há Discord do outro lado: sem thread, o canal só descarta o que chega.
+        if cfg!(test) {
+            return Self { tx: mpsc::channel().0, last: None, generic };
+        }
         let flag = generic.clone();
         let (tx, rx) = mpsc::channel();
         let _ = std::thread::Builder::new().name("discord-rpc".into()).spawn(move || run(rx, flag));

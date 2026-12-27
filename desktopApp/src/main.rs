@@ -195,19 +195,18 @@ struct App {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, frames_left: Option<u32>, view: View, demo: bool) -> Self {
-        let settings = settings::load();
-        theme::set_mode(theme::Mode::parse(&settings.theme));
-        install(&cc.egui_ctx);
-        let catalog_mode = settings.catalog;
-        let mut app = Self {
+    /// O `App` com os estados criados e as preferências que vieram do disco, antes de qualquer
+    /// coisa de janela, login ou argumento. Separado do `new` para o teste poder montar o estado
+    /// sem abrir janela.
+    fn base(frames_left: Option<u32>, view: View, demo: bool, settings: settings::Settings) -> Self {
+        Self {
             frames_left,
             screenshot_sent: false,
             demo,
             phase: Phase::Loading,
             explorer: ExplorerState::new(view),
             session: SessionState::default(),
-            catalog: CatalogState::new(demo, catalog_mode),
+            catalog: CatalogState::new(demo, settings.catalog),
             favorites: if demo { vec!["Animes".to_owned()] } else { load_favorites() },
             favorites_open: true,
             playlists: PlaylistsState::new(),
@@ -235,7 +234,14 @@ impl App {
                     reader: ReaderState::new(demo),
                     presence: presence::Presence::start(),
             streams: Vec::new(),
-        };
+        }
+    }
+
+    fn new(cc: &eframe::CreationContext<'_>, frames_left: Option<u32>, view: View, demo: bool) -> Self {
+        let settings = settings::load();
+        theme::set_mode(theme::Mode::parse(&settings.theme));
+        install(&cc.egui_ctx);
+        let mut app = Self::base(frames_left, view, demo, settings);
         if demo {
             app.phase = Phase::Ready;
             app.explorer.listing = Some(demo_listing());
@@ -6006,5 +6012,149 @@ mod tests {
         assert_eq!(cache.get(1), Some(&"a"));
         assert_eq!(cache.get(2), None);
         assert_eq!(cache.get(3), Some(&"c"));
+    }
+
+    /// `App` sem janela e sem rede: no modo demo, que pula o disco, com as preferências no padrão.
+    fn app_de_teste() -> App {
+        App::base(None, View::Grid, true, settings::Settings::default())
+    }
+
+    /// Entrada de catálogo com o mínimo que a busca local olha.
+    fn entrada_do_catalogo(nome: &str) -> catalog::Entry {
+        catalog::Entry {
+            id: 1,
+            name: nome.to_owned(),
+            path: format!("Animes/{nome}"),
+            title: nome.to_owned(),
+            year: None,
+            score: None,
+            episodes: None,
+            image: String::new(),
+            mal_id: None,
+            source: String::new(),
+        }
+    }
+
+    #[test]
+    fn login_concluido_adota_a_listagem_e_reseta_a_tela() {
+        let ctx = egui::Context::default();
+        let mut app = app_de_teste();
+        app.phase = Phase::Loading;
+        app.explorer.scroll = 120.0;
+        app.explorer.selected.insert("Animes/antigo.mkv".to_owned());
+        app.session.note = Some("nota velha".to_owned());
+        app.session.url = Some("http://login".to_owned());
+
+        app.apply_loaded(
+            &ctx,
+            Loaded {
+                session: serde_json::json!({"user": {"id": "u1"}}),
+                listing: demo_listing(),
+                path: "Animes".to_owned(),
+                avatar: None,
+                discord_name: Some("Bryan_".to_owned()),
+            },
+        );
+
+        assert!(matches!(&app.phase, Phase::Ready), "o login concluído libera a tela");
+        assert_eq!(app.explorer.path, "Animes");
+        assert!(app.explorer.listing.is_some());
+        assert_eq!(app.explorer.scroll, 0.0, "a tela volta ao topo");
+        assert!(app.explorer.selected.is_empty(), "a seleção da sessão anterior não sobrevive");
+        assert!(app.session.note.is_none(), "nota do login anterior sai de cena");
+        assert!(app.session.url.is_none());
+        assert!(app.session.value.is_some());
+        assert_eq!(app.session.discord_name.as_deref(), Some("Bryan_"));
+    }
+
+    #[test]
+    fn token_recusado_sem_cofre_mais_novo_pede_login() {
+        let ctx = egui::Context::default();
+        let mut app = app_de_teste();
+        app.phase = Phase::Ready;
+        app.explorer.listing = Some(demo_listing());
+        app.rx = Some(std::sync::mpsc::channel().1);
+
+        app.apply_session_expired(&ctx, "token vencido".to_owned());
+
+        assert!(app.rx.is_none(), "o canal da carga antiga é descartado");
+        assert!(app.explorer.listing.is_none());
+        assert_eq!(app.session.note.as_deref(), Some("token vencido"));
+        assert!(matches!(&app.phase, Phase::LoggedOut));
+    }
+
+    #[test]
+    fn falha_401_pede_login_e_o_resto_vira_erro_na_tela() {
+        let ctx = egui::Context::default();
+        let mut app = app_de_teste();
+        app.phase = Phase::Ready;
+        app.explorer.listing = Some(demo_listing());
+
+        app.apply_failed(&ctx, "HTTP 401 Unauthorized".to_owned());
+
+        assert!(matches!(&app.phase, Phase::LoggedOut), "401 é token vencido: volta para o login");
+        assert!(app.explorer.listing.is_none());
+
+        let sessao = serde_json::json!({"access_token": "a"});
+        let mut app = app_de_teste();
+        app.phase = Phase::Ready;
+        app.session.value = Some(sessao.clone());
+
+        app.apply_failed(&ctx, "HTTP 500".to_owned());
+
+        match &app.phase {
+            Phase::Error(e) => assert_eq!(e, "HTTP 500"),
+            _ => panic!("500 é falha de carga, não logout"),
+        }
+        assert_eq!(app.session.value, Some(sessao), "só o 401 derruba a sessão");
+    }
+
+    #[test]
+    fn busca_sem_resultado_cai_no_catalogo_local() {
+        let mut app = app_de_teste();
+        app.catalog.query = "naru".to_owned();
+        app.catalog.entries = Some(vec![entrada_do_catalogo("Naruto")]);
+        app.catalog.search_loading = true;
+
+        app.apply_searched(Err("fora do ar".to_owned()));
+
+        assert!(!app.catalog.search_loading, "a busca terminou");
+        assert!(app.rx.is_none());
+        assert_eq!(app.catalog.hits, vec![entrada_do_catalogo("Naruto")], "o catálogo local cobre a consulta");
+        let guardado = app.catalog.search.as_ref().expect("a tela precisa saber que não houve resultado");
+        assert!(guardado.results.is_empty());
+        assert_eq!(guardado.query, "naru");
+    }
+
+    #[test]
+    fn busca_do_servidor_manda_sobre_o_catalogo_local() {
+        let mut app = app_de_teste();
+        app.catalog.query = "naru".to_owned();
+        app.catalog.entries = Some(vec![entrada_do_catalogo("Naruto")]);
+        app.catalog.hits = vec![entrada_do_catalogo("Naruto")];
+        app.catalog.search_loading = true;
+
+        app.apply_searched(Ok(SearchResponse {
+            query: "naru".to_owned(),
+            results: vec![anitsu::SearchResult {
+                name: "Naruto Shippuden".to_owned(),
+                path: "Animes/Naruto Shippuden".to_owned(),
+                kind: "anime".to_owned(),
+            }],
+        }));
+
+        assert!(!app.catalog.search_loading);
+        assert!(app.catalog.hits.is_empty(), "com resposta do servidor a busca local sai de cena");
+        assert_eq!(app.catalog.search.as_ref().map(|s| s.results.len()), Some(1));
+    }
+
+    #[test]
+    fn mensagem_de_outra_abertura_nao_mexe_no_leitor() {
+        let mut reader = reader_for_test(7, 3);
+
+        let mudou = apply_reader_msg(&mut reader, ReaderMsg::Progress { id: 8, done: 5, total: 10 }, |_, _| None);
+
+        assert!(!mudou);
+        assert!(reader.loading.is_none(), "abertura antiga não escreve no leitor de agora");
     }
 }
