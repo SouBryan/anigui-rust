@@ -81,9 +81,21 @@ fn field_box(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, valor: &mut String, 
     );
 }
 
+/// Um chip de escolha de um grupo: onde cai, quem guarda o clique, o rótulo, se é o ativo e o
+/// tamanho do texto.
+#[derive(Clone, Copy)]
+struct ChipSpec<'a> {
+    rect: Rect,
+    id: egui::Id,
+    label: &'a str,
+    active: bool,
+    size: f32,
+}
+
 /// Chip de escolha de um grupo: preenchido quando é o ativo, contornado quando não. O tema tem
 /// desenho próprio na Galeria TWICE, por isso não passa por aqui.
-fn chip(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, id: egui::Id, label: &str, active: bool, size: f32) -> egui::Response {
+fn chip(ui: &mut egui::Ui, p: &egui::Painter, spec: ChipSpec) -> egui::Response {
+    let ChipSpec { rect: r, id, label, active, size } = spec;
     let resp = ui.interact(r, id, Sense::click());
     if active {
         p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
@@ -369,7 +381,7 @@ impl App {
             let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (nw + 10.0), y + MODAL_LABEL_GAP), vec2(nw, CHIP_H));
             let active = self.settings.current.acervo_notice_period == value;
             let id = ui.scope_id().with(("acervo-notice", value));
-            if chip(ui, p, r, id, label, active, 12.0).clicked() {
+            if chip(ui, p, ChipSpec { rect: r, id, label, active, size: 12.0 }).clicked() {
                 action.notice_period = Some(value.to_owned());
             }
         }
@@ -384,7 +396,7 @@ impl App {
             let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (col_w + 12.0), y + MODAL_LABEL_GAP), vec2(col_w, CHIP_H));
             let active = self.settings.current.discord_presence == value;
             let id = ui.scope_id().with(("discord-rpc", value));
-            if chip(ui, p, r, id, label, active, 13.0).clicked() {
+            if chip(ui, p, ChipSpec { rect: r, id, label, active, size: 13.0 }).clicked() {
                 action.presence = Some(value);
             }
         }
@@ -393,7 +405,7 @@ impl App {
             let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (col_w + 12.0), y + 60.0), vec2(col_w, CHIP_H));
             let active = self.settings.current.discord_presence_style == value;
             let id = ui.scope_id().with(("discord-style", value));
-            if chip(ui, p, r, id, label, active, 13.0).clicked() {
+            if chip(ui, p, ChipSpec { rect: r, id, label, active, size: 13.0 }).clicked() {
                 action.presence_style = Some(value.to_owned());
             }
         }
@@ -411,7 +423,7 @@ impl App {
             let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (pw + 10.0), y + MODAL_LABEL_GAP), vec2(pw, CHIP_H));
             let active = self.settings.current.player == value;
             let id = ui.scope_id().with(("player", value));
-            if chip(ui, p, r, id, label, active, 12.0).clicked() {
+            if chip(ui, p, ChipSpec { rect: r, id, label, active, size: 12.0 }).clicked() {
                 action.player = Some(value.to_owned());
             }
         }
