@@ -337,20 +337,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades na 0.7.2**
+          **Novidades na 0.7.3**
 
-          **Leitor de mangá**
-          - Capítulos com páginas **AVIF** agora abrem (antes: "Capítulo sem imagens dentro").
-          - Capítulo `.zip`/`.cbz` abre na hora, buscando página por página, sem baixar o arquivo inteiro. O que precisa descer antes mostra barra de progresso.
-          - `.cbr` que é zip por dentro (e `.cbz` que é rar) agora abre, assim como capítulo dentro de contêiner `.rar`.
-          - Série sem página no MyAnimeList ganha o botão do **AniList**.
+          **Downloads**
+          - Nova opção em **Configurações > Organização dos downloads**: **Sem pasta** (padrão, como era antes), **Pasta do anime** (`Naruto/01.mkv`) ou **Como no acervo** (todas as subpastas da nuvem). Contribuição de [lucabarbos](https://github.com/lucabarbos).
 
           **Correções**
-          - O app para de pedir login sem precisar, e conta sem acesso ao acervo volta ao login em vez de ficar presa.
-          - Player embutido não falha mais depois de 1 hora aberto. Player externo e login ficam mais estáveis no Windows e no macOS.
-          - Fila de downloads: pausar e cancelar se comportam como esperado.
-          - Nome, capa e botão do site aparecem em séries com subpastas.
-          - Cancelar nas configurações desfaz a troca de tema, e preferências antigas não são mais zeradas.
+          - O botão do **AniList** no leitor abria uma página 404; agora abre a série.
+          - Capítulo dentro de um `.zip`/`.rar` grande (ou com o cache do leitor cheio) não falha mais com "arquivo não encontrado".
+          - As Configurações rolam quando a janela é baixa, sem os botões cobrirem os campos.
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 
