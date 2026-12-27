@@ -3,6 +3,46 @@
 
 use super::*;
 
+/// Largura e altura do "Voltar às pastas", na direita da linha de cima da busca.
+const SEARCH_BACK_W: f32 = 132.0;
+const SEARCH_BACK_H: f32 = 30.0;
+/// Onde a grade do catálogo local começa, abaixo do rótulo da consulta.
+const SEARCH_GRID_TOP: f32 = 42.0;
+/// Onde a lista de resultados do servidor começa.
+const SEARCH_LIST_TOP: f32 = 34.0;
+/// Altura de uma linha de resultado e o respiro entre elas.
+const SEARCH_ROW_H: f32 = 46.0;
+const SEARCH_ROW_GAP: f32 = 6.0;
+/// Altura da faixa "Outros resultados", que só existe quando há casamento parcial.
+const SEARCH_GROUP_H: f32 = 30.0;
+/// Respiro no pé da lista de resultados.
+const SEARCH_LIST_PAD: f32 = 8.0;
+/// Etiqueta do tipo (anime/mangá): altura, respiro lateral e a distância até o texto da linha.
+const SEARCH_BADGE_H: f32 = 18.0;
+const SEARCH_BADGE_PAD: f32 = 6.0;
+const SEARCH_TEXT_GAP: f32 = 10.0;
+/// Recuo da esquerda dentro da linha de resultado.
+const SEARCH_ROW_PAD: f32 = 8.0;
+
+/// Largura mínima de um cartão da grade e o respiro entre cartões.
+const CARD_MIN_W: f32 = 200.0;
+const CARD_GAP: f32 = 16.0;
+/// Proporção da capa (altura pela largura) e a faixa de texto embaixo dela.
+const CARD_COVER_RATIO: f32 = 1.5;
+const CARD_INFO_H: f32 = 62.0;
+/// Recuo do texto dentro do cartão e a largura média de um caractere, para truncar pelo espaço.
+const CARD_PAD: f32 = 8.0;
+const CARD_CHAR_W: f32 = 7.6;
+/// Lado do ícone de pasta quando a capa do cartão ainda não chegou.
+const CARD_ICON: f32 = 28.0;
+/// Base do título e da linha de ano/episódios, contadas a partir do pé da capa.
+const CARD_TITLE_Y: f32 = 6.0;
+const CARD_META_Y: f32 = 26.0;
+/// Nota no canto do cartão: onde o ícone começa, de que lado e o lado dele.
+const CARD_STAR_Y: f32 = 28.0;
+const CARD_STAR_GAP: f32 = 13.0;
+const CARD_STAR: f32 = 10.0;
+
 /// O que a tela pede de quem age: abrir a pasta escolhida ou voltar para as pastas.
 enum CatalogAction {
     None,
@@ -25,7 +65,7 @@ impl App {
 
     fn search_results_draw(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> CatalogAction {
         let q = self.catalog.query.trim().to_owned();
-        let back = Rect::from_min_size(pos2(rect.right() - 132.0, rect.top()), vec2(132.0, 30.0));
+        let back = Rect::from_min_size(pos2(rect.right() - SEARCH_BACK_W, rect.top()), vec2(SEARCH_BACK_W, SEARCH_BACK_H));
         if secondary_button(
             ui,
             p,
@@ -45,7 +85,7 @@ impl App {
             let hits = self.catalog.hits.clone();
             let label = format!("{} no catálogo local para \"{q}\"", hits.len());
             text(p, pos2(rect.left(), rect.top() + 4.0), &label, font(13.0, 500), MUTED());
-            let grid = Rect::from_min_max(pos2(rect.left(), rect.top() + 42.0), rect.max);
+            let grid = Rect::from_min_max(pos2(rect.left(), rect.top() + SEARCH_GRID_TOP), rect.max);
             return self.catalog_grid_draw(ui, p, grid, &hits, "eps");
         }
 
@@ -81,10 +121,9 @@ impl App {
         };
         text(p, pos2(rect.left(), rect.top() + 4.0), &label, font(13.0, 500), MUTED());
 
-        let list = Rect::from_min_max(pos2(rect.left(), rect.top() + 34.0), rect.max);
-        let row_h = 46.0;
-        let group_h = if has_others { 30.0 } else { 0.0 };
-        let content_h = rows.len() as f32 * row_h + group_h + 8.0;
+        let list = Rect::from_min_max(pos2(rect.left(), rect.top() + SEARCH_LIST_TOP), rect.max);
+        let group_h = if has_others { SEARCH_GROUP_H } else { 0.0 };
+        let content_h = rows.len() as f32 * SEARCH_ROW_H + group_h + SEARCH_LIST_PAD;
         self.explorer.content_h = content_h;
         self.explorer.handle_scroll(ui, list, (content_h - list.height()).max(0.0));
 
@@ -97,8 +136,8 @@ impl App {
                 y += group_h;
                 text(cp, pos2(list.left() + 4.0, y - group_h + 8.0), "Outros resultados (por aproximação)", font(12.0, 600), MUTED());
             }
-            let row = Rect::from_min_size(pos2(list.left(), y), vec2(list.width(), row_h - 6.0));
-            y += row_h;
+            let row = Rect::from_min_size(pos2(list.left(), y), vec2(list.width(), SEARCH_ROW_H - SEARCH_ROW_GAP));
+            y += SEARCH_ROW_H;
             if !list.intersects(row) {
                 continue;
             }
@@ -107,10 +146,10 @@ impl App {
                 p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
             }
             let kw = text_width_p(cp, kind, font(10.0, 700));
-            let badge = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 9.0), vec2(kw + 12.0, 18.0));
+            let badge = Rect::from_min_size(pos2(row.left() + SEARCH_ROW_PAD, row.center().y - SEARCH_BADGE_H / 2.0), vec2(kw + SEARCH_BADGE_PAD * 2.0, SEARCH_BADGE_H));
             p.rect_filled(badge, CornerRadius::same(5), SURFACE_ELEVATED());
-            text(cp, pos2(badge.left() + 6.0, badge.center().y - 7.0), kind, font(10.0, 700), if *matched { PRIMARY() } else { MUTED() });
-            let text_x = badge.right() + 10.0;
+            text(cp, pos2(badge.left() + SEARCH_BADGE_PAD, badge.center().y - 7.0), kind, font(10.0, 700), if *matched { PRIMARY() } else { MUTED() });
+            let text_x = badge.right() + SEARCH_TEXT_GAP;
             text(cp, pos2(text_x, row.top() + 4.0), name, font(14.0, 600), if *matched { FOREGROUND() } else { MUTED() });
             text(cp, pos2(text_x, row.top() + 22.0), path, font(11.0, 400), MUTED());
             if resp.clicked() {
@@ -129,11 +168,11 @@ impl App {
             centered(p, clip.center().x, clip.center().y - 10.0, "Nenhum resultado encontrado");
             return CatalogAction::None;
         }
-        let cols = (((clip.width() + 16.0) / 200.0).floor() as usize).max(1);
-        let gap = 16.0;
+        let cols = (((clip.width() + CARD_GAP) / CARD_MIN_W).floor() as usize).max(1);
+        let gap = CARD_GAP;
         let card_w = (clip.width() - gap * (cols as f32 - 1.0)) / cols as f32;
-        let cover_h = card_w * 1.5;
-        let card_h = cover_h + 62.0;
+        let cover_h = card_w * CARD_COVER_RATIO;
+        let card_h = cover_h + CARD_INFO_H;
         let rows = (entries.len() + cols - 1) / cols;
         let total_h = rows as f32 * (card_h + gap);
 
@@ -173,16 +212,16 @@ impl App {
                     cp.rect_filled(cover, CornerRadius { nw: RADIUS_CARD, ne: RADIUS_CARD, sw: 0, se: 0 }, SURFACE_ELEVATED());
                     icons::draw(
                         cp,
-                        Rect::from_center_size(cover.center(), vec2(28.0, 28.0)),
+                        Rect::from_center_size(cover.center(), vec2(CARD_ICON, CARD_ICON)),
                         Icon::Folder,
                         MUTED(),
                         2.0,
                     );
                 }
             }
-            let inner_w = card_w - 16.0;
-            let max_chars = (inner_w / 7.6).max(8.0) as usize;
-            text(cp, pos2(card.left() + 8.0, card.top() + cover_h + 6.0), &truncate(&entry.title, max_chars), font(13.0, 600), FOREGROUND());
+            let inner_w = card_w - CARD_PAD * 2.0;
+            let max_chars = (inner_w / CARD_CHAR_W).max(8.0) as usize;
+            text(cp, pos2(card.left() + CARD_PAD, card.top() + cover_h + CARD_TITLE_Y), &truncate(&entry.title, max_chars), font(13.0, 600), FOREGROUND());
             let mut meta = Vec::new();
             if let Some(year) = entry.year {
                 meta.push(year.to_string());
@@ -191,19 +230,19 @@ impl App {
                 meta.push(format!("{eps} {unit}"));
             }
             let meta = meta.join(" • ");
-            text(cp, pos2(card.left() + 8.0, card.top() + cover_h + 26.0), &truncate(&meta, max_chars + 4), font(11.0, 400), MUTED());
+            text(cp, pos2(card.left() + CARD_PAD, card.top() + cover_h + CARD_META_Y), &truncate(&meta, max_chars + 4), font(11.0, 400), MUTED());
             if let Some(score) = entry.score {
                 let score = format!("{score:.2}");
                 let sw = text_width_p(cp, &score, font(11.0, 500));
-                let sx = card.right() - 8.0 - sw;
+                let sx = card.right() - CARD_PAD - sw;
                 icons::draw(
                     cp,
-                    Rect::from_min_size(pos2(sx - 13.0, card.top() + cover_h + 28.0), vec2(10.0, 10.0)),
+                    Rect::from_min_size(pos2(sx - CARD_STAR_GAP, card.top() + cover_h + CARD_STAR_Y), vec2(CARD_STAR, CARD_STAR)),
                     Icon::Star,
                     WARNING(),
                     1.6,
                 );
-                text(cp, pos2(sx, card.top() + cover_h + 26.0), &score, font(11.0, 500), MUTED());
+                text(cp, pos2(sx, card.top() + cover_h + CARD_META_Y), &score, font(11.0, 500), MUTED());
             }
             if resp.clicked() {
                 navigate = Some(entry.folder());
