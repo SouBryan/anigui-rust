@@ -2216,12 +2216,12 @@ impl App {
                 }
                 if !file.exists() {
                     let pause = std::sync::atomic::AtomicBool::new(false);
-                    let mut last = None;
+                    let mut note = LoadingNote { tx: &tx, ctx: &ctx2, id, last: None };
                     client
                         .download(
                             &remote,
                             &file,
-                            &mut |done, total| report_loading(&tx, &ctx2, id, done, total, &mut last),
+                            &mut |done, total| note.report(done, total),
                             &cancel,
                             &pause,
                         )
@@ -2303,14 +2303,12 @@ impl App {
                                 if !baixado.exists() {
                                     let parar = std::sync::atomic::AtomicBool::new(false);
                                     let pausa = std::sync::atomic::AtomicBool::new(false);
-                                    let mut last = None;
+                                    let mut note = LoadingNote { tx: &tx, ctx: &ctx2, id, last: None };
                                     client
                                         .download(
                                             &container,
                                             &baixado,
-                                            &mut |done, total| {
-                                                report_loading(&tx, &ctx2, id, done, total, &mut last)
-                                            },
+                                            &mut |done, total| note.report(done, total),
                                             &parar,
                                             &pausa,
                                         )
@@ -4075,23 +4073,27 @@ fn open_contents(id: u64, file: &std::path::Path, start: usize) -> Result<Reader
     }
 }
 
-/// Avisa a tela de quanto do arquivo já desceu. Só quando a porcentagem inteira muda: o canal não
-/// precisa de um recado a cada bloco de 64 KB.
-fn report_loading(
-    tx: &std::sync::mpsc::Sender<ReaderMsg>,
-    ctx: &egui::Context,
+/// O aviso de progresso que a thread de abertura manda para a tela: o canal, o contexto, o `id` da
+/// abertura e a última porcentagem já avisada.
+struct LoadingNote<'a> {
+    tx: &'a std::sync::mpsc::Sender<ReaderMsg>,
+    ctx: &'a egui::Context,
     id: u64,
-    done: u64,
-    total: u64,
-    last: &mut Option<u64>,
-) {
-    let pct = if total > 0 { done * 100 / total } else { 0 };
-    if *last == Some(pct) {
-        return;
+    last: Option<u64>,
+}
+
+impl LoadingNote<'_> {
+    /// Avisa a tela de quanto do arquivo já desceu. Só quando a porcentagem inteira muda: o canal
+    /// não precisa de um recado a cada bloco de 64 KB.
+    fn report(&mut self, done: u64, total: u64) {
+        let pct = if total > 0 { done * 100 / total } else { 0 };
+        if self.last == Some(pct) {
+            return;
+        }
+        self.last = Some(pct);
+        let _ = self.tx.send(ReaderMsg::Progress { id: self.id, done, total });
+        self.ctx.request_repaint();
     }
-    *last = Some(pct);
-    let _ = tx.send(ReaderMsg::Progress { id, done, total });
-    ctx.request_repaint();
 }
 
 fn apply_reader_msg(
@@ -6238,12 +6240,12 @@ mod tests {
     fn o_progresso_do_arquivo_avisa_uma_vez_por_porcentagem() {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = egui::Context::default();
-        let mut last = None;
+        let mut note = LoadingNote { tx: &tx, ctx: &ctx, id: 9, last: None };
         // Três blocos de 64 KB dentro do mesmo 1%: um recado só.
         for done in [0, 20, 60] {
-            report_loading(&tx, &ctx, 9, done, 10_000, &mut last);
+            note.report(done, 10_000);
         }
-        report_loading(&tx, &ctx, 9, 120, 10_000, &mut last);
+        note.report(120, 10_000);
 
         let mut avisos = Vec::new();
         while let Ok(msg) = rx.try_recv() {
