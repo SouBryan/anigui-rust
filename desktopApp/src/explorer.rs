@@ -375,10 +375,11 @@ impl App {
             }
 
             let state = CardState { hovered, selected: is_selected, focused: resp.has_focus() };
+            let spec = CardSpec { rect: card, check: check_visual, entry, index: i, state };
             if theme::is_twice() {
-                grid_card_twice(p, card, check_visual, entry, i, state);
+                grid_card_twice(p, spec);
             } else {
-                grid_card_plain(p, card, check_visual, entry, state);
+                grid_card_plain(p, spec);
             }
         }
 
@@ -746,6 +747,17 @@ struct CardState {
     focused: bool,
 }
 
+/// Um cartão da grade enquanto se desenha: onde ele cai, a marcação por cima, o que mostra, a posição
+/// na grade (que escolhe a cor da pasta no tema TWICE) e o estado do rato.
+#[derive(Clone, Copy)]
+struct CardSpec<'a> {
+    rect: Rect,
+    check: Rect,
+    entry: &'a FileInfo,
+    index: usize,
+    state: CardState,
+}
+
 /// Colunas, respiros e largura do cartão para a largura disponível.
 fn grid_metrics(width: f32) -> GridMetrics {
     let cols = columns_for_width(width);
@@ -795,14 +807,8 @@ fn card_meta(entry: &FileInfo, twice: bool) -> String {
 }
 
 /// Cartão do tema TWICE: pasta com aba colorida ou arquivo com tile neutro.
-fn grid_card_twice(
-    p: &egui::Painter,
-    card: Rect,
-    check_visual: Rect,
-    entry: &FileInfo,
-    i: usize,
-    state: CardState,
-) {
+fn grid_card_twice(p: &egui::Painter, spec: CardSpec) {
+    let CardSpec { rect: card, check: check_visual, entry, index: i, state } = spec;
     let CardState { hovered, selected, focused } = state;
     let card = if hovered { card.translate(vec2(-2.0, -2.0)) } else { card };
     let off = if hovered { vec2(6.0, 6.0) } else { vec2(4.0, 4.0) };
@@ -884,7 +890,8 @@ fn grid_card_twice(
 }
 
 /// Cartão do tema padrão: pasta com tile em gradiente, arquivo com tile elevado.
-fn grid_card_plain(p: &egui::Painter, card: Rect, check_visual: Rect, entry: &FileInfo, state: CardState) {
+fn grid_card_plain(p: &egui::Painter, spec: CardSpec) {
+    let CardSpec { rect: card, check: check_visual, entry, state, .. } = spec;
     let CardState { hovered, selected, focused } = state;
     p.rect_filled(card.translate(vec2(0.0, 1.0)), CornerRadius::same(RADIUS_CARD), SHADOW());
     p.rect_filled(
