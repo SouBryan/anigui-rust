@@ -18,7 +18,7 @@ pub enum Kind {
     Unsupported,
 }
 
-const IMAGE_EXTS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"];
+const IMAGE_EXTS: [&str; 9] = ["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp", "tif", "tiff"];
 
 /// Nome de entrada que é página: imagem e não a pasta de metadados do macOS.
 fn is_page_name(name: &str) -> bool {
@@ -500,6 +500,39 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         // A ordem em que o leitor pede as páginas nunca é a do arquivo.
         for name in ["pages/10.png", "pages/1.png", "pages/2.png"] {
             assert_eq!(decode(&page(&path, name).unwrap()).unwrap().dimensions(), (2, 2), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AVIF 2×2 vermelho, gerado pelo codificador AVIF do crate `image` (ravif).
+    const AVIF_FIXTURE: &str = "\
+000000186674797061766966000000006d6966316d696166000000d26d657461000000000000002168646c7200000000
+0000000070696374000000000000000000000000000000000e7069746d0000000000010000001e696c6f630000000044
+000001000100000001000000f20000002d0000002369696e6600000000000100000015696e6665020000000001000061
+763031000000005669707270000000386970636f00000014697370650000000000000002000000020000000c61763143
+813f0000000000107069786900000000030808080000001669706d610000000000000001000103018203000000356d64
+617412000a073fc0321010d06d322065822f432713fcc00020001000000000000000000626895a8cb93650fe8a36f0";
+
+    #[test]
+    fn pagina_avif_abre_dentro_do_cbz_e_avulsa() {
+        let dir = temp_dir("avif");
+        let avif = from_hex(AVIF_FIXTURE);
+
+        let cbz = dir.join("Capitulo 0.cbz");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&cbz).unwrap());
+        zip.start_file("001.avif", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut zip, &avif).unwrap();
+        zip.finish().unwrap();
+
+        let solta = dir.join("capa.AVIF");
+        std::fs::write(&solta, &avif).unwrap();
+
+        for (path, name) in [(&cbz, "001.avif"), (&solta, "capa.AVIF")] {
+            assert_eq!(pages(path).unwrap(), vec![name.to_owned()]);
+            let image = decode(&page(path, name).unwrap()).unwrap();
+            assert_eq!(image.dimensions(), (2, 2));
+            let [r, g, b, _] = image.get_pixel(0, 0).0;
+            assert!(r > 200 && g < 60 && b < 60, "esperava vermelho, veio {r},{g},{b}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

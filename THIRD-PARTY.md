@@ -73,22 +73,54 @@ Leitor de RAR para o leitor de mangá (`.rar`/`.cbr`), em Rust puro, licença **
 (https://github.com/centrevilletech/rar-reader). É um porte dos leitores de RAR do libarchive 3.8.11
 (RAR 1.5–4.x e RAR 5), sem código do unRAR/UnRAR.dll. Ele só lê: não é usado para criar arquivos.
 
+## dav1d
+
+Decodificador AV1 usado para as páginas AVIF do leitor de mangá, ligado **estaticamente** ao
+executável (https://code.videolan.org/videolan/dav1d), sob **BSD-2-Clause**:
+
+```
+Copyright © 2018-2025, VideoLAN and dav1d authors
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Crates Rust
 
-O executável liga **estaticamente** as dependências Rust de `desktopApp/Cargo.lock`: **559 pacotes**
+O executável liga **estaticamente** as dependências Rust de `desktopApp/Cargo.lock`: **573 pacotes**
 (diretas, transitivas e de build, em todas as plataformas — cada SO compila o subconjunto dele).
 Nenhuma delas é distribuída como biblioteca separada, mas as licenças pedem atribuição, e é o que
-esta seção faz. Levantado em 26/12/2026 com `cargo metadata`; a receita para regerar está no fim.
+esta seção faz. Levantado em 27/12/2026 com `cargo metadata`; a receita para regerar está no fim.
 
 | Família de licença | Pacotes |
 | --- | --- |
-| MIT e/ou Apache-2.0 | 529 |
+| MIT e/ou Apache-2.0 | 542 |
 | Zlib | 23 |
 | Unicode-3.0 (ICU4X, `unicode-ident`) | 20 |
 | Unlicense (com MIT) | 17 |
 | BSD 2 e 3 cláusulas | 8 |
 | ISC | 6 |
 | BSL-1.0 (Boost) | 3 |
+| MPL-2.0 | 1 |
 | CC0-1.0, OFL-1.1, CDLA-Permissive-2.0 | 1 cada |
 
 ### Dependências diretas
@@ -100,7 +132,7 @@ esta seção faz. Levantado em 26/12/2026 com `cargo metadata`; a receita para r
 | `discordipc` | 0.1.2 | MIT OR Apache-2.0 | Rich Presence pelo IPC local do Discord |
 | `eframe` | 0.37.0 | MIT OR Apache-2.0 | janela, contexto e ciclo de quadros |
 | `egui_glow` | 0.37.0 | MIT OR Apache-2.0 | desenho da interface e do vídeo no OpenGL |
-| `image` | 0.25.10 | MIT OR Apache-2.0 | capas e páginas do leitor (png, jpeg, webp, gif, bmp, tiff) |
+| `image` | 0.25.10 | MIT OR Apache-2.0 | capas e páginas do leitor (png, jpeg, webp, avif, gif, bmp, tiff) |
 | `keyring` | 4.2.0 | MIT OR Apache-2.0 | chave da sessão no cofre do sistema |
 | `libloading` | 0.8.9 | ISC | carrega o libmpv em runtime |
 | `rand` | 0.9.5 | MIT OR Apache-2.0 | nonce da cifra e verificador do PKCE |
@@ -121,6 +153,7 @@ esta seção faz. Levantado em 26/12/2026 com `cargo metadata`; a receita para r
   License, a mesma dos dados de normalização); **`unicode-properties`** — MIT/Apache-2.0 e Unicode-3.0.
 - **`zlib-rs`, `foldhash`, `slotmap`** — Zlib; **`adler2`** — 0BSD/MIT/Apache-2.0.
 - **`clipboard-win`, `error-code`** — BSL-1.0 (Boost), no Windows.
+- **`mp4parse`** — MPL-2.0: lê o contêiner AVIF; usado sem modificações (https://github.com/mozilla/mp4parse-rust).
 - **`webpki-roots`** — CDLA-Permissive-2.0 (a lista de CAs só, sem código).
 - **`epaint_default_fonts`** — OFL-1.1 e Ubuntu-font-1.0: as fontes padrão do egui, que vêm
   compiladas no binário mesmo sem serem usadas (a interface usa Inter, Bricolage e Karla, acima).
