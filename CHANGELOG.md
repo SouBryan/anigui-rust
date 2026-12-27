@@ -49,6 +49,21 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
   novo, na tela e no arquivo. Agora a troca só aplica na hora, quem grava é o **Salvar**, e o
   cancelar devolve o modo e as cores do que estava salvo.
 
+### Interno
+
+- **Telas fora do `main.rs`**: a grade do catálogo e a busca foram para `catalog_ui.rs`, o menu da
+  conta para o `header.rs` (onde o chip do perfil já morava), o menu de botão direito para o
+  `explorer.rs` (onde o alvo já morava) e o cartão de login para `connect_ui.rs`. Cada uma devolve
+  uma ação (`CatalogAction`, `ProfileAction`, `CtxAction`, `ConnectAction`) que um `apply_*` do
+  próprio módulo aplica, como as outras telas. No `main.rs` ficou só o quadro, o despacho das
+  mensagens e a interação.
+- **Assinaturas com struct no lugar de parâmetros soltos**: `BarView`, `HeaderSpace`, `RowSpec`,
+  `RowsSpec`, `HeadSpec`, `ButtonSpec`/`CheckSpec`, `PillSpec`, `VolumeSpec`, `MenuSpec`,
+  `ModesSpec`, `CardSpec`, `NameSpec`, `ChipSpec`, `PlaylistSpec`, `TreeSpec`, `BalloonSpec`,
+  `ArcSeg`, `LoadingNote`, `ParallelSpec`, `Relay` e `Loaded` aposentaram as funções de sete
+  parâmetros ou mais. O ganho não é só a contagem: em pares do mesmo tipo, como os dois
+  `&AtomicBool` do download e o par `Socket`/`Cookie`, trocar de lugar compilava calado.
+
 ## [0.7.1] — 2026-12-23
 
 ### Adicionado
