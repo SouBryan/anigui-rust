@@ -11,6 +11,7 @@ mod catalog;
 mod catalog_ui;
 mod chapter;
 mod config;
+mod connect_ui;
 mod downloads;
 mod explorer;
 mod external;
@@ -2618,108 +2619,6 @@ impl App {
             self.settings.current.volume_audio
         } else {
             self.settings.current.volume_video
-        }
-    }
-
-    fn connect_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
-        let card = Rect::from_center_size(full.center(), vec2(440.0_f32.min(full.width() - 32.0), 240.0));
-        draw_panel(p, card, RADIUS_CARD);
-
-        let tile = Rect::from_min_size(card.min + vec2(28.0, 28.0), vec2(44.0, 44.0));
-        gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
-        icons::draw(p, Rect::from_center_size(tile.center(), vec2(22.0, 22.0)), Icon::Cloud, WHITE(), 2.0);
-        let mut bx = tile.right() + 12.0;
-        bx += text(p, pos2(bx, tile.top() + 6.0), "Anitsu", font(24.0, 700), WHITE());
-        text(p, pos2(bx, tile.top() + 6.0), " Cloud", font(24.0, 700), PRIMARY());
-
-        match &self.phase {
-            Phase::Loading => {
-                text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Conectando ao acervo", font(20.0, 600), FOREGROUND());
-                text(p, pos2(card.left() + 28.0, card.top() + 126.0), "Carregando sessão salva e listagem inicial…", font(14.0, 400), MUTED());
-            }
-            Phase::LoggingIn => {
-                text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Aguardando autorização", font(20.0, 600), FOREGROUND());
-                text(p, pos2(card.left() + 28.0, card.top() + 126.0), "Conclua o login com Discord no navegador.", font(14.0, 400), MUTED());
-                // Navegador que não abre não pode travar o login: o link fica aqui para copiar.
-                if let Some(url) = self.session.url.clone() {
-                    text(p, pos2(card.left() + 28.0, card.top() + 156.0), &truncate(&url, 52), font(11.0, 400), MUTED());
-                    let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(160.0, 36.0));
-                    if primary_button(
-                        ui,
-                        p,
-                        ButtonSpec {
-                            rect: btn,
-                            id: ui.scope_id().with("copy-login"),
-                            enabled: true,
-                            tooltip: "Copiar o link de login",
-                        },
-                        "Copiar link",
-                    ).clicked() {
-                        ui.ctx().copy_text(url);
-                    }
-                }
-            }
-            Phase::LoggedOut => {
-                let note = self.session.note.clone();
-                text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Entre para acessar o acervo", font(20.0, 600), FOREGROUND());
-                match &note {
-                    Some(n) => {
-                        text(p, pos2(card.left() + 28.0, card.top() + 126.0), &truncate(n, 52), font(14.0, 400), DESTRUCTIVE());
-                    }
-                    None => {
-                        text(p, pos2(card.left() + 28.0, card.top() + 126.0), "O login abre no navegador do sistema via Discord.", font(14.0, 400), MUTED());
-                    }
-                }
-                let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(200.0, 36.0));
-                if primary_button(
-                    ui,
-                    p,
-                    ButtonSpec {
-                        rect: btn,
-                        id: ui.scope_id().with("login"),
-                        enabled: true,
-                        tooltip: "Abrir login no navegador",
-                    },
-                    "Entrar com Discord",
-                ).clicked() {
-                    self.login_start(ui.ctx());
-                }
-            }
-            Phase::Error(e) => {
-                let err = e.clone();
-                text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Falha na conexão", font(20.0, 600), FOREGROUND());
-                text(p, pos2(card.left() + 28.0, card.top() + 126.0), &truncate(&err, 48), font(14.0, 400), DESTRUCTIVE());
-                let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(160.0, 36.0));
-                if primary_button(
-                    ui,
-                    p,
-                    ButtonSpec {
-                        rect: btn,
-                        id: ui.scope_id().with("retry"),
-                        enabled: true,
-                        tooltip: "Reconectar",
-                    },
-                    "Tentar de novo",
-                ).clicked() {
-                    self.load_start(ui.ctx());
-                }
-                let out = Rect::from_min_size(pos2(btn.right() + 12.0, card.bottom() - 64.0), vec2(110.0, 36.0));
-                if secondary_button(
-                    ui,
-                    p,
-                    ButtonSpec {
-                        rect: out,
-                        id: ui.scope_id().with("error-logout"),
-                        enabled: true,
-                        tooltip: "Esquecer a sessão e entrar com outra conta",
-                    },
-                    "Sair",
-                ).clicked() {
-                    self.logout();
-                }
-            }
-            Phase::Ready => {}
         }
     }
 
