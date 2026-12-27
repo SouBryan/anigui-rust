@@ -81,10 +81,8 @@ impl App {
         self.player_video_clicks(ui, &view, &mut action);
         player_render_video(ui, player, video);
 
-        let PlayerSnapshot { err, .. } = frame.snapshot.clone();
-
         if controls_visible {
-            self.player_top_info(ui, p, video, &err, &mut action);
+            self.player_top_info(ui, p, frame, &mut action);
             self.player_bar_draw(ui, p, &view, &mut action);
             self.player_transport(ui, p, &view, &mut action);
             self.player_view_buttons(ui, p, &view, &mut action);
@@ -341,14 +339,11 @@ impl App {
     }
 
     /// Faixa de cima: título, botão do MyAnimeList e o recado de erro do mpv.
-    fn player_top_info(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        video: Rect,
-        err: &Option<String>,
-        action: &mut PlayerAction,
-    ) {
+    /// Recebe o quadro inteiro porque o vídeo e o recado de erro vêm dele: a faixa de cima não usa a
+    /// geometria da barra.
+    fn player_top_info(&self, ui: &mut egui::Ui, p: &egui::Painter, frame: &PlayerFrame, action: &mut PlayerAction) {
+        let video = frame.video;
+        let err = &frame.snapshot.err;
         let top = Rect::from_min_size(
             video.min,
             vec2(video.width(), 92.0_f32.min(video.height() * 0.45)),
