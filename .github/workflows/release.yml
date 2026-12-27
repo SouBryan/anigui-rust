@@ -337,10 +337,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades na 0.7.1**
+          **Novidades na 0.7.2**
 
-          - **Aviso do acervo**: card no canto do explorador lembrando que o AniGUI **não conta como acesso ao acervo** e que é preciso abrir o site no navegador com a conta do Discord a cada dois meses para não perder o acesso. O botão **Abrir o acervo** abre o endereço configurado em `client.config.json`, e o intervalo (**1 semana**, **2 semanas** ou **1 mês**) fica em **Configurações > Aviso do acervo**.
-          - O prazo conta pelo relógio do sistema, então vale mesmo com o PC desligado ou o AniGUI fechado no meio. Depois do clique, o aviso só volta no próximo período.
+          **Leitor de mangá**
+          - Capítulos com páginas **AVIF** agora abrem (antes: "Capítulo sem imagens dentro").
+          - Capítulo `.zip`/`.cbz` abre na hora, buscando página por página, sem baixar o arquivo inteiro. O que precisa descer antes mostra barra de progresso.
+          - `.cbr` que é zip por dentro (e `.cbz` que é rar) agora abre, assim como capítulo dentro de contêiner `.rar`.
+          - Série sem página no MyAnimeList ganha o botão do **AniList**.
+
+          **Correções**
+          - O app para de pedir login sem precisar, e conta sem acesso ao acervo volta ao login em vez de ficar presa.
+          - Player embutido não falha mais depois de 1 hora aberto. Player externo e login ficam mais estáveis no Windows e no macOS.
+          - Fila de downloads: pausar e cancelar se comportam como esperado.
+          - Nome, capa e botão do site aparecem em séries com subpastas.
+          - Cancelar nas configurações desfaz a troca de tema, e preferências antigas não são mais zeradas.
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 
