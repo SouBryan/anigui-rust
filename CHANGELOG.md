@@ -23,6 +23,8 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ### Corrigido
 
+- **Capítulo com páginas AVIF dizia "Capítulo sem imagens dentro"**: o leitor agora abre `.avif`
+  avulso ou dentro de `.zip`/`.cbz`/`.rar`/`.cbr`. A decodificação usa a dav1d, ligada ao executável.
 - **Série em pasta acima de subpastas ficava sem nome, capa e botão do site** (relato do
   `Bocchi the Rock`, cujo capítulo mora em `Bocchi the Rock/[2022] Bocchi the Rock!/<release>/`): a
   série só era reconhecida quando o nome da pasta terminava o caminho, então o player e o Rich

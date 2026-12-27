@@ -1,0 +1,53 @@
+name: dav1d
+description: Prepara a dav1d (decodificador AVIF do leitor de mangá), ligada estaticamente ao executável
+
+inputs:
+  vcpkg-triplet:
+    description: Triplet do vcpkg, só no Windows
+    required: false
+    default: x64-windows-static-md
+
+runs:
+  using: composite
+  steps:
+    # Windows: o vcpkg compila a dav1d, inclusive para ARM64 a partir do runner x64.
+    - name: dav1d (vcpkg)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+        & "$vcpkg\vcpkg.exe" install dav1d:${{ inputs.vcpkg-triplet }} pkgconf:x64-windows
+        if ($LASTEXITCODE -ne 0) { throw "vcpkg falhou" }
+        @(
+          "PKG_CONFIG=$vcpkg\installed\x64-windows\tools\pkgconf\pkgconf.exe"
+          "PKG_CONFIG_PATH=$vcpkg\installed\${{ inputs.vcpkg-triplet }}\lib\pkgconfig"
+          "PKG_CONFIG_ALLOW_CROSS=1"
+          "SYSTEM_DEPS_DAV1D_LINK=static"
+        ) | Add-Content $env:GITHUB_ENV
+
+    # Linux e macOS: o próprio dav1d-sys baixa e compila a dav1d. A do Ubuntu 22.04 é antiga demais
+    # (o mínimo é 1.3.0), e a do Homebrew seria uma biblioteca a mais para carregar no .app.
+    - name: Ferramentas (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends meson ninja-build nasm
+
+    - name: Ferramentas (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        # meson pelo pipx: no Intel o Homebrew não tem bottle e compilaria o Python junto.
+        pipx install meson
+        pipx install ninja
+        command -v nasm || HOMEBREW_NO_AUTO_UPDATE=1 brew install nasm
+        # Mesmo mínimo do Info.plist; sem isto a dav1d sai compilada para o macOS do runner.
+        echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
+
+    - name: dav1d compilada pelo dav1d-sys
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        echo "SYSTEM_DEPS_DAV1D_BUILD_INTERNAL=always" >> "$GITHUB_ENV"
+        echo "SYSTEM_DEPS_DAV1D_LINK=static" >> "$GITHUB_ENV"
