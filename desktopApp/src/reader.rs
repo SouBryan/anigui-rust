@@ -41,7 +41,18 @@ impl ReaderState {
         if let Some(reader) = self.current.take() {
             reader.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        prune_reader_cache(None);
+        prune_reader_cache(&self.protected_files());
+    }
+
+    /// Arquivos que a poda não pode tirar: o capítulo aberto e o contêiner listado, de onde os
+    /// outros capítulos ainda vão ser extraídos.
+    pub fn protected_files(&self) -> Vec<std::path::PathBuf> {
+        let chapter = self.current.as_ref().map(|reader| reader.file.clone());
+        let container = match self.container.as_ref().map(|container| &container.source) {
+            Some(ContainerSource::File(path)) => Some(path.clone()),
+            _ => None,
+        };
+        chapter.into_iter().chain(container).collect()
     }
 
     /// Página inicial de um capítulo: onde ele parou, ou o começo.
@@ -99,6 +110,23 @@ mod tests {
         estado.progress.insert("Animes/x/01.zip".to_owned(), 12);
         assert_eq!(estado.start_page("Animes/x/01.zip"), 12);
         assert_eq!(estado.start_page("Animes/x/02.zip"), 0, "a página é por capítulo");
+    }
+
+    #[test]
+    fn conteiner_listado_sobrevive_a_poda() {
+        let mut estado = ReaderState::new(true);
+        let pai = std::path::PathBuf::from("/leitor/Caps. 1-100.rar");
+        estado.container = Some(Container {
+            source: ContainerSource::File(pai.clone()),
+            title: "Caps. 1-100.rar".to_owned(),
+            chapters: vec!["001.zip".to_owned()],
+        });
+        // Sozinho já passa do teto e é o mais antigo: seria o primeiro a sair.
+        let entries = [CacheEntry { path: pai, size: 3 * READER_CACHE_CEILING / 2, used: std::time::UNIX_EPOCH }];
+        assert!(cache_victims(&entries, READER_CACHE_CEILING, &estado.protected_files()).is_empty());
+
+        estado.container = None;
+        assert_eq!(cache_victims(&entries, READER_CACHE_CEILING, &estado.protected_files()).len(), 1, "fora do contêiner ele volta a ser podável");
     }
 
     #[test]
