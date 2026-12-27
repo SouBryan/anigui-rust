@@ -221,7 +221,14 @@ fn start_multi_proxy_with(
                     let remotes = remotes.clone();
                     let upstream = upstream.clone();
                     std::thread::spawn(move || {
-                        let _ = serve(socket, &token, &remotes, &cookie, &upstream, &denied);
+                        let relay = Relay {
+                            token: &token,
+                            remotes: &remotes,
+                            cookie: &cookie,
+                            upstream: &upstream,
+                            denied: &denied,
+                        };
+                        let _ = relay.serve(socket);
                     });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -286,100 +293,98 @@ fn parse_route(req_path: &str, token: &str, count: usize) -> Option<usize> {
     Some(0)
 }
 
-/// Pede o arquivo à nuvem. Se o servidor recusar o Cookie (`401`), avisa o app e espera ele
-/// renovar a sessão antes de repetir: um token vencendo não pode matar o filme no meio.
-fn fetch_upstream(
-    client: &reqwest::blocking::Client,
-    upstream: &str,
-    path: &str,
-    range: Option<&str>,
-    cookie: &CookieCell,
-    denied: &AtomicBool,
-) -> Result<reqwest::blocking::Response, String> {
-    for tentativa in 1..=UNAUTHORIZED_RETRIES {
-        let value = cookie.lock().map(|c| c.clone()).unwrap_or_default();
-        let mut request = client
-            .get(upstream)
-            .query(&[("path", path)])
-            .header(reqwest::header::COOKIE, value);
-        if let Some(range) = range {
-            request = request.header(reqwest::header::RANGE, range);
-        }
-        let resp = request.send().map_err(|e| e.to_string())?;
-        if resp.status().as_u16() != 401 || tentativa == UNAUTHORIZED_RETRIES {
-            return Ok(resp);
-        }
-        denied.store(true, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    Err("proxy: sem resposta da nuvem".to_owned())
+/// O que toda conexão do proxy precisa saber: o token da URL, os itens servidos, o Cookie
+/// compartilhado, o endereço da nuvem e a bandeira de "a nuvem recusou o Cookie".
+struct Relay<'a> {
+    token: &'a str,
+    remotes: &'a [String],
+    cookie: &'a CookieCell,
+    upstream: &'a str,
+    denied: &'a AtomicBool,
 }
 
-fn serve(
-    mut socket: TcpStream,
-    token: &str,
-    remotes: &[String],
-    cookie: &CookieCell,
-    upstream: &str,
-    denied: &AtomicBool,
-) -> Result<(), String> {
-    let Some(req) = read_request(&mut socket) else { return Ok(()) };
-    let Some(idx) = parse_route(&req.path, token, remotes.len()) else {
-        let _ = socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        return Ok(());
-    };
-    let path = &remotes[idx];
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(3600))
-        .user_agent("AniGUI/0.3")
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut resp = fetch_upstream(&client, upstream, path, req.range.as_deref(), cookie, denied)?;
-    let status = resp.status();
-    let code = format!("{} {}", status.as_u16(), status.canonical_reason().unwrap_or("OK"));
-    let length = resp
-        .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let content_range = resp
-        .headers()
-        .get(reqwest::header::CONTENT_RANGE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let content_type = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("video/mp4")
-        .to_owned();
-
-    let mut head = format!(
-        "HTTP/1.1 {code}\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n"
-    );
-    if let Some(len) = &length {
-        head.push_str(&format!("Content-Length: {len}\r\n"));
-    } else if req.method == "HEAD" {
-        head.push_str("Content-Length: 0\r\n");
-    }
-    if let Some(range) = &content_range {
-        head.push_str(&format!("Content-Range: {range}\r\n"));
-    }
-    head.push_str("\r\n");
-    socket.write_all(head.as_bytes()).map_err(|e| e.to_string())?;
-    if req.method == "HEAD" {
-        return Ok(());
-    }
-
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = resp.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
+impl Relay<'_> {
+    /// Pede o arquivo à nuvem. Se o servidor recusar o Cookie (`401`), avisa o app e espera ele
+    /// renovar a sessão antes de repetir: um token vencendo não pode matar o filme no meio.
+    fn fetch(&self, path: &str, range: Option<&str>) -> Result<reqwest::blocking::Response, String> {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(3600))
+            .user_agent("AniGUI/0.3")
+            .build()
+            .map_err(|e| e.to_string())?;
+        for tentativa in 1..=UNAUTHORIZED_RETRIES {
+            let value = self.cookie.lock().map(|c| c.clone()).unwrap_or_default();
+            let mut request = client
+                .get(self.upstream)
+                .query(&[("path", path)])
+                .header(reqwest::header::COOKIE, value);
+            if let Some(range) = range {
+                request = request.header(reqwest::header::RANGE, range);
+            }
+            let resp = request.send().map_err(|e| e.to_string())?;
+            if resp.status().as_u16() != 401 || tentativa == UNAUTHORIZED_RETRIES {
+                return Ok(resp);
+            }
+            self.denied.store(true, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(250));
         }
-        socket.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        Err("proxy: sem resposta da nuvem".to_owned())
     }
-    Ok(())
+
+    fn serve(&self, mut socket: TcpStream) -> Result<(), String> {
+        let Some(req) = read_request(&mut socket) else { return Ok(()) };
+        let Some(idx) = parse_route(&req.path, self.token, self.remotes.len()) else {
+            let _ = socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return Ok(());
+        };
+        let path = &self.remotes[idx];
+        let mut resp = self.fetch(path, req.range.as_deref())?;
+        let status = resp.status();
+        let code = format!("{} {}", status.as_u16(), status.canonical_reason().unwrap_or("OK"));
+        let length = resp
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let content_range = resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("video/mp4")
+            .to_owned();
+
+        let mut head = format!(
+            "HTTP/1.1 {code}\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n"
+        );
+        if let Some(len) = &length {
+            head.push_str(&format!("Content-Length: {len}\r\n"));
+        } else if req.method == "HEAD" {
+            head.push_str("Content-Length: 0\r\n");
+        }
+        if let Some(range) = &content_range {
+            head.push_str(&format!("Content-Range: {range}\r\n"));
+        }
+        head.push_str("\r\n");
+        socket.write_all(head.as_bytes()).map_err(|e| e.to_string())?;
+        if req.method == "HEAD" {
+            return Ok(());
+        }
+
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = resp.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            socket.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
