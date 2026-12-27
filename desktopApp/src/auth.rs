@@ -140,6 +140,11 @@ fn wait_for_code(listener: &TcpListener) -> Result<String, Error> {
     while Instant::now() < deadline {
         match listener.accept() {
             Ok((mut stream, _)) => {
+                // No macOS e no Windows a conexão herda o modo não bloqueante da escuta; sem isto o
+                // prazo de leitura abaixo não vale e um retorno que demorasse um instante se perdia.
+                if stream.set_nonblocking(false).is_err() {
+                    continue;
+                }
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut buf = [0u8; 8192];
                 let n = stream.read(&mut buf).unwrap_or(0);
@@ -376,6 +381,26 @@ impl SessionState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_espera_o_retorno_do_navegador_que_demora_a_chegar() {
+        use std::io::{Read, Write};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let browser = std::thread::spawn(move || {
+            let mut client = std::net::TcpStream::connect(addr).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            client.write_all(b"GET /auth/callback?code=abc HTTP/1.1\r\n\r\n").unwrap();
+            let mut resp = String::new();
+            client.read_to_string(&mut resp).unwrap();
+            resp
+        });
+
+        assert!(matches!(wait_for_code(&listener).as_deref(), Ok("abc")));
+        assert!(browser.join().unwrap().contains("200 OK"));
+    }
 
     #[test]
     fn pkce_known_vector() {

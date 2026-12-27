@@ -21,3 +21,4 @@ cp -a %{stage}/usr %{buildroot}/
 /usr/bin/anigui
 /usr/share/applications/anigui.desktop
 /usr/share/icons/hicolor/256x256/apps/anigui.png
+/usr/share/doc/anigui/THIRD-PARTY.md
