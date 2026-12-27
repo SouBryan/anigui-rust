@@ -43,6 +43,32 @@ const CARD_STAR_Y: f32 = 28.0;
 const CARD_STAR_GAP: f32 = 13.0;
 const CARD_STAR: f32 = 10.0;
 
+/// A grade num quadro: quantas colunas cabem na largura, o lado do cartão e a altura total a rolar.
+struct GridMetrics {
+    cols: usize,
+    card_w: f32,
+    card_h: f32,
+    content_h: f32,
+}
+
+/// Cartão de no mínimo `CARD_MIN_W`, capa de `CARD_COVER_RATIO` e a faixa de texto embaixo dela.
+fn grid_metrics(width: f32, count: usize) -> GridMetrics {
+    let cols = (((width + CARD_GAP) / CARD_MIN_W).floor() as usize).max(1);
+    let card_w = (width - CARD_GAP * (cols as f32 - 1.0)) / cols as f32;
+    let card_h = card_w * CARD_COVER_RATIO + CARD_INFO_H;
+    let rows = (count + cols - 1) / cols;
+    GridMetrics { cols, card_w, card_h, content_h: rows as f32 * (card_h + CARD_GAP) }
+}
+
+/// O rótulo acima da lista: quantos resultados e, quando há aproximados, quantos casam de fato.
+fn results_label(query: &str, total: usize, split: usize) -> String {
+    if split > 0 && split < total {
+        format!("{total} resultados para \"{query}\" — {split} casam e {} são aproximados", total - split)
+    } else {
+        format!("{total} resultados para \"{query}\"")
+    }
+}
+
 /// O que a tela pede de quem age: abrir a pasta escolhida ou voltar para as pastas.
 enum CatalogAction {
     None,
@@ -110,15 +136,7 @@ impl App {
         }
 
         let has_others = split > 0 && split < rows.len();
-        let label = if has_others {
-            format!(
-                "{} resultados para \"{q}\" — {split} casam e {} são aproximados",
-                rows.len(),
-                rows.len() - split
-            )
-        } else {
-            format!("{} resultados para \"{q}\"", rows.len())
-        };
+        let label = results_label(&q, rows.len(), split);
         text(p, pos2(rect.left(), rect.top() + 4.0), &label, font(13.0, 500), MUTED());
 
         let list = Rect::from_min_max(pos2(rect.left(), rect.top() + SEARCH_LIST_TOP), rect.max);
@@ -168,16 +186,11 @@ impl App {
             centered(p, clip.center().x, clip.center().y - 10.0, "Nenhum resultado encontrado");
             return CatalogAction::None;
         }
-        let cols = (((clip.width() + CARD_GAP) / CARD_MIN_W).floor() as usize).max(1);
-        let gap = CARD_GAP;
-        let card_w = (clip.width() - gap * (cols as f32 - 1.0)) / cols as f32;
+        let GridMetrics { cols, card_w, card_h, content_h } = grid_metrics(clip.width(), entries.len());
         let cover_h = card_w * CARD_COVER_RATIO;
-        let card_h = cover_h + CARD_INFO_H;
-        let rows = (entries.len() + cols - 1) / cols;
-        let total_h = rows as f32 * (card_h + gap);
 
-        self.explorer.content_h = total_h;
-        let max_scroll = (self.explorer.content_h - clip.height()).max(0.0);
+        self.explorer.content_h = content_h;
+        let max_scroll = (content_h - clip.height()).max(0.0);
         self.explorer.handle_scroll(ui, clip, max_scroll);
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
@@ -186,9 +199,9 @@ impl App {
         for (i, entry) in entries.iter().enumerate() {
             let row = i / cols;
             let col = i % cols;
-            let x = clip.left() + col as f32 * (card_w + gap);
+            let x = clip.left() + col as f32 * (card_w + CARD_GAP);
             let card = Rect::from_min_size(
-                pos2(x, clip.top() + row as f32 * (card_h + gap) - self.explorer.scroll),
+                pos2(x, clip.top() + row as f32 * (card_h + CARD_GAP) - self.explorer.scroll),
                 vec2(card_w, card_h),
             );
             if !clip.intersects(card) {
@@ -267,5 +280,48 @@ impl App {
             }
             CatalogAction::Back => self.catalog.search_page = false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grade_cabe_quatro_cartoes_numa_janela_larga() {
+        // 800 de largura: (800 + 16) / 200 = 4 colunas, e o respiro entre elas sai da largura.
+        let g = grid_metrics(800.0, 8);
+        assert_eq!(g.cols, 4);
+        assert_eq!(g.card_w, 188.0, "(800 - 3 * 16) / 4");
+        assert_eq!(g.card_h, 188.0 * 1.5 + 62.0);
+        assert_eq!(g.content_h, 2.0 * (g.card_h + 16.0), "oito entradas em duas linhas");
+    }
+
+    #[test]
+    fn janela_estreita_fica_com_uma_coluna_e_o_cartao_encolhe() {
+        let g = grid_metrics(150.0, 3);
+        assert_eq!(g.cols, 1, "abaixo de CARD_MIN_W não cabe mais de uma");
+        assert_eq!(g.card_w, 150.0, "uma coluna usa a largura toda");
+        assert_eq!(g.content_h, 3.0 * (g.card_h + 16.0));
+    }
+
+    #[test]
+    fn grade_sem_entrada_nao_ocupa_altura() {
+        let g = grid_metrics(800.0, 0);
+        assert_eq!(g.content_h, 0.0, "sem cartão não há o que rolar");
+        assert_eq!(g.cols, 4, "as colunas continuam sendo as da largura");
+    }
+
+    #[test]
+    fn rotulo_da_busca_conta_os_aproximados() {
+        assert_eq!(
+            results_label("re:zero", 5, 2),
+            "5 resultados para \"re:zero\" — 2 casam e 3 são aproximados"
+        );
+        assert_eq!(
+            results_label("re:zero", 3, 3),
+            "3 resultados para \"re:zero\"",
+            "todos casando, não há o que separar"
+        );
     }
 }
