@@ -6,8 +6,15 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Organização dos downloads** em **Configurações**: **Pasta do anime** (`Naruto/01.mkv`),
+  **Como no acervo** (todas as subpastas da nuvem) ou **Sem pasta** (padrão, como era antes: episódio solto no
+  destino). Vale para episódio avulso, "Baixar selecionados" e pasta inteira.
+
 ### Corrigido
 
+- As Configurações rolam quando a janela é baixa, em vez de os botões cobrirem os últimos campos.
 - **Capítulo de contêiner que sumia do cache** ([#29](https://github.com/SouBryan/anigui-rust/issues/29)):
   a limpeza do cache do leitor podia apagar o `.zip`/`.rar` baixado logo depois de listar os capítulos
   dele, e abrir o capítulo falhava com arquivo não encontrado. Acontecia com contêiner acima de 2 GiB,

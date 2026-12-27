@@ -6,7 +6,9 @@ use super::*;
 /// Largura do card dos modais, antes do piso que o tamanho da janela impõe.
 const MODAL_W: f32 = 520.0;
 /// Altura de cada modal, também com piso pela janela.
-const SETTINGS_H: f32 = 692.0;
+const SETTINGS_H: f32 = 740.0;
+/// Fim do corpo das configurações, medido do topo do card: é o que decide quanto dá para rolar.
+const SETTINGS_BODY_END: f32 = 660.0;
 const ABOUT_H: f32 = 470.0;
 /// Margem interna do card: onde o texto encosta e quanto sobra para os campos.
 const PAD: f32 = 24.0;
@@ -28,6 +30,7 @@ const MODAL_LABEL_GAP: f32 = 22.0;
 struct ModalAction {
     /// Texto novo de um campo, quando ele mudou.
     download_dir: Option<String>,
+    download_layout: Option<String>,
     mpv_path: Option<String>,
     vlc_path: Option<String>,
     /// Threads por arquivo e downloads simultâneos, depois do menos e do mais.
@@ -174,6 +177,9 @@ impl App {
         if let Some(value) = action.download_dir {
             self.settings.current.download_dir = value;
         }
+        if let Some(value) = action.download_layout {
+            self.settings.current.download_layout = value;
+        }
         if let Some(value) = action.mpv_path {
             self.settings.current.mpv_path = value;
         }
@@ -248,8 +254,29 @@ impl App {
     /// Configurações, de cima para baixo, na ordem em que o formulário é preenchido.
     fn settings_modal(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, action: &mut ModalAction) {
         text(p, pos2(card.left() + PAD, card.top() + 20.0), "Configurações", font(20.0, 600), FOREGROUND());
+        self.settings_footer(ui, p, card, action);
+
+        // O corpo rola quando a janela é baixa demais; título e botões ficam fixos.
+        let body = Rect::from_min_max(pos2(card.left(), card.top() + 56.0), pos2(card.right(), card.bottom() - 64.0));
+        let scroll_id = ui.scope_id().with("settings-scroll");
+        let max_scroll = (card.top() + SETTINGS_BODY_END - body.bottom()).max(0.0);
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        let scroll = (ui.data(|d| d.get_temp::<f32>(scroll_id)).unwrap_or(0.0) - wheel).clamp(0.0, max_scroll);
+        ui.data_mut(|d| d.insert_temp(scroll_id, scroll));
+        let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        body_ui.set_clip_rect(body.intersect(ui.clip_rect()));
+        let ui = &mut body_ui;
+        let p = &p.with_clip_rect(p.clip_rect().intersect(body));
+        if max_scroll > 0.0 {
+            let thumb = body.height() * body.height() / (body.height() + max_scroll);
+            let top = body.top() + (body.height() - thumb) * scroll / max_scroll;
+            p.rect_filled(Rect::from_min_size(pos2(card.right() - 10.0, top), vec2(4.0, thumb)), CornerRadius::same(2), BORDER());
+        }
+        let card = card.translate(vec2(0.0, -scroll));
+
         let mut y = card.top() + 64.0;
         y = self.settings_dest(ui, p, card, y, action);
+        y = self.settings_layout(ui, p, card, y, action);
         y = self.settings_limits(ui, p, card, y, action);
         y = self.settings_themes(ui, p, card, y, action);
         y = self.settings_notice(ui, p, card, y, action);
@@ -260,7 +287,10 @@ impl App {
         if let Some(err) = &self.settings.error {
             text(p, pos2(card.left() + PAD, y), &truncate(err, 60), font(12.0, 400), DESTRUCTIVE());
         }
+    }
 
+    /// Cancelar e Salvar, presos ao pé do card.
+    fn settings_footer(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, action: &mut ModalAction) {
         let cancel_btn = Rect::from_min_size(pos2(card.right() - 236.0, card.bottom() - MODAL_FOOTER), vec2(MODAL_BTN_W, MODAL_BTN_H));
         if secondary_button(
             ui,
@@ -302,6 +332,28 @@ impl App {
             action.download_dir = Some(dir);
         }
         y + 74.0
+    }
+
+    /// Quantas pastas cada download cria dentro do destino.
+    fn settings_layout(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
+        text(p, pos2(card.left() + PAD, y), "Organização dos downloads", font(13.0, 500), FOREGROUND());
+        let lw = three_cols(card);
+        for (i, (label, value, tip)) in [
+            ("Pasta do anime", "anime", "Naruto/01.mkv"),
+            ("Como no acervo", "acervo", "Naruto/Temporada 1/[Grupo] Naruto/01.mkv"),
+            ("Sem pasta", "flat", "01.mkv solto no destino; pasta baixada inteira mantém as subpastas"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (lw + 10.0), y + MODAL_LABEL_GAP), vec2(lw, CHIP_H));
+            let active = self.settings.current.download_layout == value;
+            let id = ui.scope_id().with(("download-layout", value));
+            if chip(ui, p, ChipSpec { rect: r, id, label, active, size: 12.0 }).on_hover_text(tip).clicked() {
+                action.download_layout = Some(value.to_owned());
+            }
+        }
+        y + 66.0
     }
 
     /// Threads por arquivo e downloads simultâneos, com menos e mais em cada um.
