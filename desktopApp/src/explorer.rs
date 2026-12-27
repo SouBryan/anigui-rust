@@ -160,8 +160,6 @@ impl App {
         self.playlist_picker_ui(ui, p);
     }
 
-    /// Menu da conta (Configurações, Sobre, Sair), no estilo do legado.
-
     /// Executa o que o explorador pediu. Só aqui o estado muda.
     pub(crate) fn apply_explorer(&mut self, ctx: &egui::Context, action: ExplorerAction) {
         if let Some(height) = action.content_h {
