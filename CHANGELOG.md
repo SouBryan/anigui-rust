@@ -6,6 +6,8 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ## [Não lançado]
 
+## [0.7.2] — 2026-12-27
+
 ### Adicionado
 
 - **Botão do AniList no leitor**: quando a série não tem par no MyAnimeList — oito títulos do catálogo
@@ -23,6 +25,23 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ### Corrigido
 
+- **O app pedia login sem precisar**: um `403` passageiro apagava a sessão salva, duas renovações ao
+  mesmo tempo podiam derrubar uma à outra e uma falha ao gravar o cofre passava calada. Agora só o
+  **Logout** apaga a sessão e as renovações acontecem uma por vez.
+- **Player embutido dava erro depois de 1 hora aberto**: o proxy guardava o cookie do momento em que
+  subiu. Agora, num `401`, a sessão é renovada e o pedido é repetido.
+- **Player externo podia perder a conexão** no Windows e no macOS quando o pedido do MPV/VLC demorava
+  um instante a chegar.
+- **Login podia não concluir** no Windows e no macOS quando o retorno do navegador demorava um
+  instante a chegar.
+- **Conta sem acesso ao acervo ficava presa** na tela de erro. Agora volta ao login com o motivo, e a
+  tela de erro tem o botão **Sair**.
+- **Fila de downloads**: pausar agora vale também para quem espera a vez (a fila restaurada não ficava
+  presa em "Pausar fila"), e cancelar tudo não mexe no que já terminou ou falhou.
+- **Capítulo de dentro de um contêiner `.rar` remoto não abria** ("invalid Zip archive").
+- **Preferências zeradas** quando faltava um campo antigo no `settings.json`.
+- **Player com tarja preta sobrando**: o quadro agora segue o formato do vídeo.
+- **Nome de pasta com a fonte errada** fora do tema TWICE escuro.
 - **Capítulo com páginas AVIF dizia "Capítulo sem imagens dentro"**: o leitor agora abre `.avif`
   avulso ou dentro de `.zip`/`.cbz`/`.rar`/`.cbr`. A decodificação usa a dav1d, ligada ao executável.
 - **Série em pasta acima de subpastas ficava sem nome, capa e botão do site** (relato do
