@@ -93,7 +93,13 @@ impl App {
             }
             self.player_skip_chapter(ui, p, &view, &mut action);
             if let Some(kind) = self.player.track_menu.clone() {
-                action.menu = self.player_menu_ui(ui, p, player, kind.as_str(), player_gear_rect(bars), video);
+                let spec = MenuSpec {
+                    player,
+                    kind: kind.as_str(),
+                    anchor: player_gear_rect(bars),
+                    bounds: video,
+                };
+                action.menu = self.player_menu_ui(ui, p, spec);
             }
         } else if fullscreen && ui.input(|i| i.pointer.any_click()) {
             action.controls_at = Some(now);
@@ -752,15 +758,8 @@ impl App {
     /// barra, linhas de 50 px, valor em cinza à direita e a lista de opções no lugar das linhas.
     /// Menu da engrenagem: o nível aberto (`player` é a raiz), o painel e as linhas. Só lê estado e
     /// devolve o que o clique pediu.
-    fn player_menu_ui(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        player: &player::SharedPlayer,
-        kind: &str,
-        anchor: Rect,
-        bounds: Rect,
-    ) -> MenuAction {
+    fn player_menu_ui(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: MenuSpec) -> MenuAction {
+        let MenuSpec { player, kind, anchor, bounds } = spec;
         let (tracks, speed) = match player.lock() {
             Ok(pl) => (pl.tracks(), pl.speed()),
             Err(_) => (Vec::new(), 1.0),
@@ -1257,6 +1256,16 @@ struct PlayerFrame<'a> {
 struct BarView<'a> {
     frame: &'a PlayerFrame<'a>,
     bars: PlayerBar,
+}
+
+/// O menu da engrenagem num quadro: de quem ler as trilhas, o nível aberto e onde ele cabe (o
+/// retângulo da engrenagem ancora o cartão, o do vídeo o prende dentro da tela).
+#[derive(Clone, Copy)]
+struct MenuSpec<'a> {
+    player: &'a player::SharedPlayer,
+    kind: &'a str,
+    anchor: Rect,
+    bounds: Rect,
 }
 
 /// O controle de volume do hover: o painel que aparece acima do ícone e o estado que ele mostra.
