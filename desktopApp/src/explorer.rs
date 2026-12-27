@@ -555,14 +555,14 @@ impl App {
             if entry.is_directory { PRIMARY() } else { MUTED() },
             2.0,
         );
-        explorer_entry_name(
-            p,
-            pos2(row.left() + cols.check_w + 38.0, row.center().y - 11.0),
-            cols.name_w - 44.0,
+        let nome = NameSpec {
+            pos: pos2(row.left() + cols.check_w + 38.0, row.center().y - 11.0),
+            width: cols.name_w - 44.0,
             entry,
-            font(16.0, 500),
-            FOREGROUND(),
-        );
+            font: font(16.0, 500),
+            color: FOREGROUND(),
+        };
+        explorer_entry_name(p, nome);
         text(
             p,
             pos2(row.left() + cols.check_w + cols.name_w + 8.0, row.center().y - 9.0),
@@ -758,6 +758,16 @@ struct CardSpec<'a> {
     state: CardState,
 }
 
+/// O nome de uma entrada, do jeito que a tela em volta desenha: onde começa, a largura que tem, a
+/// entrada, a fonte e a cor.
+struct NameSpec<'a> {
+    pos: Pos2,
+    width: f32,
+    entry: &'a FileInfo,
+    font: FontId,
+    color: Color32,
+}
+
 /// Colunas, respiros e largura do cartão para a largura disponível.
 fn grid_metrics(width: f32) -> GridMetrics {
     let cols = columns_for_width(width);
@@ -878,14 +888,14 @@ fn grid_card_twice(p: &egui::Painter, spec: CardSpec) {
     if hovered || selected {
         paint_checkbox(p, check_visual, selected);
     }
-    explorer_entry_name(
-        p,
-        pos2(card.left() + 81.0, card.top() + 19.0),
-        card.width() - 115.0,
+    let nome = NameSpec {
+        pos: pos2(card.left() + 81.0, card.top() + 19.0),
+        width: card.width() - 115.0,
         entry,
-        font(16.0, 700),
-        title_fg,
-    );
+        font: font(16.0, 700),
+        color: title_fg,
+    };
+    explorer_entry_name(p, nome);
     text(p, pos2(card.left() + 81.0, card.top() + 43.0), &card_meta(entry, true), font(12.0, 600), meta_fg);
 }
 
@@ -935,25 +945,19 @@ fn grid_card_plain(p: &egui::Painter, spec: CardSpec) {
         paint_checkbox(p, check_visual, selected);
     }
 
-    explorer_entry_name(
-        p,
-        pos2(card.left() + 81.0, card.top() + 19.0),
-        card.width() - 115.0,
+    let nome = NameSpec {
+        pos: pos2(card.left() + 81.0, card.top() + 19.0),
+        width: card.width() - 115.0,
         entry,
-        font(16.0, 600),
-        if hovered { PRIMARY() } else { FOREGROUND() },
-    );
+        font: font(16.0, 600),
+        color: if hovered { PRIMARY() } else { FOREGROUND() },
+    };
+    explorer_entry_name(p, nome);
     text(p, pos2(card.left() + 81.0, card.top() + 43.0), &card_meta(entry, false), font(12.0, 400), MUTED());
 }
 
-fn explorer_entry_name(
-    p: &egui::Painter,
-    pos: Pos2,
-    width: f32,
-    entry: &FileInfo,
-    file_font: FontId,
-    color: Color32,
-) {
+fn explorer_entry_name(p: &egui::Painter, spec: NameSpec) {
+    let NameSpec { pos, width, entry, font: file_font, color } = spec;
     if entry.is_directory && is_twice_dark() {
         const SIZE: f32 = 17.0;
         let format = egui::TextFormat {
