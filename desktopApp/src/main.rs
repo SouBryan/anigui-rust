@@ -88,14 +88,18 @@ enum Modal {
     About,
 }
 
+/// O que um login bem-sucedido traz de volta: a sessão, a listagem da raiz, o caminho em que ela
+/// começa, o avatar e o nome do Discord.
+struct Loaded {
+    session: Value,
+    listing: DirectoryListing,
+    path: String,
+    avatar: Option<Vec<u8>>,
+    discord_name: Option<String>,
+}
+
 enum Msg {
-    Loaded {
-        session: Value,
-        listing: DirectoryListing,
-        path: String,
-        avatar: Option<Vec<u8>>,
-        discord_name: Option<String>,
-    },
+    Loaded(Loaded),
     LoggedOut,
     Failed(String),
     /// Token salvo recusado: o vault não serve mais, tem que logar de novo.
@@ -629,7 +633,7 @@ impl App {
                     Ok(listing) => {
                         let avatar = fetch_avatar(&session);
                         let discord_name = discord_name(&session);
-                        Msg::Loaded { session, listing, path: String::new(), avatar, discord_name }
+                        Msg::Loaded(Loaded { session, listing, path: String::new(), avatar, discord_name })
                     }
                     Err(e) => Msg::Failed(e.to_string()),
                 },
@@ -1154,13 +1158,13 @@ impl App {
         let target = path.clone();
         self.spawn(ctx, move || match session_client(session) {
             Ok((session, client)) => match client.list(&target) {
-                Ok(listing) => Msg::Loaded {
+                Ok(listing) => Msg::Loaded(Loaded {
                     session,
                     listing,
                     path: target,
                     avatar: None,
                     discord_name: None,
-                },
+                }),
                 Err(e) => Msg::Failed(e.to_string()),
             },
             Err(e) => Msg::Failed(e.to_string()),
@@ -1269,13 +1273,7 @@ impl App {
 
     fn apply(&mut self, ctx: &egui::Context, msg: Msg) {
         match msg {
-            Msg::Loaded {
-                session,
-                listing,
-                path,
-                avatar,
-                discord_name,
-            } => self.apply_loaded(ctx, session, listing, path, avatar, discord_name),
+            Msg::Loaded(loaded) => self.apply_loaded(ctx, loaded),
             Msg::LoggedOut => {
                 self.session.value = None;
                 self.explorer.listing = None;
@@ -1319,15 +1317,9 @@ impl App {
 
     /// Login concluído: adota a sessão, retoma o que o clique pediu antes dele e, por último, busca o
     /// catálogo se ainda não tem nenhum.
-    fn apply_loaded(
-        &mut self,
-        ctx: &egui::Context,
-        session: Value,
-        listing: DirectoryListing,
-        path: String,
-        avatar: Option<Vec<u8>>,
-        discord_name: Option<String>,
-    ) {
+    fn apply_loaded(&mut self, ctx: &egui::Context, loaded: Loaded) {
+        let Loaded { session, listing, path, avatar, discord_name } = loaded;
+
         self.session.value = Some(session);
         self.explorer.listing = Some(listing);
         self.explorer.path = path;
@@ -3361,13 +3353,13 @@ fn load_msg() -> Msg {
             Ok(listing) => {
                 let avatar = fetch_avatar(&current);
                 let discord_name = discord_name(&current);
-                return Msg::Loaded {
+                return Msg::Loaded(Loaded {
                     session: current,
                     listing,
                     path: String::new(),
                     avatar,
                     discord_name,
-                };
+                });
             }
             Err(e) => match load_step(&e, attempt) {
                 LoadStep::Fail => return Msg::Failed(e.to_string()),
