@@ -105,7 +105,7 @@ impl App {
 
         let rx = self.header_profile(ui, p, rect.right() - HEADER_PAD, linha_marca, &mut action);
         let rx = if self.playlists.active.is_none() {
-            self.header_modes(ui, p, rx, linha_marca, neon, &mut action)
+            self.header_modes(ui, p, ModesSpec { right: rx, cy: linha_marca, neon }, &mut action)
         } else {
             rx
         };
@@ -291,8 +291,9 @@ impl App {
 
     /// Abas de mangás e catálogo e o toggle grade/lista entre elas. Travadas no modo catálogo,
     /// e escondidas em playlist. Devolve o x livre à esquerda delas.
-    fn header_modes(&self, ui: &mut egui::Ui, p: &egui::Painter, rx: f32, cy: f32, neon: bool, action: &mut HeaderAction) -> f32 {
-        let mut rx = rx;
+    fn header_modes(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: ModesSpec, action: &mut HeaderAction) -> f32 {
+        let ModesSpec { right, cy, neon } = spec;
+        let mut rx = right;
             // Mangás: catálogo de mangá, servido pela API própria.
             rx -= 84.0;
             let mag_btn = Rect::from_min_size(pos2(rx, cy - HEADER_CTRL_H / 2.0), vec2(80.0, HEADER_CTRL_H));
@@ -654,6 +655,16 @@ const SEARCH_MAX_W: f32 = 250.0;
 const SEARCH_DEBOUNCE_S: f64 = 0.35;
 /// Largura máxima do nome no chip do perfil, antes de cortar com reticências.
 const PROFILE_NAME_W: f32 = 110.0;
+
+/// Onde as abas de modo (mangás, catálogo, grade/lista) caem: a borda direita livre, a linha da marca
+/// e o tema. Fica separado do `HeaderSpace` porque essas abas vivem na linha da marca, não na da
+/// busca.
+#[derive(Clone, Copy)]
+struct ModesSpec {
+    right: f32,
+    cy: f32,
+    neon: bool,
+}
 
 /// O espaço do cabeçalho num quadro: onde a linha vive, a faixa livre entre a navegação e a busca e
 /// o retângulo que a busca ocupou — que as migalhas usam para não invadir a caixa.
