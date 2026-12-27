@@ -8,29 +8,48 @@ mod anitsu;
 mod auth;
 mod cache;
 mod catalog;
+mod catalog_ui;
 mod chapter;
 mod config;
+mod connect_ui;
 mod downloads;
+mod explorer;
 mod external;
 mod gallery;
+mod header;
 mod history;
 mod icons;
 mod manga;
 mod media;
+mod modals;
 mod player;
-mod presence;
+mod player_ui;
 mod playlist;
+mod playlist_ui;
+mod presence;
 mod progress;
+mod reader;
+mod reader_ui;
+mod sidebar;
 mod settings;
 mod theme;
 mod theme_transition;
+mod transfer;
+mod ui_kit;
 mod vault;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
+use auth::SessionState;
 use downloads::*;
+use catalog::CatalogState;
+use explorer::ExplorerState;
+use player::PlayerState;
+use playlist::PlaylistsState;
+use reader::*;
+use settings::SettingsState;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
 };
@@ -40,7 +59,16 @@ use media::*;
 use serde_json::Value;
 use theme::*;
 
-use anitsu::{DirectoryListing, FileInfo, SearchResponse};
+/// Ajudantes puros do leitor usados pelos testes daqui (`webtoon_layout`, `clamp_pan`…).
+#[cfg(test)]
+pub(crate) use reader_ui::*;
+
+/// Medidas e teclas de volume do player usadas pelos testes daqui (`player_bar_geom`…).
+#[cfg(test)]
+pub(crate) use player_ui::*;
+pub(crate) use ui_kit::*;
+
+use anitsu::{DirectoryListing, FileInfo, ParallelSpec, SearchResponse};
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
@@ -62,18 +90,24 @@ enum Modal {
     About,
 }
 
+/// O que um login bem-sucedido traz de volta: a sessão, a listagem da raiz, o caminho em que ela
+/// começa, o avatar e o nome do Discord.
+struct Loaded {
+    session: Value,
+    listing: DirectoryListing,
+    path: String,
+    avatar: Option<Vec<u8>>,
+    discord_name: Option<String>,
+}
+
 enum Msg {
-    Loaded {
-        session: Value,
-        listing: DirectoryListing,
-        path: String,
-        avatar: Option<Vec<u8>>,
-        discord_name: Option<String>,
-    },
+    Loaded(Loaded),
     LoggedOut,
     Failed(String),
     /// Token salvo recusado: o vault não serve mais, tem que logar de novo.
     SessionExpired(String),
+    /// Sessão renovada em segundo plano (o proxy avisou que o servidor recusou o Cookie).
+    Refreshed(Result<Value, String>),
     Searched(Result<SearchResponse, String>),
     CatalogProgress(usize, usize),
     CatalogReady(Vec<catalog::Entry>),
@@ -110,62 +144,17 @@ struct App {
     frames_left: Option<u32>,
     screenshot_sent: bool,
     demo: bool,
-    view: View,
     phase: Phase,
-    session: Option<Value>,
-    listing: Option<DirectoryListing>,
-    path: String,
-    history: History,
-    query: String,
-    last_query: String,
-    search_at: f64,
-    search: Option<SearchResponse>,
-    search_hits: Vec<catalog::Entry>,
-    search_page: bool,
-    search_loading: bool,
-    catalog_mode: bool,
-    catalog: Option<Vec<catalog::Entry>>,
-    catalog_progress: Option<(usize, usize)>,
-    catalog_error: Option<String>,
-    catalog_rx: Option<Receiver<Msg>>,
-    catalog_letter: Option<char>,
-    mangas_mode: bool,
-    mangas: Option<Vec<catalog::Entry>>,
-    mangas_progress: Option<(usize, usize)>,
-    mangas_error: Option<String>,
-    mangas_rx: Option<Receiver<Msg>>,
-    mangas_letter: Option<char>,
-    /// Lista já filtrada da tela de mangá e a chave (busca, letra, tamanho do catálogo) que a gerou.
-    /// Sem isso a grade refiltrava e clonava as 1.016 entradas a cada quadro.
-    mangas_filter: Vec<catalog::Entry>,
-    mangas_filter_for: Option<(String, Option<char>, usize)>,
-    covers: CoverCache<egui::TextureHandle>,
-    cover_failed: HashSet<i64>,
-    cover_tx: std::sync::mpsc::Sender<(i64, Option<Vec<u8>>)>,
-    cover_rx: Receiver<(i64, Option<Vec<u8>>)>,
-    scroll: f32,
-    content_h: f32,
-    /// Larguras [nome, tamanho, modificado] arrastadas no cabeçalho da lista; `None` = padrão proporcional.
-    table_cols: Option<[f32; 3]>,
-    sidebar_scroll: f32,
-    transfer_scroll: f32,
-    selected: BTreeSet<String>,
+    /// Explorador: pasta aberta, o que ela tem, histórico, seleção e rolagem.
+    explorer: ExplorerState,
+    /// Sessão do provedor (JSON), o perfil e a renovação em andamento.
+    session: SessionState,
+    /// Catálogo de anime, catálogo de mangá, busca do cabeçalho e cache de capas.
+    catalog: CatalogState,
     favorites: Vec<String>,
     favorites_open: bool,
-    playlists: playlist::Store,
-    active_playlist: Option<u64>,
-    /// Destino dos botões de adicionar; é o último escolhido no menu.
-    pl_target: Option<u64>,
-    pl_picker: bool,
-    pl_picker_anchor: Option<Rect>,
-    pl_pending: Vec<playlist::Item>,
-    pl_rename: Option<String>,
-    pl_rename_fresh: bool,
-    pl_cover_picker: bool,
-    pl_cover_anchor: Option<Rect>,
-    /// Capa local em uso: nome do arquivo em `covers/` e a textura já carregada.
-    pl_custom: Option<(String, Option<egui::TextureHandle>)>,
-    pl_cover_error: Option<String>,
+    /// Playlists salvas, a aberta e os seletores de adicionar e de capa.
+    playlists: PlaylistsState,
     twice_logo: Option<egui::TextureHandle>,
     queue: Vec<playlist::Item>,
     queue_pos: usize,
@@ -176,137 +165,51 @@ struct App {
     folder_click: Option<(f64, String, String)>,
     /// Menu de botão direito: posição, alvo e quando abriu.
     ctx_menu: Option<(Pos2, CtxTarget, f64)>,
-    /// Pasta aguardando confirmação de download (duplo clique).
-    folder_confirm: Option<(String, String)>,
     /// Contêiner aberto no acervo: um `.zip`/`.rar` que guarda capítulos, não páginas. Os capítulos
     /// aparecem como arquivos comuns e só eles vão para o leitor.
-    container: Option<Container>,
     /// Página em que cada capítulo parou, por caminho remoto. Reabrir volta onde estava.
-    reader_progress: progress::Store,
     /// Playlist aguardando confirmação de exclusão.
     pl_delete: Option<u64>,
-    /// Pasta sendo mapeada na nuvem e quantos itens já foram vistos.
-    folder_plan: Option<String>,
-    plan_seen: Arc<std::sync::atomic::AtomicUsize>,
     scan_rx: Option<Receiver<Msg>>,
-    modal: Option<Modal>,
     profile_menu: bool,
     profile_anchor: Option<Rect>,
-    discord_name: Option<String>,
     rx: Option<Receiver<Msg>>,
-    jobs: Jobs,
+    downloads: DownloadsState,
     queue_at: f64,
-    gate: Gate,
-    avatar: Option<egui::TextureHandle>,
-    settings: settings::Settings,
-    settings_backup: Option<settings::Settings>,
-    theme_transition: theme_transition::Transition,
-    settings_error: Option<String>,
-    player: Option<player::SharedPlayer>,
-    player_title: String,
-    player_remote: Option<String>,
+    /// Preferências, o modal aberto (configurações/sobre) e a transição de tema.
+    settings: SettingsState,
+    /// Player embutido: handle do mpv, o que está tocando e o que a interface mostra.
+    player: PlayerState,
+    /// Player externo (opção de configuração): o processo aberto por fora do app.
     external_proc: Option<ExternalSession>,
-    player_error: Option<String>,
-    player_hidden: bool,
-    player_fullscreen: bool,
-    player_controls_at: f64,
-    /// Arrastando o controle vertical de volume (mantém ele aberto fora do hover do ícone).
-    player_volume_drag: bool,
-    /// Último instante com o mouse no volume: o controle fica aberto um instante ao sair.
-    player_volume_at: f64,
-    /// Última mudança de volume: o balão com a porcentagem fica na tela um instante.
-    player_volume_hint_at: f64,
-    /// Teclas de volume seguradas (setas): toque = 5%, segurando = 10% a cada 0,25 s.
-    player_vol_keys: VolumeKeys,
-    /// Arquivo atual é só áudio: guarda volume separado do de vídeo.
-    player_audio: bool,
-    /// Posição vertical aplicada às legendas (100 = base do vídeo, padrão do mpv).
-    player_sub_pos: f64,
-    /// Capítulos do arquivo atual (abertura/encerramento), lidos quando a duração aparece.
-    player_chapters: Vec<player::Chapter>,
-    /// (título, duração) do arquivo a que `player_chapters` pertence.
-    player_chapters_for: (String, f64),
-    track_menu: Option<String>,
     pending_play: Option<String>,
     pending_read: Option<String>,
+    /// Capítulo de dentro de um contêiner remoto, aberto pelo `--cbz-chapter` (captura e teste).
+    pending_container: Option<(String, String)>,
     /// Pasta pedida por `--folder`, aberta assim que a sessão carregar.
     pending_folder: Option<String>,
-    reader: Option<Reader>,
-    reader_seq: u64,
+    /// Capítulo aberto, contêiner e progresso de leitura.
+    reader: ReaderState,
     presence: presence::Presence,
-    reader_tx: std::sync::mpsc::Sender<ReaderMsg>,
-    reader_rx: std::sync::mpsc::Receiver<ReaderMsg>,
     streams: Vec<external::Stream>,
-    player_proxy: Option<external::Stream>,
-    /// Por que a sessão salva caiu, mostrado na tela de login.
-    login_note: Option<String>,
-    /// URL de autorização em andamento, para copiar se o navegador não abrir.
-    login_url: Option<String>,
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, frames_left: Option<u32>, view: View, demo: bool) -> Self {
-        let settings = settings::load();
-        theme::set_mode(theme::Mode::parse(&settings.theme));
-        install(&cc.egui_ctx);
-        let catalog_mode = settings.catalog;
-        let (cover_tx, cover_rx) = std::sync::mpsc::channel();
-        let (reader_tx, reader_rx) = std::sync::mpsc::channel();
-        let mut app = Self {
+    /// O `App` com os estados criados e as preferências que vieram do disco, antes de qualquer
+    /// coisa de janela, login ou argumento. Separado do `new` para o teste poder montar o estado
+    /// sem abrir janela.
+    fn base(frames_left: Option<u32>, view: View, demo: bool, settings: settings::Settings) -> Self {
+        Self {
             frames_left,
             screenshot_sent: false,
             demo,
-            view,
             phase: Phase::Loading,
-            session: None,
-            listing: None,
-            path: String::new(),
-            history: History::new(Spot::Folder(String::new())),
-            query: String::new(),
-            last_query: String::new(),
-            search_at: 0.0,
-            search: None,
-            search_hits: Vec::new(),
-            search_page: false,
-            search_loading: false,
-            catalog_mode,
-            catalog: if demo { None } else { catalog::load_cache(catalog::CACHE_SECS) },
-            catalog_progress: None,
-            catalog_error: None,
-            catalog_rx: None,
-            catalog_letter: None,
-            mangas_mode: false,
-            mangas: if demo { None } else { manga::load_cache(manga::CACHE_SECS) },
-            mangas_progress: None,
-            mangas_error: None,
-            mangas_rx: None,
-            mangas_letter: None,
-            mangas_filter: Vec::new(),
-            mangas_filter_for: None,
-            covers: CoverCache::new(COVER_BUDGET),
-            cover_failed: HashSet::new(),
-            cover_tx,
-            cover_rx,
-            scroll: 0.0,
-            content_h: 0.0,
-            table_cols: None,
-            sidebar_scroll: 0.0,
-            transfer_scroll: 0.0,
-            selected: BTreeSet::new(),
+            explorer: ExplorerState::new(view),
+            session: SessionState::default(),
+            catalog: CatalogState::new(demo, settings.catalog),
             favorites: if demo { vec!["Animes".to_owned()] } else { load_favorites() },
             favorites_open: true,
-            playlists: playlist::load(),
-            active_playlist: None,
-            pl_target: None,
-            pl_picker: false,
-            pl_picker_anchor: None,
-            pl_pending: Vec::new(),
-            pl_rename: None,
-            pl_rename_fresh: false,
-            pl_cover_picker: false,
-            pl_cover_anchor: None,
-            pl_custom: None,
-            pl_cover_error: None,
+            playlists: PlaylistsState::new(),
             twice_logo: None,
             queue: Vec::new(),
             queue_pos: 0,
@@ -314,71 +217,42 @@ impl App {
             play_click: None,
             folder_click: None,
             ctx_menu: None,
-            folder_confirm: None,
-            container: None,
-            reader_progress: if demo { progress::Store::new() } else { progress::load() },
             pl_delete: None,
-            folder_plan: None,
-            plan_seen: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             scan_rx: None,
-            modal: None,
             profile_menu: false,
             profile_anchor: None,
-            discord_name: None,
             rx: None,
-            jobs: Arc::new(Mutex::new(if demo {
-                Vec::new()
-            } else {
-                load_queue(std::path::Path::new(&settings.download_dir), Layout::parse(&settings.download_layout))
-            })),
+            downloads: DownloadsState::new(demo, std::path::Path::new(&settings.download_dir), Layout::parse(&settings.download_layout)),
             queue_at: 0.0,
-            gate: Arc::new((Mutex::new(0), Condvar::new())),
-            avatar: None,
-            settings,
-            settings_backup: None,
-            theme_transition: Default::default(),
-            settings_error: None,
-            player: None,
-            player_title: String::new(),
-            player_remote: None,
+            settings: SettingsState::new(settings),
+            player: PlayerState::default(),
             external_proc: None,
-            player_error: None,
-            player_hidden: true,
-            player_fullscreen: false,
-            player_controls_at: 0.0,
-            player_volume_drag: false,
-            player_volume_at: 0.0,
-            player_volume_hint_at: 0.0,
-            player_vol_keys: VolumeKeys::default(),
-            player_audio: false,
-            player_sub_pos: 100.0,
-            player_chapters: Vec::new(),
-            player_chapters_for: (String::new(), 0.0),
-            track_menu: None,
             pending_play: None,
             pending_read: None,
+            pending_container: None,
             pending_folder: None,
-            reader: None,
-            reader_seq: 0,
-            presence: presence::Presence::start(),
-            reader_tx,
-            reader_rx,
+                    reader: ReaderState::new(demo),
+                    presence: presence::Presence::start(),
             streams: Vec::new(),
-            player_proxy: None,
-            login_note: None,
-            login_url: None,
-        };
+        }
+    }
+
+    fn new(cc: &eframe::CreationContext<'_>, frames_left: Option<u32>, view: View, demo: bool) -> Self {
+        let settings = settings::load();
+        theme::set_mode(theme::Mode::parse(&settings.theme));
+        install(&cc.egui_ctx);
+        let mut app = Self::base(frames_left, view, demo, settings);
         if demo {
             app.phase = Phase::Ready;
-            app.listing = Some(demo_listing());
-            app.session = Some(serde_json::json!({"user": {"id": "demo"}}));
-            app.discord_name = Some("Bryan_".to_owned());
+            app.explorer.listing = Some(demo_listing());
+            app.session.value = Some(serde_json::json!({"user": {"id": "demo"}}));
+            app.session.discord_name = Some("Bryan_".to_owned());
         } else {
             app.load_start(&cc.egui_ctx);
         }
         if !demo {
             // O catálogo alimenta a busca local exata; o cache de 4 h evita repetir.
-            app.load_catalog(&cc.egui_ctx);
+            app.catalog.load_catalog(&cc.egui_ctx);
         }
         let args: Vec<String> = std::env::args().collect();
 
@@ -394,49 +268,55 @@ impl App {
         if let Some(path) = arg_value(&args, "--cbz") {
             app.pending_read = Some(path);
         }
+        if let Some(spec) = arg_value(&args, "--cbz-chapter")
+            && let Some((container, name)) = spec.split_once('|')
+        {
+            // Mesmo caminho do clique na linha do contêiner, sem precisar de mouse.
+            app.pending_container = Some((container.to_owned(), name.to_owned()));
+        }
         if let Some(path) = arg_value(&args, "--folder") {
             app.pending_folder = Some(path);
         }
         // Captura das imagens do README: estado inicial forçado por ANIGUI_SHOT_STATE.
         match std::env::var("ANIGUI_SHOT_STATE").as_deref() {
-            Ok("list") => app.view = View::List,
+            Ok("list") => app.explorer.view = View::List,
             Ok("catalog") => {
-                app.catalog_mode = true;
-                app.active_playlist = None;
-                app.load_catalog(&cc.egui_ctx);
+                app.catalog.catalog_mode = true;
+                app.playlists.active = None;
+                app.catalog.load_catalog(&cc.egui_ctx);
             }
             Ok("mangas") => {
-                app.mangas_mode = true;
-                app.catalog_mode = false;
-                app.active_playlist = None;
+                app.catalog.mangas_mode = true;
+                app.catalog.catalog_mode = false;
+                app.playlists.active = None;
                 if let Ok(q) = std::env::var("ANIGUI_SHOT_QUERY") {
-                    app.query = q;
+                    app.catalog.query = q;
                 }
-                app.load_mangas(&cc.egui_ctx);
+                app.catalog.load_mangas(&cc.egui_ctx);
             }
             Ok("playlist") => {
-                app.catalog_mode = false;
-                app.active_playlist = app.playlists.playlists.first().map(|p| p.id);
+                app.catalog.catalog_mode = false;
+                app.playlists.active = app.playlists.store.playlists.first().map(|p| p.id);
             }
             Ok("search") => {
-                app.query = std::env::var("ANIGUI_SHOT_QUERY").unwrap_or_else(|_| "re:zero".to_owned());
-                app.search_page = true;
-                app.scroll = 0.0;
+                app.catalog.query = std::env::var("ANIGUI_SHOT_QUERY").unwrap_or_else(|_| "re:zero".to_owned());
+                app.catalog.search_page = true;
+                app.explorer.scroll = 0.0;
             }
             Ok("settings") => {
-                app.settings_backup = Some(app.settings.clone());
-                app.modal = Some(Modal::Settings);
+                app.settings.backup = Some(app.settings.current.clone());
+                app.settings.modal = Some(Modal::Settings);
             }
-            Ok("about") => app.modal = Some(Modal::About),
+            Ok("about") => app.settings.modal = Some(Modal::About),
             _ => {}
         }
         // O histórico começa na tela que está na frente: com o catálogo como tela inicial, o
         // primeiro "Voltar" de uma pasta tem que cair no catálogo, não no Acervo.
-        app.history = History::new(match app.active_playlist {
+        app.explorer.history = History::new(match app.playlists.active {
             Some(id) => Spot::Playlist(id),
-            None if app.search_page => Spot::Search(app.query.trim().to_owned()),
-            None if app.catalog_mode => Spot::Catalog,
-            None if app.mangas_mode => Spot::Mangas,
+            None if app.catalog.search_page => Spot::Search(app.catalog.query.trim().to_owned()),
+            None if app.catalog.catalog_mode => Spot::Catalog,
+            None if app.catalog.mangas_mode => Spot::Mangas,
             None => Spot::Folder(String::new()),
         });
         app
@@ -453,14 +333,14 @@ impl App {
     }
 
     fn start_download(&mut self, ctx: &egui::Context, remote: String, name: String, size: i64) {
-        let dir = std::path::PathBuf::from(&self.settings.download_dir);
+        let dir = std::path::PathBuf::from(&self.settings.current.download_dir);
         if let Err(e) = std::fs::create_dir_all(&dir) {
-            self.settings_error = Some(format!("destino inválido: {e}"));
+            self.settings.error = Some(format!("destino inválido: {e}"));
             return;
         }
         let added = {
-            let mut jobs = self.jobs.lock().unwrap();
-            enqueue_download(&mut jobs, &dir, Layout::parse(&self.settings.download_layout), remote, name, size)
+            let mut jobs = self.downloads.jobs.lock().unwrap();
+            enqueue_download(&mut jobs, &dir, Layout::parse(&self.settings.current.download_layout), remote, name, size)
         };
         if added {
             self.pump_queue(ctx);
@@ -469,10 +349,10 @@ impl App {
 
     /// Começa os jobs de cima para baixo, respeitando os downloads simultâneos.
     fn pump_queue(&mut self, ctx: &egui::Context) {
-        let limit = self.settings.concurrency.max(1) as usize;
+        let limit = self.settings.current.concurrency.max(1) as usize;
         let mut start = Vec::new();
         {
-            let Ok(jobs) = self.jobs.lock() else { return };
+            let Ok(jobs) = self.downloads.jobs.lock() else { return };
             let mut running = jobs
                 .iter()
                 .filter(|j| j.started && !j.finished && !j.cancelled && j.error.is_none())
@@ -501,18 +381,18 @@ impl App {
 
     /// Inicia (ou retoma) o download do job. A pausa em andamento só alterna o flag.
     fn start_job(&mut self, ctx: &egui::Context, id: u64) {
-        let Some(session) = self.session.clone() else { return };
+        let Some(session) = self.session.value.clone() else { return };
         let (remote, dest, cancel, pause) = {
-            let jobs = self.jobs.lock().unwrap();
+            let jobs = self.downloads.jobs.lock().unwrap();
             let Some(job) = jobs.iter().find(|j| j.id == id) else { return };
             if job.started {
                 return;
             }
             (job.remote.clone(), job.dest.clone(), job.cancel.clone(), job.pause.clone())
         };
-        let settings = self.settings.clone();
-        let gate = self.gate.clone();
-        let jobs = self.jobs.clone();
+        let settings = self.settings.current.clone();
+        let gate = self.downloads.gate.clone();
+        let jobs = self.downloads.jobs.clone();
         if let Ok(mut jobs) = jobs.lock() {
             if let Some(job) = find_job_mut(&mut jobs, id) {
                 job.started = true;
@@ -548,7 +428,14 @@ impl App {
                 let mut result;
                 if settings.threads > 1 {
                     let cb: &(dyn Fn(u64, u64) + Send + Sync) = &report;
-                    result = client.download_parallel(&remote, &dest, settings.threads, cb, &cancel, &pause);
+                    result = client.download_parallel(ParallelSpec {
+                        path: &remote,
+                        dest: &dest,
+                        ranges: settings.threads,
+                        progress: cb,
+                        cancel: &cancel,
+                        pause: &pause,
+                    });
                     if matches!(result, Err(anitsu::Error::RangeIgnored)) {
                         anitsu::clear_parallel_parts(&dest);
                         result = client.download(&remote, &dest, &mut report, &cancel, &pause);
@@ -571,224 +458,93 @@ impl App {
         });
     }
 
-    fn load_catalog(&mut self, ctx: &egui::Context) {
-        if self.catalog.is_some() || self.catalog_rx.is_some() {
-            return;
+    fn poll_session(&mut self, _ctx: &egui::Context) {
+        let Some(rx) = self.session.rx.take() else { return };
+        match rx.try_recv() {
+            Ok(Msg::Refreshed(Ok(fresh))) => {
+                if let Some(proxy) = &self.player.proxy
+                    && let Ok(cookie) = auth::cookie_from_session(&fresh)
+                    && let Ok(mut value) = proxy.cookie.lock()
+                {
+                    *value = cookie;
+                }
+                self.session.value = Some(fresh);
+                self.session.retry_at = 0.0;
+            }
+            Ok(_) => {}
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.session.rx = Some(rx),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
         }
-        if let Some(entries) = catalog::load_cache(catalog::CACHE_SECS) {
-            self.catalog = Some(entries);
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.catalog_rx = Some(rx);
-        self.catalog_progress = Some((0, 0));
-        self.catalog_error = None;
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let mut report = |done: usize, total: usize| {
-                let _ = tx.send(Msg::CatalogProgress(done, total));
-                ctx.request_repaint();
-            };
-            let msg = match catalog::fetch(&mut report) {
-                Ok(entries) => Msg::CatalogReady(entries),
-                Err(e) => Msg::CatalogFailed(e),
-            };
-            let _ = tx.send(msg);
-            ctx.request_repaint();
-        });
     }
 
     fn poll_catalog(&mut self, _ctx: &egui::Context) {
-        let Some(rx) = self.catalog_rx.take() else { return };
+        let Some(rx) = self.catalog.rx.take() else { return };
         loop {
             match rx.try_recv() {
-                Ok(Msg::CatalogProgress(done, total)) => self.catalog_progress = Some((done, total)),
+                Ok(Msg::CatalogProgress(done, total)) => self.catalog.progress = Some((done, total)),
                 Ok(msg @ Msg::CatalogReady(_)) | Ok(msg @ Msg::CatalogFailed(_)) => {
-                    self.apply_catalog(msg);
+                    self.catalog.apply_catalog(msg);
                     return;
                 }
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => {
-                    self.catalog_rx = Some(rx);
+                    self.catalog.rx = Some(rx);
                     return;
                 }
                 Err(TryRecvError::Disconnected) => {
-                    self.catalog_progress = None;
-                    self.catalog_error = Some("catálogo interrompido".to_owned());
+                    self.catalog.progress = None;
+                    self.catalog.error = Some("catálogo interrompido".to_owned());
                     return;
                 }
             }
         }
-    }
-
-    fn apply_catalog(&mut self, msg: Msg) {
-        match msg {
-            Msg::CatalogReady(entries) => {
-                self.catalog = Some(entries);
-                self.catalog_progress = None;
-                self.catalog_error = None;
-            }
-            Msg::CatalogFailed(e) => {
-                self.catalog_progress = None;
-                self.catalog_error = Some(e);
-            }
-            _ => {}
-        }
-    }
-
-    /// Carrega o catálogo de mangá da API própria. O cache já foi tentado no `new`.
-    fn load_mangas(&mut self, ctx: &egui::Context) {
-        if self.mangas.is_some() || self.mangas_rx.is_some() {
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.mangas_rx = Some(rx);
-        self.mangas_progress = Some((0, 0));
-        self.mangas_error = None;
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let mut report = |done: usize, total: usize| {
-                let _ = tx.send(Msg::MangaProgress(done, total));
-                ctx.request_repaint();
-            };
-            let msg = match manga::fetch(&mut report) {
-                Ok(entries) => Msg::MangaReady(entries),
-                Err(e) => Msg::MangaFailed(e),
-            };
-            let _ = tx.send(msg);
-            ctx.request_repaint();
-        });
     }
 
     fn poll_mangas(&mut self, _ctx: &egui::Context) {
-        let Some(rx) = self.mangas_rx.take() else { return };
+        let Some(rx) = self.catalog.manga_rx.take() else { return };
         loop {
             match rx.try_recv() {
-                Ok(Msg::MangaProgress(done, total)) => self.mangas_progress = Some((done, total)),
+                Ok(Msg::MangaProgress(done, total)) => self.catalog.manga_progress = Some((done, total)),
                 Ok(msg @ Msg::MangaReady(_)) | Ok(msg @ Msg::MangaFailed(_)) => {
-                    self.apply_mangas(msg);
+                    self.catalog.apply_mangas(msg);
                     return;
                 }
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => {
-                    self.mangas_rx = Some(rx);
+                    self.catalog.manga_rx = Some(rx);
                     return;
                 }
                 Err(TryRecvError::Disconnected) => {
-                    self.mangas_progress = None;
-                    self.mangas_error = Some("catálogo de mangá interrompido".to_owned());
+                    self.catalog.manga_progress = None;
+                    self.catalog.manga_error = Some("catálogo de mangá interrompido".to_owned());
                     return;
                 }
             }
         }
     }
 
-    fn apply_mangas(&mut self, msg: Msg) {
-        match msg {
-            Msg::MangaReady(entries) => {
-                self.mangas = Some(entries);
-                self.mangas_filter_for = None;
-                self.mangas_progress = None;
-                self.mangas_error = None;
-            }
-            Msg::MangaFailed(e) => {
-                self.mangas_progress = None;
-                self.mangas_error = Some(e);
-            }
-            _ => {}
-        }
-    }
-
-    /// Cobre a busca: com catálogo em memória a filtragem é exata e local.
-    fn search_hits_now(&self) -> Vec<catalog::Entry> {
-        let Some(entries) = &self.catalog else { return Vec::new() };
-        catalog::search(entries, &self.query).into_iter().take(400).cloned().collect()
-    }
-
     fn open_search_page(&mut self, ctx: &egui::Context) {
-        if self.query.trim().is_empty() {
+        if self.catalog.query.trim().is_empty() {
             return;
         }
-        self.search_page = true;
-        self.active_playlist = None;
-        self.catalog_mode = false;
-        self.mangas_mode = false;
-        self.scroll = 0.0;
-        self.history.push(Spot::Search(self.query.trim().to_owned()));
+        self.catalog.search_page = true;
+        self.playlists.active = None;
+        self.catalog.catalog_mode = false;
+        self.catalog.mangas_mode = false;
+        self.explorer.scroll = 0.0;
+        self.explorer.history.push(Spot::Search(self.catalog.query.trim().to_owned()));
         // Se o popover já buscou esta consulta, não repete a chamada.
-        if self.search.is_none() && self.search_hits.is_empty() && !self.search_loading {
+        if self.catalog.search.is_none() && self.catalog.hits.is_empty() && !self.catalog.search_loading {
             self.run_search(ctx);
         }
     }
 
-    fn ensure_cover(&mut self, entry: &catalog::Entry) {
-        if entry.image.is_empty()
-            || self.covers.contains(entry.id)
-            || self.cover_failed.contains(&entry.id)
-        {
-            return;
-        }
-        if self.covers.pending_count() >= 4 {
-            return;
-        }
-        self.covers.insert_pending(entry.id);
-        let tx = self.cover_tx.clone();
-        let id = entry.id;
-        let url = entry.image.clone();
-        std::thread::spawn(move || {
-            let file = vault::data_dir().join("covers").join(format!("{id}.jpg"));
-            let bytes = std::fs::read(&file).ok().or_else(|| {
-                let http = reqwest::blocking::Client::builder()
-                    .timeout(std::time::Duration::from_secs(12))
-                    .user_agent("AniGUI/0.3")
-                    .build()
-                    .ok()?;
-                let bytes = http.get(&url).send().ok()?.bytes().ok()?.to_vec();
-                if let Some(dir) = file.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                    let _ = std::fs::write(&file, &bytes);
-                }
-                Some(bytes)
-            });
-            let _ = tx.send((id, bytes));
-        });
-    }
-
-    fn poll_covers(&mut self, ctx: &egui::Context) {
-        while let Ok((id, bytes)) = self.cover_rx.try_recv() {
-            match bytes.and_then(|b| decode_cover(ctx, &b, id)) {
-                Some(tex) => {
-                    let [w, h] = tex.size();
-                    let weight = (w as u64) * (h as u64) * 4;
-                    self.covers.insert_loaded(id, tex, weight);
-                }
-                None => {
-                    self.covers.remove(id);
-                    self.cover_failed.insert(id);
-                }
-            }
-        }
-        if self.covers.has_pending() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(240));
-        }
-    }
-
-    /// Capa local da playlist: lê `covers/<nome>` uma vez e guarda a textura.
-    fn ensure_pl_cover(&mut self, ctx: &egui::Context, name: &str) {
-        if self.pl_custom.as_ref().is_some_and(|(k, _)| k == name) {
-            return;
-        }
-        let file = vault::data_dir().join("covers").join(name);
-        let tex = std::fs::read(&file).ok().and_then(|b| decode_tex(ctx, &b, &format!("pl-{name}")));
-        self.pl_custom = Some((name.to_owned(), tex));
-    }
-
     fn set_cover(&mut self, id: u64, spec: Option<String>) {
-        if let Some(pl) = self.playlists.get_mut(id) {
+        if let Some(pl) = self.playlists.store.get_mut(id) {
             pl.cover = spec;
         }
-        self.pl_custom = None;
-        self.save_playlists();
+        self.playlists.custom = None;
+        self.playlists.save();
     }
 
     /// Copia uma imagem escolhida no disco para `covers/playlist-<id>.png` (reencodada, tamanho de capa).
@@ -797,14 +553,14 @@ impl App {
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
             Err(e) => {
-                self.pl_cover_error = Some(format!("não abriu a imagem: {e}"));
+                self.playlists.cover_error = Some(format!("não abriu a imagem: {e}"));
                 return;
             }
         };
         let img = match image::load_from_memory(&bytes) {
             Ok(i) => i,
             Err(_) => {
-                self.pl_cover_error = Some("formato não suportado, use PNG ou JPG".to_owned());
+                self.playlists.cover_error = Some("formato não suportado, use PNG ou JPG".to_owned());
                 return;
             }
         };
@@ -812,100 +568,56 @@ impl App {
         let _ = std::fs::create_dir_all(&dir);
         let name = format!("playlist-{id}.png");
         if let Err(e) = img.thumbnail(720, 1080).save(dir.join(&name)) {
-            self.pl_cover_error = Some(format!("gravar capa: {e}"));
+            self.playlists.cover_error = Some(format!("gravar capa: {e}"));
             return;
         }
-        self.pl_cover_error = None;
+        self.playlists.cover_error = None;
         self.set_cover(id, Some(format!("file:{name}")));
-        self.pl_cover_picker = false;
+        self.playlists.cover_picker = false;
     }
 
     fn toggle_catalog(&mut self, ctx: &egui::Context) {
-        self.catalog_mode = !self.catalog_mode;
-        self.settings.catalog = self.catalog_mode;
-        self.mangas_mode = false;
-        self.search_page = false;
-        self.active_playlist = None;
-        self.scroll = 0.0;
-        let _ = settings::save(&self.settings);
-        if self.catalog_mode {
-            self.history.push(Spot::Catalog);
-            self.load_catalog(ctx);
+        self.catalog.catalog_mode = !self.catalog.catalog_mode;
+        self.settings.current.catalog = self.catalog.catalog_mode;
+        self.catalog.mangas_mode = false;
+        self.catalog.search_page = false;
+        self.playlists.active = None;
+        self.explorer.scroll = 0.0;
+        let _ = settings::save(&self.settings.current);
+        if self.catalog.catalog_mode {
+            self.explorer.history.push(Spot::Catalog);
+            self.catalog.load_catalog(ctx);
         } else {
             // Volta para a pasta que estava aberta; a listagem dela continua na tela.
-            self.history.push(Spot::Folder(self.path.clone()));
+            self.explorer.history.push(Spot::Folder(self.explorer.path.clone()));
         }
     }
 
     fn toggle_mangas(&mut self, ctx: &egui::Context) {
-        self.mangas_mode = !self.mangas_mode;
-        self.catalog_mode = false;
-        self.settings.catalog = false;
-        self.search_page = false;
-        self.active_playlist = None;
-        self.scroll = 0.0;
-        let _ = settings::save(&self.settings);
-        if self.mangas_mode {
-            self.history.push(Spot::Mangas);
-            self.load_mangas(ctx);
+        self.catalog.mangas_mode = !self.catalog.mangas_mode;
+        self.catalog.catalog_mode = false;
+        self.settings.current.catalog = false;
+        self.catalog.search_page = false;
+        self.playlists.active = None;
+        self.explorer.scroll = 0.0;
+        let _ = settings::save(&self.settings.current);
+        if self.catalog.mangas_mode {
+            self.explorer.history.push(Spot::Mangas);
+            self.catalog.load_mangas(ctx);
         } else {
-            self.history.push(Spot::Folder(self.path.clone()));
+            self.explorer.history.push(Spot::Folder(self.explorer.path.clone()));
         }
     }
 
-    fn save_queue(&self) {
-        let items: Vec<QueueItem> = self
-            .jobs
-            .lock()
-            .map(|jobs| {
-                jobs.iter()
-                    .filter(|j| j.is_active())
-                    .map(|j| QueueItem {
-                        name: j.name.clone(),
-                        remote: j.remote.clone(),
-                        dest: j.dest.display().to_string(),
-                        done: j.done,
-                        total: j.total,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let file = queue_file();
-        if items.is_empty() {
-            let _ = std::fs::remove_file(file);
-            return;
-        }
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Ok(text) = serde_json::to_string(&items) {
-            let _ = std::fs::write(file, text);
-        }
-    }
 
     fn load_start(&mut self, ctx: &egui::Context) {
         self.phase = Phase::Loading;
-        self.spawn(ctx, || match load_saved() {
-            Ok(None) => Msg::LoggedOut,
-            Ok(Some(session)) => match session_client(session) {
-                Ok((session, client)) => match client.list("") {
-                    Ok(listing) => {
-                        let avatar = fetch_avatar(&session);
-                        let discord_name = discord_name(&session);
-                        Msg::Loaded { session, listing, path: String::new(), avatar, discord_name }
-                    }
-                    Err(e) => Msg::Failed(e.to_string()),
-                },
-                Err(Failure::Session(e)) => Msg::SessionExpired(e),
-                Err(e) => Msg::Failed(e.to_string()),
-            },
-            Err(e) => Msg::Failed(e.to_string()),
-        });
+        self.spawn(ctx, load_msg);
     }
 
     fn login_start(&mut self, ctx: &egui::Context) {
         self.phase = Phase::LoggingIn;
-        self.login_note = None;
+        self.session.note = None;
         let (listener, url, verifier) = match auth::login_begin() {
             Ok(v) => v,
             Err(e) => {
@@ -914,7 +626,7 @@ impl App {
             }
         };
         // Fica na tela de espera para dar para copiar o link se o navegador não abrir.
-        self.login_url = Some(url.clone());
+        self.session.url = Some(url.clone());
         self.spawn(ctx, move || {
             if let Err(e) = auth::open_url(&url) {
                 eprintln!("login: {e}");
@@ -923,15 +635,13 @@ impl App {
                 Ok(s) => s,
                 Err(e) => return Msg::Failed(e.to_string()),
             };
-            if let Ok(text) = serde_json::to_string(&session) {
-                let _ = vault::save(&text);
-            }
+            save_session(&session);
             match session_client(session) {
                 Ok((session, client)) => match client.list("") {
                     Ok(listing) => {
                         let avatar = fetch_avatar(&session);
                         let discord_name = discord_name(&session);
-                        Msg::Loaded { session, listing, path: String::new(), avatar, discord_name }
+                        Msg::Loaded(Loaded { session, listing, path: String::new(), avatar, discord_name })
                     }
                     Err(e) => Msg::Failed(e.to_string()),
                 },
@@ -943,7 +653,7 @@ impl App {
 
     /// Abre um episódio da pasta atual e deixa os vizinhos na fila, para o fim do ep puxar o próximo.
     fn open_player(&mut self, ctx: &egui::Context, remote: String, title: String) {
-        let items = self.folder_items();
+        let items = self.explorer.folder_items();
         if let Some(pos) = items.iter().position(|i| i.path == remote) {
             self.queue = items;
             self.queue_pos = pos;
@@ -963,14 +673,14 @@ impl App {
             return;
         }
         if !is_media(&title) {
-            self.player_error = Some(
+            self.player.error = Some(
                 chapter_note(&title)
                     .unwrap_or("não abre: só vídeo, áudio e mangá .cbz/.cbr/.rar")
                     .to_owned(),
             );
             return;
         }
-        self.player_remote = Some(remote.clone());
+        self.player.remote = Some(remote.clone());
         if self.external_play(None, Some(&remote), &title) {
             return;
         }
@@ -979,6 +689,7 @@ impl App {
         // pelo reqwest e entrega http para o mpv; de quebra o Cookie da sessão não vai para o player.
         let cookie = self
             .session
+            .value
             .as_ref()
             .and_then(|s| auth::cookie_from_session(s).ok());
         let Some(cookie) = cookie else {
@@ -986,11 +697,11 @@ impl App {
             return;
         };
         match external::start_proxy(&remote, &cookie) {
-            Ok((url, stream)) => {
+            Ok((url, handle)) => {
                 self.open_player_url(ctx, url, title, None);
-                self.player_proxy = Some(stream);
+                self.player.proxy = Some(handle);
             }
-            Err(e) => self.player_error = Some(e),
+            Err(e) => self.player.error = Some(e),
         }
     }
 
@@ -1010,7 +721,7 @@ impl App {
     /// qualquer clique logo depois de abrir a pasta conta como duplo clique nela.
     fn check_folder_double(&mut self, ctx: &egui::Context) {
         let Some((at, path, name)) = self.folder_click.clone() else { return };
-        if self.folder_confirm.is_some() {
+        if self.downloads.confirm.is_some() {
             self.folder_click = None;
             return;
         }
@@ -1022,16 +733,16 @@ impl App {
         // Só conta enquanto a pasta ainda está abrindo; depois disso um clique é um clique.
         if matches!(self.phase, Phase::Loading) && is_folder_double(now - at, ctx.input(|i| i.pointer.any_click())) {
             self.folder_click = None;
-            self.folder_confirm = Some((path, name));
+            self.downloads.confirm = Some((path, name));
         }
     }
 
     /// Lê a árvore da pasta na nuvem em thread própria (uma request por subpasta).
     fn start_folder_scan(&mut self, ctx: &egui::Context, root: String, name: String, dirs_only: bool) {
-        let Some(session) = self.session.clone() else { return };
-        self.plan_seen.store(0, std::sync::atomic::Ordering::Relaxed);
-        self.folder_plan = Some(name.clone());
-        let seen = self.plan_seen.clone();
+        let Some(session) = self.session.value.clone() else { return };
+        self.downloads.plan_seen.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.downloads.plan = Some(name.clone());
+        let seen = self.downloads.plan_seen.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         self.scan_rx = Some(rx);
         let ctx = ctx.clone();
@@ -1053,9 +764,9 @@ impl App {
         match rx.try_recv() {
             Ok(Msg::Failed(e)) => {
                 self.scan_rx = None;
-                self.folder_plan = None;
+                self.downloads.plan = None;
                 // O aviso do rodapé é o único lugar do app que mostra erro fora de modal.
-                self.player_error = Some(format!("não mapeou a pasta: {e}"));
+                self.player.error = Some(format!("não mapeou a pasta: {e}"));
             }
             Ok(msg) => {
                 self.scan_rx = None;
@@ -1064,20 +775,20 @@ impl App {
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
                 self.scan_rx = None;
-                self.folder_plan = None;
+                self.downloads.plan = None;
             }
         }
     }
 
     /// Cria a árvore local e enfileira os vídeos mapeados, na ordem da nuvem.
     fn queue_plan(&mut self, ctx: &egui::Context, root: &str, dirs_only: bool, dirs: Vec<String>, files: Vec<(String, String, i64)>) {
-        let dir = std::path::PathBuf::from(&self.settings.download_dir);
-        let layout = Layout::parse(&self.settings.download_layout);
+        let dir = std::path::PathBuf::from(&self.settings.current.download_dir);
+        let layout = Layout::parse(&self.settings.current.download_layout);
         // "Baixar somente pastas" existe para criar a árvore, então ignora a pasta única por anime.
         let tree = if dirs_only && layout == Layout::Anime { Layout::Acervo } else { layout };
         let base = dir.join(tree.folder_dir(root));
         if let Err(e) = std::fs::create_dir_all(&base) {
-            self.settings_error = Some(format!("destino inválido: {e}"));
+            self.settings.error = Some(format!("destino inválido: {e}"));
             return;
         }
         if tree != Layout::Anime {
@@ -1089,91 +800,18 @@ impl App {
             return;
         }
         {
-            let mut jobs = self.jobs.lock().unwrap();
+            let mut jobs = self.downloads.jobs.lock().unwrap();
             enqueue_plan_files(&mut jobs, &dir, layout, root, files);
         }
         self.pump_queue(ctx);
     }
 
-    /// Menu de botão direito em episódio ou pasta.
-    fn ctx_menu_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        let Some((pos, target, opened)) = self.ctx_menu.clone() else { return };
-        let rows: Vec<(&str, Icon)> = match &target {
-            CtxTarget::File { .. } => vec![("Baixar episódio", Icon::Download), ("Reproduzir no player", Icon::Play)],
-            CtxTarget::Folder { .. } => vec![
-                ("Baixar a pasta", Icon::Download),
-                ("Baixar somente pastas", Icon::Folder),
-                ("Abrir pasta", Icon::ChevronRight),
-            ],
-        };
-        let now = ui.input(|i| i.time);
-        let w = 236.0;
-        let row_h = 38.0;
-        let h = 8.0 + row_h * rows.len() as f32 + 8.0;
-        let panel = Rect::from_min_size(
-            pos2(
-                pos.x.min(full.right() - w - 8.0).max(full.left() + 8.0),
-                pos.y.min(full.bottom() - h - 8.0).max(full.top() + 8.0),
-            ),
-            vec2(w, h),
-        );
-        let pointer = ui.input(|i| i.pointer.interact_pos());
-        let clicked = ui.input(|i| i.pointer.any_click());
-        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        // O clique que abre o menu é o mesmo que o fecharia: só fecha depois desse frame.
-        if esc || (clicked && now - opened > 0.05 && pointer.map(|q| !panel.contains(q)).unwrap_or(true)) {
-            self.ctx_menu = None;
-            return;
-        }
-        p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
-        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
-        let mut pick = None;
-        for (i, (label, icon)) in rows.iter().enumerate() {
-            let row = Rect::from_min_size(
-                pos2(panel.left() + 8.0, panel.top() + 8.0 + i as f32 * row_h),
-                vec2(w - 16.0, row_h - 2.0),
-            );
-            let resp = ui.interact(row, ui.scope_id().with(("ctx-row", i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
-            }
-            icons::draw(
-                p,
-                Rect::from_center_size(pos2(row.left() + 16.0, row.center().y), vec2(14.0, 14.0)),
-                *icon,
-                if resp.hovered() { FOREGROUND() } else { MUTED() },
-                2.0,
-            );
-            text(p, pos2(row.left() + 34.0, row.center().y - 8.0), label, font(13.0, 500), FOREGROUND());
-            if resp.clicked() {
-                pick = Some(i);
-            }
-        }
-        let Some(i) = pick else { return };
-        self.ctx_menu = None;
-        match target {
-            CtxTarget::File { remote, name, size } => {
-                if i == 0 {
-                    self.start_download(ui.ctx(), remote, name, size);
-                } else {
-                    self.open_player(ui.ctx(), remote, name);
-                }
-            }
-            CtxTarget::Folder { path, name } => match i {
-                0 => self.start_folder_scan(ui.ctx(), path, name, false),
-                1 => self.start_folder_scan(ui.ctx(), path, name, true),
-                _ => self.go(ui.ctx(), path),
-            },
-        }
-    }
-
     /// Confirmações: baixar pasta por duplo clique e excluir playlist.
     fn pending_confirm(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        if let Some((path, name)) = self.folder_confirm.clone() {
+        if let Some((path, name)) = self.downloads.confirm.clone() {
             let body = format!("«{name}» e todas as subpastas dentro dela. Só os vídeos; o que já existe é pulado.");
             if let Some(ok) = confirm_card(ui, p, full, "Baixar a pasta?", &body, "Baixar") {
-                self.folder_confirm = None;
+                self.downloads.confirm = None;
                 if ok {
                     self.start_folder_scan(ui.ctx(), path, name, false);
                 }
@@ -1181,7 +819,7 @@ impl App {
             return;
         }
         let Some(id) = self.pl_delete else { return };
-        let Some(pl) = self.playlists.get(id) else {
+        let Some(pl) = self.playlists.store.get(id) else {
             self.pl_delete = None;
             return;
         };
@@ -1193,29 +831,21 @@ impl App {
         if let Some(ok) = confirm_card(ui, p, full, "Excluir a playlist?", &body, "Excluir") {
             self.pl_delete = None;
             if ok {
-                self.playlists.remove(id);
-                if self.active_playlist == Some(id) {
-                    self.active_playlist = None;
+                self.playlists.store.remove(id);
+                if self.playlists.active == Some(id) {
+                    self.playlists.active = None;
                 }
-                if self.pl_target == Some(id) {
-                    self.pl_target = None;
+                if self.playlists.target == Some(id) {
+                    self.playlists.target = None;
                 }
-                self.save_playlists();
-            }
-        }
-    }
-
-    fn save_playlists(&mut self) {
-        if let Err(e) = playlist::save(&self.playlists) {
-            if cfg!(debug_assertions) {
-                eprintln!("playlist: {e}");
+                self.playlists.save();
             }
         }
     }
 
     fn open_playlist(&mut self, ctx: &egui::Context, id: u64) {
         let spot = Spot::Playlist(id);
-        self.history.push(spot.clone());
+        self.explorer.history.push(spot.clone());
         self.show_spot(ctx, spot);
     }
 
@@ -1224,21 +854,21 @@ impl App {
         if items.is_empty() {
             return;
         }
-        if self.pl_target.and_then(|id| self.playlists.get(id)).is_none() && self.playlists.playlists.len() == 1 {
-            self.pl_target = Some(self.playlists.playlists[0].id);
+        if self.playlists.target.and_then(|id| self.playlists.store.get(id)).is_none() && self.playlists.store.playlists.len() == 1 {
+            self.playlists.target = Some(self.playlists.store.playlists[0].id);
         }
-        if let Some(id) = self.pl_target {
-            if self.playlists.add(id, items) > 0 {
-                self.save_playlists();
+        if let Some(id) = self.playlists.target {
+            if self.playlists.store.add(id, items) > 0 {
+                self.playlists.save();
             }
             return;
         }
-        self.pl_pending = items;
-        self.pl_picker = true;
+        self.playlists.pending = items;
+        self.playlists.picker = true;
     }
 
     fn play_playlist(&mut self, ctx: &egui::Context, id: u64, start: usize, shuffle: bool) {
-        let Some(pl) = self.playlists.get(id).cloned() else { return };
+        let Some(pl) = self.playlists.store.get(id).cloned() else { return };
         if pl.items.is_empty() {
             return;
         }
@@ -1282,10 +912,10 @@ impl App {
     /// Avança a fila quando o mpv termina o arquivo atual.
     fn poll_queue_end(&mut self, ctx: &egui::Context) {
         // Player fechado (ou externo) não tem eof para acompanhar.
-        if self.player_hidden || self.queue_eof_handled || self.queue_pos + 1 >= self.queue.len() {
+        if self.player.hidden || self.queue_eof_handled || self.queue_pos + 1 >= self.queue.len() {
             return;
         }
-        let Some(player) = self.player.clone() else { return };
+        let Some(player) = self.player.mpv.clone() else { return };
         let ended = player.lock().map(|p| p.eof()).unwrap_or(false);
         if ended {
             self.queue_eof_handled = true;
@@ -1295,11 +925,11 @@ impl App {
 
     /// Se a preferência for MPV/VLC externo, abre por lá e devolve `true`.
     fn external_play(&mut self, local: Option<&str>, remote: Option<&str>, title: &str) -> bool {
-        let Some(kind) = external::Kind::parse(&self.settings.player) else { return false };
-        let cookie = self.session.as_ref().and_then(|s| auth::cookie_from_session(s).ok());
+        let Some(kind) = external::Kind::parse(&self.settings.current.player) else { return false };
+        let cookie = self.session.value.as_ref().and_then(|s| auth::cookie_from_session(s).ok());
         let configured = match kind {
-            external::Kind::Mpv => self.settings.mpv_path.clone(),
-            external::Kind::Vlc => self.settings.vlc_path.clone(),
+            external::Kind::Mpv => self.settings.current.mpv_path.clone(),
+            external::Kind::Vlc => self.settings.current.vlc_path.clone(),
         };
         let res = if local.is_none() && remote.is_some() && self.queue.len() > 1 {
             if let Some(cookie) = cookie.as_deref() {
@@ -1327,97 +957,56 @@ impl App {
                     remote: remote.map(str::to_owned),
                     started_at: presence::now(),
                 });
-                self.player_hidden = true;
-                self.player_error = None;
+                self.player.hidden = true;
+                self.player.error = None;
                 true
             }
             Err(e) => {
-                self.player_error = Some(e);
+                self.player.error = Some(e);
                 true
             }
         }
     }
 
     fn open_player_url(&mut self, ctx: &egui::Context, url: String, title: String, cookie: Option<String>) {
-        self.player_proxy = None;
-        self.player_audio = is_audio(&title);
+        self.player.proxy = None;
+        self.player.audio = is_audio(&title);
         let volume = self.saved_player_volume();
         match player::Player::new(ctx.clone(), url, cookie) {
             Ok(p) => {
                 p.set_volume(volume as f64);
-                self.player = Some(Arc::new(Mutex::new(p)));
-                self.player_title = title;
-                self.player_hidden = false;
-                self.player_error = None;
+                self.player.mpv = Some(Arc::new(Mutex::new(p)));
+                self.player.title = title;
+                self.player.hidden = false;
+                self.player.error = None;
             }
-            Err(e) => self.player_error = Some(e),
+            Err(e) => self.player.error = Some(e),
         }
     }
 
-    fn select_theme(&mut self, ctx: &egui::Context, value: &str, origin: Pos2) {
-        if self.settings.theme == value {
-            return;
-        }
-        // O tema é imediato. Os demais campos do formulário ainda são rascunhos.
-        let mut saved = self.settings_backup.as_ref().unwrap_or(&self.settings).clone();
-        saved.theme = value.to_owned();
-        if let Err(error) = settings::save(&saved) {
-            self.settings_error = Some(error);
-            return;
-        }
-        self.settings_backup = Some(saved);
-        self.settings.theme = value.to_owned();
-        self.theme_transition.start(ctx, origin, theme::Mode::parse(value));
-    }
 
-    fn close_modal(&mut self) {
-        if let Some(backup) = self.settings_backup.take() {
-            self.settings = backup;
-        }
-        self.settings_error = None;
-        self.modal = None;
-    }
-
-    fn save_settings(&mut self, ctx: &egui::Context) {
-        let clamped = self.settings.clone().clamped();
-        if let Err(e) = std::fs::create_dir_all(&clamped.download_dir) {
-            self.settings_error = Some(format!("destino inválido: {e}"));
-            return;
-        }
-        match settings::save(&clamped) {
-            Ok(()) => {
-                theme::set_mode(theme::Mode::parse(&clamped.theme));
-                ctx.set_visuals(theme::visuals());
-                self.settings = clamped;
-                self.settings_backup = None;
-                self.settings_error = None;
-                self.modal = None;
-            }
-            Err(e) => self.settings_error = Some(e),
-        }
-    }
 
     fn logout(&mut self) {
         vault::clear();
-        self.session = None;
-        self.listing = None;
-        self.avatar = None;
-        self.path.clear();
-        self.history = History::new(Spot::Folder(String::new()));
-        self.selected.clear();
-        self.search = None;
-        self.search_hits.clear();
-        self.search_page = false;
-        self.query.clear();
+        self.session.value = None;
+        self.explorer.listing = None;
+        self.session.avatar = None;
+        self.explorer.path.clear();
+        self.explorer.history = History::new(Spot::Folder(String::new()));
+        self.explorer.selected.clear();
+        self.catalog.search = None;
+        self.catalog.hits.clear();
+        self.catalog.search_page = false;
+        self.catalog.query.clear();
         self.profile_menu = false;
-        self.discord_name = None;
+        self.session.discord_name = None;
         self.phase = Phase::LoggedOut;
-        self.modal = None;
+        self.settings.modal = None;
     }
 
     fn go(&mut self, ctx: &egui::Context, path: String) {
         let spot = Spot::Folder(path);
-        self.history.push(spot.clone());
+        self.explorer.history.push(spot.clone());
         self.show_spot(ctx, spot);
     }
 
@@ -1426,61 +1015,61 @@ impl App {
     fn show_spot(&mut self, ctx: &egui::Context, spot: Spot) -> bool {
         match spot {
             Spot::Folder(path) => {
-                self.active_playlist = None;
-                self.search_page = false;
-                self.catalog_mode = false;
-                self.mangas_mode = false;
+                self.playlists.active = None;
+                self.catalog.search_page = false;
+                self.catalog.catalog_mode = false;
+                self.catalog.mangas_mode = false;
                 // A listagem da pasta ainda está na tela: voltar da playlist/catálogo não recarrega.
-                if path == self.path && self.listing.is_some() && matches!(self.phase, Phase::Ready) {
+                if path == self.explorer.path && self.explorer.listing.is_some() && matches!(self.phase, Phase::Ready) {
                     return true;
                 }
                 self.go_internal(ctx, path);
                 true
             }
             Spot::Playlist(id) => {
-                if self.playlists.get(id).is_none() {
+                if self.playlists.store.get(id).is_none() {
                     return false;
                 }
-                self.active_playlist = Some(id);
-                self.pl_target = Some(id);
-                self.pl_picker = false;
-                self.catalog_mode = false;
-                self.mangas_mode = false;
-                self.search_page = false;
-                self.scroll = 0.0;
+                self.playlists.active = Some(id);
+                self.playlists.target = Some(id);
+                self.playlists.picker = false;
+                self.catalog.catalog_mode = false;
+                self.catalog.mangas_mode = false;
+                self.catalog.search_page = false;
+                self.explorer.scroll = 0.0;
                 true
             }
             Spot::Catalog => {
-                self.catalog_mode = true;
-                self.mangas_mode = false;
-                self.search_page = false;
-                self.active_playlist = None;
-                self.scroll = 0.0;
-                self.load_catalog(ctx);
+                self.catalog.catalog_mode = true;
+                self.catalog.mangas_mode = false;
+                self.catalog.search_page = false;
+                self.playlists.active = None;
+                self.explorer.scroll = 0.0;
+                self.catalog.load_catalog(ctx);
                 true
             }
             Spot::Mangas => {
-                self.mangas_mode = true;
-                self.catalog_mode = false;
-                self.search_page = false;
-                self.active_playlist = None;
-                self.scroll = 0.0;
-                self.load_mangas(ctx);
+                self.catalog.mangas_mode = true;
+                self.catalog.catalog_mode = false;
+                self.catalog.search_page = false;
+                self.playlists.active = None;
+                self.explorer.scroll = 0.0;
+                self.catalog.load_mangas(ctx);
                 true
             }
             Spot::Search(query) => {
                 if query.is_empty() {
                     return false;
                 }
-                self.query = query;
-                self.last_query.clear();
-                self.search = None;
-                self.search_hits.clear();
-                self.search_page = true;
-                self.active_playlist = None;
-                self.catalog_mode = false;
-                self.mangas_mode = false;
-                self.scroll = 0.0;
+                self.catalog.query = query;
+                self.catalog.last_query.clear();
+                self.catalog.search = None;
+                self.catalog.hits.clear();
+                self.catalog.search_page = true;
+                self.playlists.active = None;
+                self.catalog.catalog_mode = false;
+                self.catalog.mangas_mode = false;
+                self.explorer.scroll = 0.0;
                 self.run_search(ctx);
                 true
             }
@@ -1491,32 +1080,32 @@ impl App {
         if self.demo {
             return;
         }
-        let Some(session) = self.session.clone() else {
+        let Some(session) = self.session.value.clone() else {
             return;
         };
         self.phase = Phase::Loading;
-        self.scroll = 0.0;
-        self.container = None;
-        self.search_page = false;
-        self.catalog_mode = false;
-        self.mangas_mode = false;
-        self.search = None;
-        self.selected.clear();
+        self.explorer.scroll = 0.0;
+        self.reader.container = None;
+        self.catalog.search_page = false;
+        self.catalog.catalog_mode = false;
+        self.catalog.mangas_mode = false;
+        self.catalog.search = None;
+        self.explorer.selected.clear();
         // Pasta do acervo de mangá: o catálogo de volumes faz falta aqui (selo de incompleto), então
         // carrega na primeira visita em vez de esperar a tela Mangás.
-        if path.starts_with("Mangás") && self.mangas.is_none() {
-            self.load_mangas(ctx);
+        if path.starts_with("Mangás") && self.catalog.manga_entries.is_none() {
+            self.catalog.load_mangas(ctx);
         }
         let target = path.clone();
         self.spawn(ctx, move || match session_client(session) {
             Ok((session, client)) => match client.list(&target) {
-                Ok(listing) => Msg::Loaded {
+                Ok(listing) => Msg::Loaded(Loaded {
                     session,
                     listing,
                     path: target,
                     avatar: None,
                     discord_name: None,
-                },
+                }),
                 Err(e) => Msg::Failed(e.to_string()),
             },
             Err(e) => Msg::Failed(e.to_string()),
@@ -1524,11 +1113,11 @@ impl App {
     }
 
     fn go_back(&mut self, ctx: &egui::Context) {
-        if self.container.take().is_some() {
-            self.scroll = 0.0;
+        if self.reader.container.take().is_some() {
+            self.explorer.scroll = 0.0;
             return;
         }
-        while let Some(spot) = self.history.back() {
+        while let Some(spot) = self.explorer.history.back() {
             if self.show_spot(ctx, spot) {
                 return;
             }
@@ -1536,11 +1125,11 @@ impl App {
     }
 
     fn go_forward(&mut self, ctx: &egui::Context) {
-        if self.container.take().is_some() {
-            self.scroll = 0.0;
+        if self.reader.container.take().is_some() {
+            self.explorer.scroll = 0.0;
             return;
         }
-        while let Some(spot) = self.history.forward() {
+        while let Some(spot) = self.explorer.history.forward() {
             if self.show_spot(ctx, spot) {
                 return;
             }
@@ -1549,14 +1138,14 @@ impl App {
 
     fn go_up(&mut self, ctx: &egui::Context) {
         // Sair do contêiner volta para a pasta dele, sem recarregar nada.
-        if self.container.take().is_some() {
-            self.scroll = 0.0;
+        if self.reader.container.take().is_some() {
+            self.explorer.scroll = 0.0;
             return;
         }
-        if self.path.is_empty() {
+        if self.explorer.path.is_empty() {
             return;
         }
-        let parent = match self.path.rsplit_once('/') {
+        let parent = match self.explorer.path.rsplit_once('/') {
             Some((p, _)) => p.to_owned(),
             None => String::new(),
         };
@@ -1567,8 +1156,21 @@ impl App {
         if self.demo {
             return;
         }
-        let current = self.path.clone();
+        let current = self.explorer.path.clone();
         self.go_internal(ctx, current);
+    }
+
+    /// A sessão em uso foi recusada: se o cofre tem uma geração mais nova e viva, adota e recarrega
+    /// em vez de pedir login. Devolve se deu para resgatar.
+    fn adopt_fresher(&mut self, ctx: &egui::Context) -> bool {
+        let Some(saved) = self.session.value.as_ref().and_then(fresher_saved) else {
+            return false;
+        };
+        self.session.value = Some(saved);
+        self.session.note = None;
+        self.session.url = None;
+        self.refresh(ctx);
+        true
     }
 
     fn toggle_favorite(&mut self, path: &str) {
@@ -1592,16 +1194,16 @@ impl App {
         if self.demo {
             return;
         }
-        let q = self.query.trim().to_owned();
+        let q = self.catalog.query.trim().to_owned();
         if q.is_empty() {
             return;
         }
-        self.search_loading = true;
-        self.search_hits.clear();
-        let Some(session) = self.session.clone() else {
-            self.search_hits = self.search_hits_now();
-            self.search = None;
-            self.search_loading = false;
+        self.catalog.search_loading = true;
+        self.catalog.hits.clear();
+        let Some(session) = self.session.value.clone() else {
+            self.catalog.hits = self.catalog.search_hits_now();
+            self.catalog.search = None;
+            self.catalog.search_loading = false;
             return;
         };
         self.spawn(ctx, move || match session_client(session) {
@@ -1612,132 +1214,180 @@ impl App {
 
     fn apply(&mut self, ctx: &egui::Context, msg: Msg) {
         match msg {
-            Msg::Loaded {
-                session,
-                listing,
-                path,
-                avatar,
-                discord_name,
-            } => {
-                self.session = Some(session);
-                self.listing = Some(listing);
-                self.path = path;
-                self.phase = Phase::Ready;
-                self.rx = None;
-                self.login_note = None;
-                self.login_url = None;
-                self.scroll = 0.0;
-                self.selected.clear();
-                if let Some(name) = discord_name {
-                    self.discord_name = Some(name);
-                }
-                if let Some(bytes) = avatar {
-                    if let Some(tex) = decode_avatar(ctx, &bytes) {
-                        self.avatar = Some(tex);
-                    }
-                }
-                if let Some(remote) = self.pending_play.take() {
-                    let title = remote.rsplit('/').next().unwrap_or("Player").to_owned();
-                    self.open_player(ctx, remote, title);
-                }
-                if let Some(path) = self.pending_folder.take() {
-                    self.go(ctx, path);
-                    return;
-                }
-                if let Some(remote) = self.pending_read.take() {
-                    let title = remote.rsplit('/').next().unwrap_or("Mangá").to_owned();
-                    self.open_reader(ctx, remote, title);
-                }
-                if !self.demo && self.catalog.is_none() {
-                    self.load_catalog(ctx);
-                }
-            }
+            Msg::Loaded(loaded) => self.apply_loaded(ctx, loaded),
             Msg::LoggedOut => {
-                self.session = None;
-                self.listing = None;
-                self.login_note = None;
-                self.login_url = None;
+                self.session.value = None;
+                self.explorer.listing = None;
+                self.session.note = None;
+                self.session.url = None;
                 self.phase = Phase::LoggedOut;
                 self.rx = None;
             }
-            // Token recusado: jogar fora a sessão salva e cair no login, em vez de repetir o erro.
-            Msg::SessionExpired(e) => {
-                vault::clear();
-                self.session = None;
-                self.listing = None;
-                self.login_note = Some(e);
-                self.login_url = None;
-                self.phase = Phase::LoggedOut;
-                self.rx = None;
-            }
-            Msg::Failed(e) => {
-                self.login_url = None;
-                if e.contains("HTTP 401") {
-                    vault::clear();
-                    self.session = None;
-                    self.listing = None;
-                    self.phase = Phase::LoggedOut;
-                } else {
-                    self.phase = Phase::Error(e);
-                }
-                self.rx = None;
-            }
-            Msg::Searched(result) => {
-                self.search_loading = false;
-                match result {
-                    // Resultado do servidor: guarda cru; a tela separa exatos e aproximados.
-                    Ok(s) if !s.results.is_empty() => {
-                        self.search = Some(s);
-                        self.search_hits.clear();
-                    }
-                    // Vazio ou fora do ar: o catálogo local cobre a consulta.
-                    _ => {
-                        self.search_hits = self.search_hits_now();
-                        self.search =
-                            Some(SearchResponse { query: self.query.clone(), results: Vec::new() });
-                    }
-                }
-                self.rx = None;
-            }
-            Msg::CatalogProgress(done, total) => self.catalog_progress = Some((done, total)),
+            Msg::SessionExpired(e) => self.apply_session_expired(ctx, e),
+            Msg::Failed(e) => self.apply_failed(ctx, e),
+            // Chega por `session_rx`, tratado em `poll_session`.
+            Msg::Refreshed(_) => {}
+            Msg::Searched(result) => self.apply_searched(result),
+            Msg::CatalogProgress(done, total) => self.catalog.progress = Some((done, total)),
             Msg::CatalogReady(entries) => {
-                self.catalog = Some(entries);
-                self.catalog_progress = None;
-                self.catalog_error = None;
+                self.catalog.entries = Some(entries);
+                self.catalog.progress = None;
+                self.catalog.error = None;
             }
             Msg::CatalogFailed(e) => {
-                self.catalog_progress = None;
-                self.catalog_error = Some(e);
+                self.catalog.progress = None;
+                self.catalog.error = Some(e);
             }
-            Msg::MangaProgress(done, total) => self.mangas_progress = Some((done, total)),
+            Msg::MangaProgress(done, total) => self.catalog.manga_progress = Some((done, total)),
             Msg::MangaReady(entries) => {
-                self.mangas = Some(entries);
-                self.mangas_progress = None;
-                self.mangas_error = None;
+                self.catalog.manga_entries = Some(entries);
+                self.catalog.manga_progress = None;
+                self.catalog.manga_error = None;
             }
             Msg::MangaFailed(e) => {
-                self.mangas_progress = None;
-                self.mangas_error = Some(e);
+                self.catalog.manga_progress = None;
+                self.catalog.manga_error = Some(e);
             }
             Msg::FolderPlan { root, dirs_only, dirs, files } => {
-                self.folder_plan = None;
+                self.downloads.plan = None;
                 self.queue_plan(ctx, &root, dirs_only, dirs, files);
             }
         }
         ctx.request_repaint();
     }
 
+    /// Login concluído: adota a sessão, retoma o que o clique pediu antes dele e, por último, busca o
+    /// catálogo se ainda não tem nenhum.
+    fn apply_loaded(&mut self, ctx: &egui::Context, loaded: Loaded) {
+        let Loaded { session, listing, path, avatar, discord_name } = loaded;
+
+        self.session.value = Some(session);
+        self.explorer.listing = Some(listing);
+        self.explorer.path = path;
+        self.phase = Phase::Ready;
+        self.rx = None;
+        self.session.note = None;
+        self.session.url = None;
+        self.explorer.scroll = 0.0;
+        self.explorer.selected.clear();
+        if let Some(name) = discord_name {
+            self.session.discord_name = Some(name);
+        }
+        if let Some(bytes) = avatar {
+            if let Some(tex) = decode_avatar(ctx, &bytes) {
+                self.session.avatar = Some(tex);
+            }
+        }
+        // Antes de retomar o clique: quem abre o app direto no player (ou cai no login e volta
+        // para ele) precisa do catálogo tanto quanto quem abre a tela, senão a série fica sem capa,
+        // sem nome bonito e sem o botão do site.
+        if !self.demo && self.catalog.entries.is_none() {
+            self.catalog.load_catalog(ctx);
+        }
+        self.resume_pending(ctx);
+    }
+
+    /// O que o clique pediu antes do login: player, pasta, leitor ou capítulo de contêiner. Devolve
+    /// true quando entrou numa pasta, que é o único caso que encerra o tratamento do login.
+    fn resume_pending(&mut self, ctx: &egui::Context) -> bool {
+        if let Some(remote) = self.pending_play.take() {
+            let title = remote.rsplit('/').next().unwrap_or("Player").to_owned();
+            self.open_player(ctx, remote, title);
+        }
+        if let Some(path) = self.pending_folder.take() {
+            self.go(ctx, path);
+            return true;
+        }
+        if let Some(remote) = self.pending_read.take() {
+            let title = remote.rsplit('/').next().unwrap_or("Mangá").to_owned();
+            self.open_reader(ctx, remote, title);
+        }
+        if let Some((container, name)) = self.pending_container.take() {
+            let source = match container.strip_prefix("file:") {
+                Some(path) => ContainerSource::File(std::path::PathBuf::from(path)),
+                None => ContainerSource::Remote(container),
+            };
+            self.reader_open_inner(ctx, source, name);
+        }
+        false
+    }
+
+    /// Token recusado. Antes de jogar a sessão fora, confere o cofre: outra thread ou instância pode
+    /// já ter renovado o token que falhou aqui. O cofre fica como está mesmo quando não dá para
+    /// resgatar: apagar aqui transformava um 403 passageiro (host bloqueando, conta fora do ar) em
+    /// login obrigatório.
+    fn apply_session_expired(&mut self, ctx: &egui::Context, e: String) {
+        self.rx = None;
+        if !self.adopt_fresher(ctx) {
+            self.session.value = None;
+            self.explorer.listing = None;
+            self.session.note = Some(e);
+            self.session.url = None;
+            self.phase = Phase::LoggedOut;
+        }
+    }
+
+    /// Falha de carregamento qualquer. No 401 vale a mesma conferência do token recusado: pode ser
+    /// um token que o cofre já trocou.
+    fn apply_failed(&mut self, ctx: &egui::Context, e: String) {
+        self.session.url = None;
+        self.rx = None;
+        let vencida = e.contains("HTTP 401");
+        if vencida && self.adopt_fresher(ctx) {
+            return;
+        }
+        if vencida {
+            self.session.value = None;
+            self.explorer.listing = None;
+            self.phase = Phase::LoggedOut;
+        } else {
+            self.phase = Phase::Error(e);
+        }
+    }
+
+    /// Resultado da busca: o do servidor manda; vazio ou fora do ar, o catálogo local cobre.
+    fn apply_searched(&mut self, result: Result<SearchResponse, String>) {
+        self.catalog.search_loading = false;
+        match result {
+            // Resultado do servidor: guarda cru; a tela separa exatos e aproximados.
+            Ok(s) if !s.results.is_empty() => {
+                self.catalog.search = Some(s);
+                self.catalog.hits.clear();
+            }
+            // Vazio ou fora do ar: o catálogo local cobre a consulta.
+            _ => {
+                self.catalog.hits = self.catalog.search_hits_now();
+                self.catalog.search =
+                    Some(SearchResponse { query: self.catalog.query.clone(), results: Vec::new() });
+            }
+        }
+        self.rx = None;
+    }
+
+
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_reader(ctx);
+        self.poll_session(ctx);
+        // O proxy avisa quando a nuvem recusa o Cookie. Renovar aqui evita o 401 no player:
+        // a requisição que falhou fica esperando e é repetida com o Cookie novo.
+        let denied = self
+            .player
+            .proxy
+            .as_ref()
+            .map(|p| p.denied.swap(false, std::sync::atomic::Ordering::Relaxed))
+            .unwrap_or(false);
+        if denied {
+            self.session.refresh(ctx);
+        }
         self.update_presence();
         // Erro do mpv (link quebrado, TLS, codec) vira aviso: senão o player fica em 00:00 mudo.
-        if let Some(player) = self.player.as_ref() {
+        if let Some(player) = self.player.mpv.as_ref() {
             let mut guard = player.lock().unwrap();
             guard.poll_logs();
             let err = guard.take_mpv_error();
             drop(guard);
             if let Some(e) = err {
-                self.player_error = Some(e);
+                self.player.error = Some(e);
             }
         }
         let Some(rx) = &self.rx else { return };
@@ -1750,32 +1400,21 @@ impl App {
         }
     }
 
-    fn counts(&self) -> (usize, usize, i64) {
-        match &self.listing {
-            Some(l) => {
-                let folders = l.files.iter().filter(|f| f.is_directory).count();
-                let bytes: i64 = l.files.iter().filter(|f| !f.is_directory).map(|f| f.size.max(0)).sum();
-                (folders, l.files.len() - folders, bytes)
-            }
-            None => (0, 0, 0),
-        }
-    }
-
     /// Volumes que a pasta aberta tem de fato, quando o catálogo de mangá diz que faltam. Fica fora das
-    /// telas de catálogo, da busca e do contêiner de capítulos, onde `self.path` não é a pasta do título.
+    /// telas de catálogo, da busca e do contêiner de capítulos, onde `self.explorer.path` não é a pasta do título.
     /// Conta só [`is_volume`]: pasta guardada em contêiner fica sem selo, porque o número mentiria.
     fn manga_volume_gap(&self) -> Option<(usize, usize)> {
-        if self.catalog_mode || self.mangas_mode || self.search_page || self.container.is_some() {
+        if self.catalog.catalog_mode || self.catalog.mangas_mode || self.catalog.search_page || self.reader.container.is_some() {
             return None;
         }
-        let entries = self.mangas.as_deref()?;
-        let listing = self.listing.as_ref()?;
+        let entries = self.catalog.manga_entries.as_deref()?;
+        let listing = self.explorer.listing.as_ref()?;
         let chapters = listing.files.iter().filter(|f| !f.is_directory && is_volume(&f.name)).count();
-        manga::volume_gap(entries, &self.path, chapters)
+        manga::volume_gap(entries, &self.explorer.path, chapters)
     }
 
     fn show_connect_modal(&self) -> bool {
-        self.listing.is_none() && !matches!(self.phase, Phase::Ready)
+        self.explorer.listing.is_none() && !matches!(self.phase, Phase::Ready)
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui) {
@@ -1787,10 +1426,30 @@ impl App {
             painter.rect_filled(full, CornerRadius::ZERO, BACKGROUND());
         }
 
-        // Leitor de mangá: teclado. Setas/PageUp/PageDown respeitam o modo de leitura; espaço
-        // avança, Home/End vão às pontas, F alterna o encaixe, +/- o zoom e 0 volta a 100%.
-        if self.reader.is_some() {
-            let mode = ReaderMode::of(&self.settings);
+        self.reader_keys(ui);
+
+        // Player aberto também é overlay: sem isto, clicar fora do card navega por acidente.
+        let has_overlay = self.overlay_open();
+        let (browser_rect, transfer_rect) = layout_rects(full);
+
+        ui.add_enabled_ui(!has_overlay, |ui| {
+            self.browser_panel(ui, &painter, browser_rect);
+            self.transfer_panel(ui, &painter, transfer_rect);
+        });
+
+        if !has_overlay {
+            self.notices(ui, &painter, browser_rect);
+        }
+
+        self.overlays(ui, &painter, full);
+        self.player_toast(ui, &painter, full);
+    }
+
+    /// Leitor de mangá: teclado. Setas/PageUp/PageDown respeitam o modo de leitura; espaço avança,
+    /// Home/End vão às pontas, F alterna o encaixe, +/- o zoom e 0 volta a 100%.
+    fn reader_keys(&mut self, ui: &mut egui::Ui) {
+        if self.reader.current.is_some() {
+            let mode = ReaderMode::of(&self.settings.current);
             let (esc, zoom_in, zoom_out, reset, fit, nav) = ui.input(|i| {
                 let nav = [
                     egui::Key::ArrowLeft,
@@ -1817,11 +1476,12 @@ impl App {
             });
             let (index, last) = self
                 .reader
+                .current
                 .as_ref()
                 .map(|r| (r.index, r.pages.len().saturating_sub(1)))
                 .unwrap_or((0, 0));
             if esc {
-                self.close_reader();
+                self.reader.close();
             } else {
                 match nav {
                     Some(nav) if mode.is_webtoon() => self.reader_scroll_nav(nav),
@@ -1846,64 +1506,37 @@ impl App {
                 }
             }
         }
-
-        // Player aberto também é overlay: sem isto, clicar fora do card navega por acidente.
-        let player_open = self.player.is_some() && !self.player_hidden;
-        let has_overlay = self.show_connect_modal()
-            || self.modal.is_some()
-            || self.folder_confirm.is_some()
-            || self.pl_delete.is_some()
-            || player_open
-            || self.reader.is_some();
-
-        let (browser_rect, transfer_rect) = if full.width() < 960.0 {
-            let transfer_h = 200.0_f32.min((full.height() - 48.0) * 0.35).max(140.0);
-            let b = Rect::from_min_max(
-                pos2(full.left() + 16.0, full.top() + 16.0),
-                pos2(full.right() - 16.0, (full.bottom() - 16.0 - transfer_h - 16.0).max(full.top() + 200.0)),
-            );
-            let t = Rect::from_min_max(
-                pos2(full.left() + 16.0, b.bottom() + 16.0),
-                pos2(full.right() - 16.0, full.bottom() - 16.0),
-            );
-            (b, t)
-        } else {
-            let transfer_w = if full.width() >= 1120.0 {
-                TRANSFER_PANEL_WIDTH
-            } else {
-                280.0
-            };
-            let b = Rect::from_min_max(
-                pos2(full.left() + 16.0, full.top() + 16.0),
-                pos2(full.right() - 16.0 - transfer_w - 16.0, full.bottom() - 16.0),
-            );
-            let t = Rect::from_min_max(
-                pos2(b.right() + 16.0, full.top() + 16.0),
-                pos2(full.right() - 16.0, full.bottom() - 16.0),
-            );
-            (b, t)
-        };
-
-        ui.add_enabled_ui(!has_overlay, |ui| {
-            self.browser_panel(ui, &painter, browser_rect);
-            self.transfer_panel(ui, &painter, transfer_rect);
-        });
-
-        if !has_overlay {
-            self.notices(ui, &painter, browser_rect);
         }
 
+        /// Tem alguma coisa por cima do explorador? Com overlay aberto, o que está embaixo não recebe
+        /// clique nem tecla.
+        fn overlay_open(&self) -> bool {
+            let player_open = self.player.mpv.is_some() && !self.player.hidden;
+            self.show_connect_modal()
+                || self.settings.modal.is_some()
+                || self.downloads.confirm.is_some()
+                || self.pl_delete.is_some()
+                || player_open
+                || self.reader.current.is_some()
+    }
+
+    /// Overlays, na ordem em que empilham: conexão, outro modal, player, leitor, confirmação e o
+    /// menu de botão direito por cima de tudo.
+    fn overlays(&mut self, ui: &mut egui::Ui, painter: &egui::Painter, full: Rect) {
         if self.show_connect_modal() {
-            self.connect_modal(ui, &painter, full);
-        } else if let Some(modal) = self.modal {
-            self.other_modal(ui, &painter, full, modal);
+            self.connect_modal(ui, painter, full);
+        } else if let Some(modal) = self.settings.modal {
+            self.other_modal(ui, painter, full, modal);
         }
-        self.player_overlay(ui, &painter, full);
-        self.reader_overlay(ui, &painter, full);
-        self.pending_confirm(ui, &painter, full);
-        self.ctx_menu_ui(ui, &painter, full);
+        self.player_overlay(ui, painter, full);
+        self.reader_overlay(ui, painter, full);
+        self.pending_confirm(ui, painter, full);
+        self.ctx_menu_ui(ui, painter, full);
+    }
 
-        if let Some(err) = self.player_error.clone() {
+    /// Recado de erro do player, no pé da janela: um clique dispensa.
+    fn player_toast(&mut self, ui: &mut egui::Ui, painter: &egui::Painter, full: Rect) {
+        if let Some(err) = self.player.error.clone() {
             let r = Rect::from_center_size(
                 pos2(full.center().x, full.bottom() - 30.0),
                 vec2((full.width() - 80.0).min(760.0), 40.0),
@@ -1911,7 +1544,7 @@ impl App {
             draw_panel(&painter, r, RADIUS_TABLE);
             text(&painter, pos2(r.left() + 14.0, r.center().y - 9.0), &truncate(&err, 96), font(12.0, 400), DESTRUCTIVE());
             if ui.interact(r, ui.scope_id().with("player-toast"), Sense::click()).clicked() {
-                self.player_error = None;
+                self.player.error = None;
             }
         }
     }
@@ -1920,13 +1553,13 @@ impl App {
     /// do acervo, que volta a cada período configurado.
     fn notices(&mut self, ui: &mut egui::Ui, p: &egui::Painter, panel: Rect) {
         let mut top = notice_top(panel);
-        if !self.settings.star_notice_hidden {
+        if !self.settings.current.star_notice_hidden {
             self.star_notice(ui, p, notice_rect(panel, top, STAR_NOTICE_H));
             top += STAR_NOTICE_H + NOTICE_GAP;
         }
         let due = acervo_notice_due(
-            self.settings.acervo_notice_last,
-            &self.settings.acervo_notice_period,
+            self.settings.current.acervo_notice_last,
+            &self.settings.current.acervo_notice_period,
             cache::now(),
         );
         if due {
@@ -1950,31 +1583,37 @@ impl App {
         let closed = notice_button(
             ui,
             p,
-            close,
-            ui.scope_id().with("star-notice-close"),
+            ButtonSpec {
+                rect: close,
+                id: ui.scope_id().with("star-notice-close"),
+                enabled: true,
+                tooltip: "Fechar, já dei uma estrela",
+            },
             Icon::Heart,
             "Já dei",
             false,
-            "Fechar, já dei uma estrela",
         )
         .clicked();
         let starred = notice_button(
             ui,
             p,
-            star,
-            ui.scope_id().with("star-notice-star"),
+            ButtonSpec {
+                rect: star,
+                id: ui.scope_id().with("star-notice-star"),
+                enabled: true,
+                tooltip: "Abrir o repositório no GitHub",
+            },
             Icon::Star,
             "Dar estrela",
             true,
-            "Abrir o repositório no GitHub",
         )
         .clicked();
         if starred && let Err(e) = auth::open_url(STAR_NOTICE_URL) {
-            self.player_error = Some(format!("abrir o GitHub: {e}"));
+            self.player.error = Some(format!("abrir o GitHub: {e}"));
         }
         if closed || starred {
-            self.settings.star_notice_hidden = true;
-            let _ = settings::save(&self.settings);
+            self.settings.current.star_notice_hidden = true;
+            let _ = settings::save(&self.settings.current);
         }
     }
 
@@ -1995,1001 +1634,24 @@ impl App {
         let open = notice_button(
             ui,
             p,
-            acervo_notice_button(card),
-            ui.scope_id().with("acervo-notice-open"),
+            ButtonSpec {
+                rect: acervo_notice_button(card),
+                id: ui.scope_id().with("acervo-notice-open"),
+                enabled: true,
+                tooltip: "Abrir o acervo no navegador",
+            },
             Icon::Cloud,
             "Abrir o acervo",
             true,
-            "Abrir o acervo no navegador",
         )
         .clicked();
         if open {
             if let Err(e) = auth::open_url(config::site_url()) {
-                self.player_error = Some(format!("abrir o acervo: {e}"));
+                self.player.error = Some(format!("abrir o acervo: {e}"));
             }
-            self.settings.acervo_notice_last = cache::now();
-            let _ = settings::save(&self.settings);
+            self.settings.current.acervo_notice_last = cache::now();
+            let _ = settings::save(&self.settings.current);
         }
-    }
-
-    fn browser_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        draw_panel(p, rect, RADIUS_CARD);
-
-        // Reserve a borda antes de pintar os fundos e registrar os cliques dos filhos.
-        let rect = rect.shrink(if theme::is_twice() { 2.0 } else { 1.0 });
-        let header_h = if rect.width() < 910.0 { 100.0 } else { 60.0 };
-        let stacked = self.active_playlist.is_none()
-            && rect.width() < if self.selected.is_empty() { 820.0 } else { 1080.0 };
-        let footer_h = if stacked { 84.0 } else { 44.0 };
-        let header_rect = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
-        let footer_rect = Rect::from_min_size(pos2(rect.left(), rect.bottom() - footer_h), vec2(rect.width(), footer_h));
-        let body_rect = Rect::from_min_max(
-            pos2(rect.left(), header_rect.bottom()),
-            pos2(rect.right(), footer_rect.top()),
-        );
-
-        let search_anchor = self.browser_header(ui, p, header_rect);
-
-        let show_sidebar = body_rect.width() >= 680.0;
-        let explorer_rect = if show_sidebar {
-            let sidebar_rect = Rect::from_min_size(body_rect.min, vec2(SIDEBAR_WIDTH, body_rect.height()));
-            self.sidebar(ui, p, sidebar_rect);
-            p.vline(
-                sidebar_rect.right(),
-                body_rect.top()..=body_rect.bottom(),
-                Stroke::new(1.0, BORDER_HALF()),
-            );
-            Rect::from_min_max(pos2(sidebar_rect.right() + 1.0, body_rect.top()), body_rect.max)
-        } else {
-            body_rect
-        };
-
-        if theme::is_twice() {
-            paint_twice_background(p, explorer_rect);
-        }
-        self.explorer_content(ui, p, explorer_rect);
-        self.explorer_footer(ui, p, footer_rect);
-
-        // Popover de sugestões de busca por cima do conteúdo do explorador.
-        if let Some(anchor) = search_anchor {
-            self.search_popover(ui, p, anchor);
-        }
-        self.profile_menu_ui(ui, p);
-        self.playlist_picker_ui(ui, p);
-    }
-
-    /// Menu da conta (Configurações, Sobre, Sair), no estilo do legado.
-    fn profile_menu_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter) {
-        let Some(anchor) = self.profile_anchor else { return };
-        if !self.profile_menu {
-            return;
-        }
-        let items = [
-            (Icon::Settings, "Configurações", false),
-            (Icon::Info, "Sobre", false),
-            (Icon::ArrowLeft, "Logout", true),
-        ];
-        let w = 210.0;
-        let row_h = 42.0;
-        let sep = 1.0;
-        let h = 8.0 + row_h * 2.0 + sep + row_h + 8.0;
-        let x = (anchor.right() - w).max(12.0);
-        let panel = Rect::from_min_size(pos2(x, anchor.bottom() + 6.0), vec2(w, h));
-
-        let pointer = ui.input(|i| i.pointer.interact_pos());
-        let clicked_any = ui.input(|i| i.pointer.any_click());
-        if clicked_any
-            && pointer
-                .map(|pos| !panel.contains(pos) && !anchor.contains(pos))
-                .unwrap_or(false)
-        {
-            self.profile_menu = false;
-            return;
-        }
-
-        p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
-        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
-
-        let mut action = None;
-        for (i, (icon, label, danger)) in items.iter().enumerate() {
-            let y = panel.top() + 8.0
-                + match i {
-                    0 => 0.0,
-                    1 => row_h,
-                    _ => row_h * 2.0 + sep,
-                };
-            let row = Rect::from_min_size(pos2(panel.left() + 6.0, y), vec2(w - 12.0, row_h));
-            let resp = ui.interact(row, ui.scope_id().with(("profile-row", i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
-            }
-            let color = if *danger {
-                if resp.hovered() { DESTRUCTIVE() } else { PRIMARY() }
-            } else if *label == "Sobre" && self.modal == Some(Modal::About) {
-                PRIMARY()
-            } else {
-                FOREGROUND()
-            };
-            icons::draw(
-                p,
-                Rect::from_center_size(pos2(row.left() + 20.0, row.center().y), vec2(16.0, 16.0)),
-                *icon,
-                color,
-                2.0,
-            );
-            text(p, pos2(row.left() + 40.0, row.center().y - 9.0), label, font(14.0, 500), color);
-            if resp.clicked() {
-                action = Some(i);
-            }
-            if i == 1 {
-                p.hline(
-                    panel.left() + 12.0..=panel.right() - 12.0,
-                    panel.top() + 8.0 + row_h * 2.0 + sep / 2.0,
-                    Stroke::new(1.0, BORDER_HALF()),
-                );
-            }
-        }
-
-        match action {
-            Some(0) => {
-                self.settings_backup = Some(self.settings.clone());
-                self.settings_error = None;
-                self.modal = Some(Modal::Settings);
-            }
-            Some(1) => self.modal = Some(Modal::About),
-            Some(2) => self.logout(),
-            _ => {}
-        }
-        if action.is_some() {
-            self.profile_menu = false;
-        }
-    }
-
-    fn browser_header(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> Option<Rect> {
-        p.hline(rect.left()..=rect.right(), rect.bottom(), Stroke::new(1.0, BORDER_HALF()));
-
-        let neon = is_twice_dark();
-        let stacked = rect.height() > 60.0;
-        let cy = rect.top() + 30.0;
-        let mut x = rect.left() + 16.0;
-
-        // Marca AniGUI (ou twice stans + tag galeria no tema TWICE).
-        if theme::is_twice() {
-            if self.twice_logo.is_none() {
-                if let Ok(img) = image::load_from_memory(include_bytes!("../assets/twice.png")) {
-                    let rgba = img.to_rgba8();
-                    let size = [rgba.width() as usize, rgba.height() as usize];
-                    let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                    self.twice_logo = Some(ui.ctx().load_texture("twice-logo", color, egui::TextureOptions::LINEAR));
-                }
-            }
-            if let Some(tex) = &self.twice_logo {
-                let logo_r = Rect::from_min_size(pos2(x, cy - 15.0), vec2(34.0, 30.0));
-                p.image(tex.id(), logo_r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), WHITE());
-                x += 34.0 + 8.0;
-            }
-            x += text(p, pos2(x, cy - 11.0), "anigui", font(20.0, if neon { 800 } else { 700 }), FOREGROUND());
-            x += 8.0;
-            let tag_w = text_width_p(p, "galeria", font(11.0, 700)) + 16.0;
-            let tag_r = Rect::from_min_size(pos2(x, cy - 10.0), vec2(tag_w, 20.0));
-            if neon {
-                twice_glow(p, tag_r.shrink(1.0), CornerRadius::same(10), APRICOT, 16);
-            }
-            p.rect_filled(tag_r, CornerRadius::same(10), Color32::from_rgb(0xfc, 0xc8, 0x9b));
-            p.rect_stroke(tag_r, CornerRadius::same(10), Stroke::new(1.5, BORDER()), StrokeKind::Inside);
-            text(p, pos2(tag_r.left() + 8.0, tag_r.center().y - 6.5), "galeria", font(11.0, 700), INK);
-            x += tag_w + 12.0;
-        } else {
-            let logo = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
-            gradient_rect(p, logo, 10, PRIMARY(), PRIMARY_70());
-            icons::draw(p, Rect::from_center_size(logo.center(), vec2(18.0, 18.0)), Icon::Cloud, WHITE(), 2.0);
-            x += 32.0 + 10.0;
-            x += text(p, pos2(x, cy - 10.0), "Ani", font(18.0, 700), FOREGROUND());
-            x += text(p, pos2(x, cy - 10.0), "GUI", font(18.0, 700), PRIMARY());
-            x += 14.0;
-        }
-
-        let header_y = cy;
-        let cy = if stacked {
-            x = rect.left() + 12.0;
-            rect.bottom() - 24.0
-        } else {
-            p.vline(x, (cy - 12.0)..=(cy + 12.0), Stroke::new(1.0, BORDER_HALF()));
-            x += 12.0;
-            cy
-        };
-
-        // Controles de navegação (Voltar, Avançar, Subir, Atualizar).
-        // O histórico guarda a tela inteira (pasta, playlist, catálogo, busca).
-        let can_back = self.history.can_back();
-        let can_fwd = self.history.can_forward();
-        let can_up = !self.path.is_empty();
-
-        let back_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
-        if icon_button(ui, p, back_r, ui.scope_id().with("nav-back"), Icon::ArrowLeft, FOREGROUND(), can_back, "Voltar").clicked() {
-            self.go_back(ui.ctx());
-        }
-        x += 36.0;
-
-        let fwd_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
-        if icon_button(ui, p, fwd_r, ui.scope_id().with("nav-fwd"), Icon::ArrowRight, FOREGROUND(), can_fwd, "Avançar").clicked() {
-            self.go_forward(ui.ctx());
-        }
-        x += 36.0;
-
-        let up_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
-        if icon_button(ui, p, up_r, ui.scope_id().with("nav-up"), Icon::ArrowUp, FOREGROUND(), can_up, "Subir um nível").clicked() {
-            self.go_up(ui.ctx());
-        }
-        x += 36.0;
-
-        let ref_r = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
-        if icon_button(ui, p, ref_r, ui.scope_id().with("nav-refresh"), Icon::RefreshCw, FOREGROUND(), !self.demo && self.session.is_some(), "Atualizar").clicked() {
-            self.refresh(ui.ctx());
-        }
-        x += 44.0;
-
-        let nav_y = cy;
-        let cy = header_y;
-        // Controles da direita: utilitários, view toggle e busca compacta.
-        let mut rx = rect.right() - 16.0;
-
-        let profile_name = self
-            .discord_name
-            .clone()
-            .or_else(|| self.session.as_ref().map(display_name));
-        let avatar_tex = self.avatar.as_ref().map(|t| t.id());
-        if let Some(name) = profile_name {
-            let short = truncate_w(p, &name, font(12.0, 500), 110.0);
-            let nw = text_width_p(p, &short, font(12.0, 500)).min(110.0);
-            let pill_w = 44.0 + nw;
-            rx -= pill_w;
-            let pill = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(pill_w, 32.0));
-            let resp = ui
-                .interact(pill, ui.scope_id().with("profile"), Sense::click())
-                .on_hover_text("Conta: configurações, sobre e sair");
-            p.rect_filled(pill, CornerRadius::same(16), SURFACE_ELEVATED());
-            if resp.hovered() || self.profile_menu {
-                p.rect_stroke(pill, CornerRadius::same(16), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
-            }
-            draw_focus_ring(p, pill, 16, resp.has_focus());
-            let av = Rect::from_center_size(pos2(pill.left() + 16.0, cy), vec2(24.0, 24.0));
-            if let Some(id) = avatar_tex {
-                p.image(id, av, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), WHITE());
-            } else {
-                p.circle_filled(av.center(), 12.0, SECONDARY_HALF());
-                let initial = short.chars().next().unwrap_or('?').to_uppercase().to_string();
-                let iw = text_width_p(p, &initial, font(12.0, 600));
-                text(p, pos2(av.center().x - iw / 2.0, av.center().y - 8.0), &initial, font(12.0, 600), FOREGROUND());
-            }
-            text(p, pos2(pill.left() + 32.0, cy - 8.0), &short, font(12.0, 500), FOREGROUND());
-            if resp.clicked() {
-                self.profile_menu = !self.profile_menu;
-            }
-            self.profile_anchor = Some(pill);
-            rx -= 4.0;
-        } else {
-            self.profile_anchor = None;
-            self.profile_menu = false;
-        }
-
-        rx -= 12.0;
-
-        // Em playlist o header esconde visão e catálogo: não são ações da playlist.
-        if self.active_playlist.is_none() {
-            // Mangás: catálogo de mangá, servido pela API própria.
-            rx -= 84.0;
-            let mag_btn = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(80.0, 32.0));
-            let mag_resp = ui
-                .interact(mag_btn, ui.scope_id().with("btn-mangas"), Sense::click())
-                .on_hover_text("Catálogo de mangá");
-            if self.mangas_mode {
-                p.rect_filled(mag_btn, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-                p.rect_stroke(mag_btn, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
-            } else if mag_resp.hovered() {
-                p.rect_filled(mag_btn, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-            }
-            draw_focus_ring(p, mag_btn, RADIUS_CONTROL, mag_resp.has_focus());
-            let mlabel = "Mangás";
-            let mw = text_width_p(p, mlabel, font(12.0, 600));
-            text(
-                p,
-                pos2(mag_btn.center().x - mw / 2.0, cy - 8.0),
-                mlabel,
-                font(12.0, 600),
-                if self.mangas_mode { PRIMARY() } else { FOREGROUND() },
-            );
-            if mag_resp.clicked() {
-                self.toggle_mangas(ui.ctx());
-            }
-            rx -= 8.0;
-
-            // Catálogo: troca a navegação por pastas pela visão de catálogo.
-            rx -= 96.0;
-            let cat_btn = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(92.0, 32.0));
-            let cat_resp = ui
-                .interact(cat_btn, ui.scope_id().with("btn-catalog"), Sense::click())
-                .on_hover_text("Modo catálogo");
-            if self.catalog_mode {
-                p.rect_filled(cat_btn, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-                p.rect_stroke(cat_btn, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
-            } else if cat_resp.hovered() {
-                p.rect_filled(cat_btn, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-            }
-            draw_focus_ring(p, cat_btn, RADIUS_CONTROL, cat_resp.has_focus());
-            let clabel = "Catálogo";
-            let cw = text_width_p(p, clabel, font(12.0, 600));
-            text(
-                p,
-                pos2(cat_btn.center().x - cw / 2.0, cy - 8.0),
-                clabel,
-                font(12.0, 600),
-                if self.catalog_mode { PRIMARY() } else { FOREGROUND() },
-            );
-            if cat_resp.clicked() {
-                self.toggle_catalog(ui.ctx());
-            }
-            rx -= 12.0;
-
-            // Toggle grade / lista (32x32 dentro de container 76x40).
-            rx -= 76.0;
-            let toggle_box = Rect::from_min_size(pos2(rx, cy - 20.0), vec2(76.0, 40.0));
-            let twice = theme::is_twice();
-            let box_rad = if twice { 20 } else { RADIUS_CONTROL };
-            let btn_rad = if twice { 16 } else { RADIUS_CONTROL };
-            p.rect_filled(toggle_box, CornerRadius::same(box_rad), if twice { SURFACE() } else { SURFACE_ELEVATED() });
-            if twice {
-                p.rect_stroke(toggle_box, CornerRadius::same(box_rad), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
-            }
-            let grid_btn = Rect::from_min_size(toggle_box.min + vec2(4.0, 4.0), vec2(32.0, 32.0));
-            let list_btn = grid_btn.translate(vec2(36.0, 0.0));
-            let locked = self.catalog_mode || self.mangas_mode;
-            let grid_resp = ui
-                .interact(grid_btn, ui.scope_id().with("view-grid"), Sense::click())
-                .on_hover_text(if locked { "Grade travada no modo catálogo" } else { "Modo Grade" });
-            let list_resp = ui
-                .interact(list_btn, ui.scope_id().with("view-list"), Sense::click())
-                .on_hover_text(if locked { "Lista indisponível no modo catálogo" } else { "Modo Lista" });
-            if !locked && grid_resp.clicked() {
-                self.view = View::Grid;
-            }
-            if !locked && list_resp.clicked() {
-                self.view = View::List;
-            }
-            let shown_view = if locked { View::Grid } else { self.view };
-            for (btn_rect, active, icon, resp) in [
-                (grid_btn, shown_view == View::Grid, Icon::Grid, &grid_resp),
-                (list_btn, shown_view == View::List, Icon::List, &list_resp),
-            ] {
-                if active {
-                    if neon {
-                        twice_glow(p, btn_rect.shrink(1.0), CornerRadius::same(btn_rad), PRIMARY(), 18);
-                    }
-                    p.rect_filled(btn_rect, CornerRadius::same(btn_rad), PRIMARY());
-                } else if resp.hovered() {
-                    p.rect_filled(btn_rect, CornerRadius::same(btn_rad), SECONDARY_HALF());
-                }
-                draw_focus_ring(p, btn_rect, btn_rad, resp.has_focus());
-                icons::draw(
-                    p,
-                    Rect::from_center_size(btn_rect.center(), vec2(16.0, 16.0)),
-                    icon,
-                    if active { WHITE() } else if twice { MUTED() } else { FOREGROUND() },
-                    2.0,
-                );
-            }
-            rx -= 12.0;
-        }
-
-        let cy = nav_y;
-        if stacked {
-            rx = rect.right() - 16.0;
-        }
-        // Busca compacta.
-        let search_w = (rx - x - 140.0).clamp(150.0, 250.0);
-        rx -= search_w;
-        let search_rect = Rect::from_min_size(pos2(rx, cy - 18.0), vec2(search_w, 36.0));
-        let twice_s = theme::is_twice();
-        let s_rad = if twice_s { 18 } else { RADIUS_CONTROL };
-        if neon {
-            twice_glow(p, search_rect.shrink(4.0), CornerRadius::same(s_rad), PRIMARY(), 32);
-        }
-        if twice_s {
-            p.rect_filled(search_rect.translate(vec2(3.0, 3.0)), CornerRadius::same(s_rad), SHADOW());
-        }
-        p.rect_filled(search_rect, CornerRadius::same(s_rad), if twice_s { SURFACE() } else { SECONDARY_HALF() });
-        p.rect_stroke(search_rect, CornerRadius::same(s_rad), Stroke::new(if twice_s { 2.0 } else { 1.0 }, if twice_s { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
-        icons::draw(
-            p,
-            Rect::from_min_size(pos2(search_rect.left() + 10.0, search_rect.center().y - 8.0), vec2(16.0, 16.0)),
-            Icon::Search,
-            MUTED(),
-            2.0,
-        );
-        let clear_space = if self.query.is_empty() { 8.0 } else { 32.0 };
-        let edit_rect = Rect::from_min_size(
-            pos2(search_rect.left() + 32.0, search_rect.top() + 7.0),
-            vec2((search_rect.width() - 32.0 - clear_space).max(40.0), 22.0),
-        );
-        let edit_resp = ui.put(
-            edit_rect,
-            egui::TextEdit::singleline(&mut self.query)
-                .hint_text("Buscar pastas…")
-                .frame(egui::Frame::NONE)
-                .font(font(14.0, 400))
-                .text_color(FOREGROUND())
-                .align(egui::Align2::LEFT_CENTER),
-        );
-        if edit_resp.has_focus() {
-            p.rect_stroke(search_rect, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY()), StrokeKind::Inside);
-        }
-        if edit_resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.mangas_mode {
-            self.open_search_page(ui.ctx());
-        }
-        if edit_resp.changed() {
-            let now = ui.input(|i| i.time);
-            self.search_at = now + 0.35;
-            if self.query.trim().is_empty() {
-                self.search = None;
-                self.last_query.clear();
-            }
-        }
-        if !self.query.is_empty() {
-            let clear_r = Rect::from_min_size(pos2(search_rect.right() - 30.0, cy - 15.0), vec2(28.0, 30.0));
-            let clr = ui.interact(clear_r, ui.scope_id().with("search-clear"), Sense::click()).on_hover_text("Limpar busca");
-            icons::draw(
-                p,
-                Rect::from_center_size(clear_r.center(), vec2(14.0, 14.0)),
-                Icon::X,
-                if clr.hovered() { FOREGROUND() } else { MUTED() },
-                2.0,
-            );
-            if clr.clicked() {
-                self.query.clear();
-                self.last_query.clear();
-                self.search = None;
-                self.search_hits.clear();
-                self.search_page = false;
-            }
-        }
-
-        // Caminho atual / Breadcrumb no espaço restante entre nav e busca.
-        let crumb_max_x = search_rect.left() - 12.0;
-        if crumb_max_x > x + 40.0 {
-            let crumb_clip = p.with_clip_rect(p.clip_rect().intersect(Rect::from_min_max(
-                pos2(x, rect.top()),
-                pos2(crumb_max_x, rect.bottom()),
-            )));
-            let cp = &crumb_clip;
-            let in_playlist = self.active_playlist.is_some();
-            let root_label = if in_playlist { "Playlists" } else { "Acervo" };
-            let root_w = text_width_p(cp, root_label, font(14.0, 500));
-            let root_hit = Rect::from_min_size(pos2(x, cy - 16.0), vec2(root_w + 12.0, 32.0));
-            let root_resp = ui.interact(root_hit.intersect(cp.clip_rect()), ui.scope_id().with("crumb-root"), Sense::click());
-            let root_color = if !in_playlist && self.path.is_empty() {
-                FOREGROUND()
-            } else if root_resp.hovered() {
-                PRIMARY()
-            } else {
-                MUTED()
-            };
-            text(cp, pos2(x + 6.0, cy - 9.0), root_label, font(14.0, 500), root_color);
-            draw_focus_ring(cp, root_hit, RADIUS_CONTROL, root_resp.has_focus());
-            if root_resp.clicked() && (in_playlist || !self.path.is_empty()) {
-                self.active_playlist = None;
-                self.go(ui.ctx(), String::new());
-            }
-            let mut cx = root_hit.right() + 2.0;
-            if in_playlist {
-                let name = self
-                    .active_playlist
-                    .and_then(|id| self.playlists.get(id))
-                    .map(|p| p.name.clone())
-                    .unwrap_or_default();
-                text(cp, pos2(cx, cy - 9.0), "/", font(14.0, 400), BORDER());
-                cx += text_width_p(cp, "/", font(14.0, 400)) + 6.0;
-                text(cp, pos2(cx, cy - 9.0), &truncate(&name, 28), font(14.0, 500), FOREGROUND());
-            }
-            let mut acc = String::new();
-            let mut navigate = None;
-            for seg in self.path.split('/').filter(|s| !s.is_empty()).filter(|_| !in_playlist) {
-                if !acc.is_empty() {
-                    acc.push('/');
-                }
-                acc.push_str(seg);
-                if cx + 20.0 > crumb_max_x {
-                    break;
-                }
-                let sep_w = text(cp, pos2(cx, cy - 9.0), "/", font(14.0, 400), BORDER());
-                cx += sep_w + 6.0;
-                let tw = text_width_p(cp, seg, font(14.0, 500));
-                let hit = Rect::from_min_size(pos2(cx, cy - 16.0), vec2(tw + 8.0, 32.0));
-                // O texto é recortado no crumb_max_x, mas o retângulo de clique não: sem este
-                // intersect o último segmento come o clique da caixa de busca ao lado.
-                let hit = hit.intersect(cp.clip_rect());
-                let resp = ui.interact(hit, ui.scope_id().with(("hdr-crumb", acc.clone())), Sense::click());
-                let is_last = acc == self.path;
-                let col = if is_last {
-                    FOREGROUND()
-                } else if resp.hovered() {
-                    PRIMARY()
-                } else {
-                    MUTED()
-                };
-                text(cp, pos2(cx + 4.0, cy - 9.0), seg, font(14.0, 500), col);
-                draw_focus_ring(cp, hit, RADIUS_CONTROL, resp.has_focus());
-                if resp.clicked() && !is_last {
-                    navigate = Some(acc.clone());
-                }
-                cx += tw + 10.0;
-            }
-            if let Some(target) = navigate {
-                self.go(ui.ctx(), target);
-            }
-        }
-
-        Some(search_rect)
-    }
-
-    fn search_popover(&mut self, ui: &mut egui::Ui, p: &egui::Painter, anchor: Rect) {
-        if self.query.trim().is_empty() || self.search_page {
-            return;
-        }
-        // Servidor primeiro (o nome da pasta é o que existe); o catálogo local só no fallback.
-        let rows: Vec<(String, String, String)> = if !self.search_hits.is_empty() {
-            self.search_hits
-                .iter()
-                .take(6)
-                .map(|e| (e.name.clone(), e.folder(), "catálogo".to_owned()))
-                .collect()
-        } else if let Some(results) = &self.search {
-            let (matched, others) = split_hits(&results.results, self.query.trim());
-            matched
-                .iter()
-                .chain(others.iter())
-                .take(6)
-                .map(|r| (r.name.clone(), r.path.clone(), r.kind.clone()))
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        let pw = anchor.width().max(320.0);
-        let px = (anchor.right() - pw).max(16.0);
-        let py = anchor.bottom() + 6.0;
-
-        if rows.is_empty() {
-            // Sem resultado e sem busca em andamento: ainda no debounce, não abre painel.
-            if !self.search_loading && self.search.is_none() {
-                return;
-            }
-            let panel = Rect::from_min_size(pos2(px, py), vec2(pw, 48.0));
-            p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-            p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
-            let msg = if self.search_loading {
-                "Buscando…"
-            } else {
-                "Nenhum resultado. Enter abre a busca completa."
-            };
-            text(p, pos2(panel.left() + 14.0, panel.center().y - 9.0), msg, font(13.0, 400), MUTED());
-            return;
-        }
-
-        let panel = Rect::from_min_size(pos2(px, py), vec2(pw, 16.0 + rows.len() as f32 * 44.0));
-        p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
-        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
-        let mut navigate = None;
-        for (i, (name, path, kind)) in rows.iter().enumerate() {
-            let row = Rect::from_min_size(
-                pos2(panel.left() + 8.0, panel.top() + 8.0 + i as f32 * 44.0),
-                vec2(panel.width() - 16.0, 40.0),
-            );
-            let resp = ui.interact(row, ui.scope_id().with(("sr", i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
-            }
-            text(p, pos2(row.left() + 10.0, row.top() + 4.0), &truncate(name, 34), font(13.0, 500), FOREGROUND());
-            text(p, pos2(row.left() + 10.0, row.top() + 21.0), &truncate(path, 38), font(11.0, 400), MUTED());
-            let kw = text_width_p(p, kind, font(11.0, 500));
-            text(p, pos2(row.right() - kw - 10.0, row.top() + 12.0), kind, font(11.0, 500), MUTED());
-            if resp.clicked() {
-                navigate = Some(path.clone());
-            }
-        }
-        if let Some(target) = navigate {
-            self.go(ui.ctx(), target);
-        }
-    }
-
-    fn sidebar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let fav_header_h = 38.0;
-        let fav_list_h = if self.favorites_open {
-            if self.favorites.is_empty() {
-                40.0
-            } else {
-                (self.favorites.len() as f32) * 34.0 + 8.0
-            }
-        } else {
-            0.0
-        };
-        let fav_total_h = fav_header_h + fav_list_h;
-        let pl_header_h = 38.0;
-        let pl_list_h = if self.playlists.playlists.is_empty() {
-            40.0
-        } else {
-            (self.playlists.playlists.len() as f32) * 34.0 + 8.0
-        };
-        let pl_total_h = pl_header_h + pl_list_h;
-        // Árvore provisória: o núcleo ainda não mantém árvore recursiva em cache,
-        // então montamos os nós com os segmentos do caminho atual + pastas da listagem corrente.
-        let mut nodes: Vec<(usize, String, String, bool)> = Vec::new();
-        nodes.push((0, "Acervo".to_owned(), String::new(), self.path.is_empty()));
-
-        let mut acc = String::new();
-        let mut depth = 1usize;
-        for seg in self.path.split('/').filter(|s| !s.is_empty()) {
-            if !acc.is_empty() {
-                acc.push('/');
-            }
-            acc.push_str(seg);
-            let is_active = acc == self.path;
-            nodes.push((depth, seg.to_owned(), acc.clone(), is_active));
-            depth += 1;
-        }
-
-        if let Some(listing) = &self.listing {
-            for f in listing.files.iter().filter(|f| f.is_directory) {
-                nodes.push((depth, f.name.clone(), join_path(&self.path, &f.name), false));
-            }
-        }
-
-        // Se as seções fixas deixarem pouco espaço, role toda a barra lateral.
-        let visible = rect;
-        let tree_h = nodes.len() as f32 * 34.0 + 44.0;
-        let sections_h = pl_total_h + fav_total_h;
-        let scroll_all = rect.height() - sections_h < 110.0
-            || self.playlists.playlists.len() > 5
-            || (self.favorites_open && self.favorites.len() > 5);
-        let scroll_area = if scroll_all {
-            rect
-        } else {
-            Rect::from_min_max(rect.min, rect.max - vec2(0.0, sections_h))
-        };
-        if ui.rect_contains_pointer(scroll_area) {
-            self.sidebar_scroll -= ui.input(|i| i.smooth_scroll_delta.y);
-        }
-        let max_scroll = (tree_h + sections_h - visible.height()).max(0.0);
-        self.sidebar_scroll = self.sidebar_scroll.clamp(0.0, max_scroll);
-        let mut rect = visible;
-        let tree_offset = if scroll_all {
-            rect.max.y += max_scroll;
-            rect = rect.translate(vec2(0.0, -self.sidebar_scroll));
-            0.0
-        } else {
-            self.sidebar_scroll
-        };
-        let clipped = p.with_clip_rect(p.clip_rect().intersect(visible));
-        let p = &clipped;
-        let fav_rect = Rect::from_min_max(pos2(rect.left(), rect.bottom() - fav_total_h), rect.max);
-        let pl_rect = Rect::from_min_max(
-            pos2(rect.left(), fav_rect.top() - pl_total_h),
-            pos2(rect.right(), fav_rect.top()),
-        );
-        let tree_rect = Rect::from_min_max(rect.min, pos2(rect.right(), pl_rect.top()));
-        let tree_clip = p.with_clip_rect(p.clip_rect().intersect(tree_rect));
-        let tp = &tree_clip;
-        text(tp, pos2(tree_rect.left() + 14.0, tree_rect.top() + 12.0 - tree_offset), "DIRETÓRIOS", font(11.0, 600), MUTED());
-
-        let mut nav_target = None;
-        let mut fav_toggle = None;
-
-        for (i, (level, label, node_path, active)) in nodes.iter().enumerate() {
-            let y = tree_rect.top() + 34.0 + i as f32 * 34.0 - tree_offset;
-            let row = Rect::from_min_size(pos2(tree_rect.left() + 8.0, y), vec2(tree_rect.width() - 16.0, 32.0));
-            if !tp.clip_rect().intersects(row) {
-                continue;
-            }
-            let indent = (*level as f32 * 14.0).min(70.0);
-            let star_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
-            let item_hit = Rect::from_min_max(row.min, pos2(star_rect.left() - 2.0, row.bottom()));
-
-            let resp = ui.interact(item_hit.intersect(tree_clip.clip_rect()), ui.scope_id().with(("tree", i)), Sense::click());
-            let hovered = resp.hovered();
-
-            if *active {
-                tp.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-                tp.rect_stroke(row, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
-            } else if hovered {
-                tp.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-            }
-            draw_focus_ring(tp, row, RADIUS_CONTROL, resp.has_focus());
-
-            let icon = if node_path.is_empty() { Icon::Home } else { Icon::Folder };
-            let icon_color = if *active { PRIMARY() } else if hovered { FOREGROUND() } else { MUTED() };
-            let text_color = FOREGROUND();
-
-            icons::draw(
-                tp,
-                Rect::from_min_size(pos2(row.left() + 8.0 + indent, row.center().y - 8.0), vec2(16.0, 16.0)),
-                icon,
-                icon_color,
-                2.0,
-            );
-            let max_chars = ((row.width() - indent - 64.0) / 7.2).max(8.0) as usize;
-            text(
-                tp,
-                pos2(row.left() + 30.0 + indent, row.center().y - 8.0),
-                &truncate(label, max_chars),
-                font(13.0, if *active { 600 } else { 500 }),
-                text_color,
-            );
-
-            if !node_path.is_empty() {
-                let is_fav = self.is_favorite(node_path);
-                let star_resp = ui
-                    .interact(star_rect.intersect(tree_clip.clip_rect()), ui.scope_id().with(("tree-fav", i)), Sense::click())
-                    .on_hover_text(if is_fav { "Remover dos favoritos" } else { "Adicionar aos favoritos" });
-                if is_fav || hovered || star_resp.hovered() {
-                    icons::draw(
-                        tp,
-                        Rect::from_center_size(star_rect.center(), vec2(14.0, 14.0)),
-                        Icon::Star,
-                        if is_fav { WARNING() } else if star_resp.hovered() { FOREGROUND() } else { MUTED() },
-                        2.0,
-                    );
-                }
-                if star_resp.clicked() {
-                    fav_toggle = Some(node_path.clone());
-                }
-            }
-
-            if resp.clicked() && !*active {
-                nav_target = Some(node_path.clone());
-            }
-        }
-
-        // Playlists: criar no "+", abrir no clique.
-        p.hline(pl_rect.left()..=pl_rect.right(), pl_rect.top(), Stroke::new(1.0, BORDER_HALF()));
-        text(p, pos2(pl_rect.left() + 14.0, pl_rect.top() + 12.0), "PLAYLISTS", font(11.0, 600), MUTED());
-        let plus = Rect::from_min_size(pos2(pl_rect.right() - 36.0, pl_rect.top() + 5.0), vec2(28.0, 28.0));
-        let plus_resp = ui.interact(plus.intersect(visible), ui.scope_id().with("pl-new"), Sense::click()).on_hover_text("Nova playlist");
-        icons::draw(
-            p,
-            Rect::from_center_size(plus.center(), vec2(14.0, 14.0)),
-            Icon::Plus,
-            if plus_resp.hovered() { PRIMARY() } else { MUTED() },
-            2.0,
-        );
-        if plus_resp.clicked() {
-            let id = self.playlists.create("");
-            let _ = playlist::save(&self.playlists);
-            self.open_playlist(ui.ctx(), id);
-        }
-
-        if self.playlists.playlists.is_empty() {
-            text(
-                p,
-                pos2(pl_rect.left() + 14.0, pl_rect.top() + 48.0),
-                "Nenhuma playlist ainda",
-                font(12.0, 400),
-                MUTED(),
-            );
-        } else {
-            let mut open = None;
-            let mut remove = None;
-            for (i, pl) in self.playlists.playlists.iter().enumerate() {
-                let row = Rect::from_min_size(
-                    pos2(pl_rect.left() + 8.0, pl_rect.top() + 38.0 + i as f32 * 34.0),
-                    vec2(pl_rect.width() - 16.0, 32.0),
-                );
-                if !visible.intersects(row) {
-                    continue;
-                }
-                let del_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
-                let hit = Rect::from_min_max(row.min, pos2(del_rect.left() - 2.0, row.bottom()));
-                let resp = ui.interact(hit.intersect(visible), ui.scope_id().with(("pl-item", i)), Sense::click());
-                let active = self.active_playlist == Some(pl.id);
-                if active {
-                    p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-                    p.rect_stroke(
-                        row,
-                        CornerRadius::same(RADIUS_CONTROL),
-                        Stroke::new(1.0, PRIMARY_THIRTY()),
-                        StrokeKind::Inside,
-                    );
-                } else if resp.hovered() {
-                    p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                }
-                icons::draw(
-                    p,
-                    Rect::from_center_size(pos2(row.left() + 17.0, row.center().y), vec2(14.0, 14.0)),
-                    Icon::List,
-                    if active { PRIMARY() } else { MUTED() },
-                    2.0,
-                );
-                text(
-                    p,
-                    pos2(row.left() + 36.0, row.center().y - 8.0),
-                    &truncate(&pl.name, 20),
-                    font(13.0, if active { 600 } else { 500 }),
-                    if active { FOREGROUND() } else { MUTED() },
-                );
-                // Lixeira no hover da linha: excluir playlist (pede confirmação).
-                let del_resp = ui
-                    .interact(del_rect.intersect(visible), ui.scope_id().with(("pl-rm", i)), Sense::click())
-                    .on_hover_text("Excluir playlist");
-                if resp.hovered() || del_resp.hovered() {
-                    icons::draw(
-                        p,
-                        Rect::from_center_size(del_rect.center(), vec2(12.0, 12.0)),
-                        Icon::X,
-                        if del_resp.hovered() { DESTRUCTIVE() } else { MUTED() },
-                        2.0,
-                    );
-                }
-                if del_resp.clicked() {
-                    remove = Some(pl.id);
-                } else if resp.clicked() {
-                    open = Some(pl.id);
-                }
-            }
-            if let Some(id) = remove {
-                self.pl_delete = Some(id);
-            }
-            if let Some(id) = open {
-                self.open_playlist(ui.ctx(), id);
-            }
-        }
-
-        // Seção colapsável de Favoritos.
-        p.hline(fav_rect.left()..=fav_rect.right(), fav_rect.top(), Stroke::new(1.0, BORDER_HALF()));
-        let fav_hdr = Rect::from_min_size(fav_rect.min, vec2(fav_rect.width(), fav_header_h));
-        let hdr_resp = ui.interact(fav_hdr.intersect(visible), ui.scope_id().with("fav-toggle"), Sense::click());
-        if hdr_resp.hovered() {
-            p.rect_filled(fav_hdr, CornerRadius::ZERO, SECONDARY_HALF());
-        }
-        icons::draw(
-            p,
-            Rect::from_min_size(pos2(fav_hdr.left() + 14.0, fav_hdr.center().y - 7.0), vec2(14.0, 14.0)),
-            Icon::Star,
-            WARNING(),
-            2.0,
-        );
-        text(p, pos2(fav_hdr.left() + 34.0, fav_hdr.center().y - 8.0), "Favoritos", font(13.0, 600), FOREGROUND());
-        icons::draw(
-            p,
-            Rect::from_min_size(pos2(fav_hdr.right() - 26.0, fav_hdr.center().y - 7.0), vec2(14.0, 14.0)),
-            if self.favorites_open { Icon::ChevronDown } else { Icon::ChevronRight },
-            MUTED(),
-            2.0,
-        );
-        if hdr_resp.clicked() {
-            self.favorites_open = !self.favorites_open;
-        }
-
-        if self.favorites_open {
-            if self.favorites.is_empty() {
-                text(
-                    p,
-                    pos2(fav_rect.left() + 14.0, fav_hdr.bottom() + 10.0),
-                    "Nenhum favorito ainda",
-                    font(12.0, 400),
-                    MUTED(),
-                );
-            } else {
-                for (i, fav) in self.favorites.iter().enumerate() {
-                    let row = Rect::from_min_size(
-                        pos2(fav_rect.left() + 8.0, fav_hdr.bottom() + 4.0 + i as f32 * 34.0),
-                        vec2(fav_rect.width() - 16.0, 32.0),
-                    );
-                    if !visible.intersects(row) {
-                        continue;
-                    }
-                    let rm_rect = Rect::from_min_size(pos2(row.right() - 28.0, row.top() + 2.0), vec2(28.0, 28.0));
-                    let hit = Rect::from_min_max(row.min, pos2(rm_rect.left() - 2.0, row.bottom()));
-                    let resp = ui.interact(hit.intersect(visible), ui.scope_id().with(("fav-item", i)), Sense::click());
-                    let active = fav == &self.path;
-                    if active {
-                        p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-                    } else if resp.hovered() {
-                        p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                    }
-                    icons::draw(
-                        p,
-                        Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 7.0), vec2(14.0, 14.0)),
-                        Icon::Folder,
-                        if active { PRIMARY() } else { MUTED() },
-                        2.0,
-                    );
-                    let display = fav.rsplit('/').next().unwrap_or(fav);
-                    text(
-                        p,
-                        pos2(row.left() + 28.0, row.center().y - 8.0),
-                        &truncate(display, 20),
-                        font(13.0, 500),
-                        if active { FOREGROUND() } else { FOREGROUND() },
-                    );
-                    let rm_resp = ui
-                        .interact(rm_rect.intersect(visible), ui.scope_id().with(("fav-rm", i)), Sense::click())
-                        .on_hover_text("Remover favorito");
-                    if resp.hovered() || rm_resp.hovered() {
-                        icons::draw(
-                            p,
-                            Rect::from_center_size(rm_rect.center(), vec2(12.0, 12.0)),
-                            Icon::X,
-                            if rm_resp.hovered() { DESTRUCTIVE() } else { MUTED() },
-                            2.0,
-                        );
-                    }
-                    if rm_resp.clicked() {
-                        fav_toggle = Some(fav.clone());
-                    } else if resp.clicked() && !active {
-                        nav_target = Some(fav.clone());
-                    }
-                }
-            }
-        }
-
-        if let Some(p_fav) = fav_toggle {
-            self.toggle_favorite(&p_fav);
-        }
-        if let Some(target) = nav_target {
-            self.go(ui.ctx(), target);
-        }
-    }
-
-    /// Roda do mouse e arrasto com o botão do meio (como no navegador).
-    fn handle_scroll(&mut self, ui: &egui::Ui, rect: Rect, max_scroll: f32) {
-        self.scroll = self.scroll.clamp(0.0, max_scroll);
-        if !ui.rect_contains_pointer(rect) {
-            return;
-        }
-        let (wheel, middle, delta) = ui.input(|i| {
-            (
-                i.smooth_scroll_delta.y,
-                i.pointer.middle_down(),
-                i.pointer.delta().y,
-            )
-        });
-        if middle && delta != 0.0 {
-            self.scroll = (self.scroll - delta).clamp(0.0, max_scroll);
-        }
-        if wheel != 0.0 {
-            self.scroll = (self.scroll - wheel).clamp(0.0, max_scroll);
-        }
-    }
-
-    fn explorer_scrollbar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let view = rect.height();
-        if self.content_h <= view + 1.0 || view <= 4.0 {
-            return;
-        }
-        let max_scroll = self.content_h - view;
-        // A faixa de arraste cabe na margem de 16 px do explorador.
-        let rect = rect.translate(vec2(14.0, 0.0));
-        let track = Rect::from_min_max(
-            pos2(rect.right() - 8.0, rect.top() + 2.0),
-            pos2(rect.right() - 2.0, rect.bottom() - 2.0),
-        );
-        let thumb_h = (view / self.content_h * track.height()).clamp(30.0_f32.min(track.height()), track.height());
-        let ratio = (self.scroll / max_scroll).clamp(0.0, 1.0);
-        let thumb = Rect::from_min_size(
-            pos2(track.left(), track.top() + ratio * (track.height() - thumb_h)),
-            vec2(track.width(), thumb_h),
-        );
-        let hit = Rect::from_min_max(pos2(rect.right() - 14.0, rect.top()), rect.max);
-        let resp = ui.interact(hit, ui.scope_id().with("explorer-scrollbar"), Sense::click_and_drag());
-        if (resp.dragged() || resp.clicked()) && track.height() > thumb_h {
-            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                let rel = ((pos.y - track.top() - thumb_h * 0.5) / (track.height() - thumb_h)).clamp(0.0, 1.0);
-                self.scroll = rel * max_scroll;
-            }
-        }
-        let active = resp.hovered() || resp.dragged();
-        p.rect_filled(track, CornerRadius::same(3), if active { SURFACE_ELEVATED() } else { SECONDARY_HALF() });
-        p.rect_filled(thumb, CornerRadius::same(3), if active { FOREGROUND() } else { MUTED() });
     }
 
     fn explorer_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
@@ -3000,16 +1662,26 @@ impl App {
 
         match &self.phase {
             Phase::Loading => {
-                self.content_h = 0.0;
+                self.explorer.content_h = 0.0;
                 centered(p, inner.center().x, inner.center().y - 10.0, "Carregando…");
                 return;
             }
             Phase::Error(e) => {
-                self.content_h = 0.0;
+                self.explorer.content_h = 0.0;
                 let msg = format!("Falhou: {e}");
                 centered(p, inner.center().x, inner.center().y - 30.0, &msg);
                 let btn = Rect::from_center_size(pos2(inner.center().x, inner.center().y + 18.0), vec2(160.0, 36.0));
-                if secondary_button(ui, p, btn, ui.scope_id().with("inline-retry"), "Tentar de novo", true, "Recarregar pasta").clicked() {
+                if secondary_button(
+                    ui,
+                    p,
+                    ButtonSpec {
+                        rect: btn,
+                        id: ui.scope_id().with("inline-retry"),
+                        enabled: true,
+                        tooltip: "Recarregar pasta",
+                    },
+                    "Tentar de novo",
+                ).clicked() {
                     self.refresh(ui.ctx());
                 }
                 return;
@@ -3017,36 +1689,36 @@ impl App {
             _ => {}
         }
 
-        if self.active_playlist.is_some() {
+        if self.playlists.active.is_some() {
             self.playlist_view(ui, p, inner);
             self.pl_cover_picker_ui(ui, p);
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
-        if self.search_page {
+        if self.catalog.search_page {
             self.search_results(ui, p, inner);
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
-        if self.catalog_mode {
+        if self.catalog.catalog_mode {
             self.catalog_content(ui, p, inner);
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
-        if self.mangas_mode {
+        if self.catalog.mangas_mode {
             self.mangas_content(ui, p, inner);
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
-        if self.container.is_some() {
+        if self.reader.container.is_some() {
             self.container_view(ui, p, inner);
             self.explorer_scrollbar(ui, p, inner);
             return;
         }
 
-        if let Some(listing) = self.listing.take() {
+        if let Some(listing) = self.explorer.listing.take() {
             if listing.files.is_empty() {
-                self.content_h = 0.0;
+                self.explorer.content_h = 0.0;
                 icons::draw(
                     p,
                     Rect::from_center_size(pos2(inner.center().x, inner.center().y - 24.0), vec2(32.0, 32.0)),
@@ -3056,533 +1728,59 @@ impl App {
                 );
                 centered(p, inner.center().x, inner.center().y + 4.0, "Esta pasta está vazia");
             } else {
-                match self.view {
+                let action = match self.explorer.view {
                     View::Grid => self.grid(ui, p, inner, &listing.files),
                     View::List => self.table(ui, p, inner, &listing.files),
-                }
+                };
+                self.apply_explorer(ui.ctx(), action);
             }
-            self.listing = Some(listing);
+            self.explorer.listing = Some(listing);
         }
         self.explorer_scrollbar(ui, p, inner);
     }
 
-    /// Capítulos guardados no contêiner, listados como arquivos: clicar abre no leitor de mangá.
-    fn container_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let Some(container) = self.container.clone() else { return };
-        let header_h = 58.0;
-        let row_h = 44.0;
-        let height = header_h + container.chapters.len() as f32 * row_h + 8.0;
-        self.content_h = height;
-        self.handle_scroll(ui, rect, (height - rect.height()).max(0.0));
-        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - self.scroll), vec2(rect.width(), height));
-
-        text(p, pos2(outer.left(), outer.top()), &container.title, font(15.0, 600), FOREGROUND());
-        let count = container.chapters.len();
-        let hint = format!("{count} capítulos dentro deste arquivo — clique para abrir");
-        text(p, pos2(outer.left(), outer.top() + 22.0), &hint, font(12.0, 400), MUTED());
-        p.hline(outer.left()..=outer.right(), outer.top() + header_h - 8.0, Stroke::new(1.0, BORDER_HALF()));
-
-        let mut open: Option<String> = None;
-        for (index, name) in container.chapters.iter().enumerate() {
-            let row = Rect::from_min_size(
-                pos2(outer.left(), outer.top() + header_h + index as f32 * row_h),
-                vec2(outer.width(), row_h - 2.0),
-            );
-            if !rect.intersects(row) {
-                continue;
-            }
-            let resp = ui.interact(row.intersect(rect), ui.scope_id().with(("container-row", index)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-            }
-            icons::draw(
-                p,
-                Rect::from_min_size(pos2(row.left() + 6.0, row.center().y - 9.0), vec2(18.0, 18.0)),
-                Icon::File,
-                MUTED(),
-                2.0,
-            );
-            text(p, pos2(row.left() + 34.0, row.center().y - 9.0), name, font(14.5, 500), FOREGROUND());
-            if resp.clicked() {
-                open = Some(name.clone());
-            }
-        }
-        if let Some(name) = open {
-            self.reader_open_inner(ui.ctx(), container.source.clone(), name);
-        }
-    }
-
-    fn playlist_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let Some(id) = self.active_playlist else { return };
-        let Some(pl) = self.playlists.get(id).cloned() else {
-            self.active_playlist = None;
-            return;
-        };
-
-        let header = 152.0;
-        let head_offset = header + 20.0;
-        let height = head_offset + 26.0 + pl.items.len() as f32 * 56.0 + 8.0;
-        self.content_h = height;
-        self.handle_scroll(ui, rect, (height - rect.height()).max(0.0));
-        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - self.scroll), vec2(rect.width(), height));
-
-        // Capa: a escolhida pelo usuário, senão a do primeiro episódio que exista no catálogo.
-        let chosen = match pl.cover.as_deref() {
-            Some(spec) => match spec.strip_prefix("anime:").and_then(|s| s.parse::<i64>().ok()) {
-                Some(want) => self.catalog.as_ref().and_then(|c| c.iter().find(|e| e.id == want).cloned()),
-                None => None,
-            },
-            None => self.catalog.as_ref().and_then(|c| {
-                pl.items.iter().find_map(|item| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned())
-            }),
-        };
-        let local = pl.cover.as_deref().and_then(|s| s.strip_prefix("file:")).map(|s| s.to_owned());
-        if let Some(e) = &chosen {
-            self.ensure_cover(e);
-        }
-        if let Some(name) = &local {
-            self.ensure_pl_cover(ui.ctx(), name);
-        }
-        let mosaic = Rect::from_min_size(outer.min, vec2(header, header));
-        p.rect_filled(mosaic, CornerRadius::same(12), SURFACE_ELEVATED());
-        let cover_tex = local
-            .as_ref()
-            .and_then(|n| self.pl_custom.as_ref().filter(|(k, _)| k == n).and_then(|(_, t)| t.as_ref()))
-            .or_else(|| chosen.as_ref().and_then(|e| self.covers.get(e.id)))
-            .cloned();
-        match &cover_tex {
-            Some(tex) => draw_cover(p, tex, mosaic.shrink(4.0)),
-            None => icons::draw(p, Rect::from_center_size(mosaic.center(), vec2(36.0, 36.0)), Icon::List, MUTED(), 2.0),
-        }
-
-        let animes: BTreeSet<String> = pl.items.iter().filter_map(|i| anime_of(&i.path)).collect();
-        let bytes: i64 = pl.items.iter().map(|i| i.size).sum();
-        let meta = format!("{} episódios • {} animes • {}", pl.items.len(), animes.len(), format_size(bytes));
-        let tx = mosaic.right() + 22.0;
-        text(p, pos2(tx, mosaic.top() + 4.0), "PLAYLIST", font(11.0, 700), PRIMARY());
-
-        // Nome: clique no lápis troca por um campo de edição no lugar.
-        let mut rename_to: Option<(String, bool)> = None;
-        if let Some(buf) = self.pl_rename.as_mut() {
-            let field = Rect::from_min_size(pos2(tx - 6.0, mosaic.top() + 20.0), vec2(360.0, 36.0));
-            p.rect_filled(field, CornerRadius::same(RADIUS_CONTROL), SURFACE_ELEVATED());
-            p.rect_stroke(field, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY()), StrokeKind::Inside);
-            let resp = ui.put(
-                field.shrink2(vec2(8.0, 2.0)),
-                egui::TextEdit::singleline(buf)
-                    .id(ui.scope_id().with("pl-rename-field"))
-                    .font(font(24.0, 700))
-                    .text_color(FOREGROUND())
-                    .frame(egui::Frame::NONE)
-                    .align(egui::Align2::LEFT_CENTER),
-            );
-            if self.pl_rename_fresh {
-                resp.request_focus();
-                self.pl_rename_fresh = false;
-            }
-            let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
-            if esc || resp.lost_focus() {
-                rename_to = Some((buf.trim().to_owned(), esc));
-            }
-        } else {
-            let name_txt = truncate(&pl.name, 40);
-            text(p, pos2(tx, mosaic.top() + 24.0), &name_txt, font(26.0, 700), FOREGROUND());
-            let pen = Rect::from_min_size(pos2(tx + text_width_p(p, &name_txt, font(26.0, 700)) + 10.0, mosaic.top() + 30.0), vec2(22.0, 22.0));
-            let pen_resp = ui.interact(pen, ui.scope_id().with("pl-rename-btn"), Sense::click()).on_hover_text("Renomear playlist");
-            icons::draw(
-                p,
-                Rect::from_center_size(pen.center(), vec2(13.0, 13.0)),
-                Icon::Pencil,
-                if pen_resp.hovered() { PRIMARY() } else { MUTED() },
-                2.0,
-            );
-            if pen_resp.clicked() {
-                self.pl_rename = Some(pl.name.clone());
-                self.pl_rename_fresh = true;
-            }
-        }
-        if let Some((name, cancelled)) = rename_to {
-            if !cancelled && !name.is_empty() && name != pl.name {
-                if let Some(p2) = self.playlists.get_mut(id) {
-                    p2.name = name;
-                }
-                self.save_playlists();
-            }
-            self.pl_rename = None;
-        }
-
-        // Capa: clicar na imagem abre o seletor.
-        let cover_resp = ui.interact(mosaic, ui.scope_id().with("pl-cover"), Sense::click()).on_hover_text("Trocar capa");
-        if cover_resp.hovered() {
-            let pill = Rect::from_min_size(pos2(mosaic.left() + 8.0, mosaic.bottom() - 34.0), vec2(mosaic.width() - 16.0, 26.0));
-            p.rect_filled(pill, CornerRadius::same(6), OVERLAY());
-            icons::draw(
-                p,
-                Rect::from_center_size(pos2(pill.left() + 14.0, pill.center().y), vec2(12.0, 12.0)),
-                Icon::Pencil,
-                WHITE(),
-                2.0,
-            );
-            text(p, pos2(pill.left() + 26.0, pill.center().y - 8.0), "Trocar capa", font(12.0, 600), WHITE());
-        }
-        if cover_resp.clicked() {
-            self.pl_cover_picker = true;
-            self.pl_cover_anchor = Some(mosaic);
-            self.pl_cover_error = None;
-        }
-
-        text(p, pos2(tx, mosaic.top() + 62.0), &meta, font(13.0, 400), MUTED());
-
-        let by = mosaic.bottom() - 42.0;
-        let has_items = !pl.items.is_empty();
-        if primary_button(ui, p, Rect::from_min_size(pos2(tx, by), vec2(148.0, 42.0)), ui.scope_id().with("pl-play"), "Reproduzir", has_items, "Tocar a playlist").clicked()
-            && has_items
-        {
-            self.play_playlist(ui.ctx(), id, 0, false);
-        }
-        if secondary_button(ui, p, Rect::from_min_size(pos2(tx + 160.0, by), vec2(118.0, 42.0)), ui.scope_id().with("pl-shuffle"), "Aleatório", has_items, "Ordem aleatória").clicked()
-            && has_items
-        {
-            self.play_playlist(ui.ctx(), id, 0, true);
-        }
-        if secondary_button(
-            ui,
-            p,
-            Rect::from_min_size(pos2(tx + 290.0, by), vec2(188.0, 42.0)),
-            ui.scope_id().with("pl-add"),
-            "Adicionar episódios",
-            true,
-            "Voltar ao acervo e escolher o que entra",
-        )
-        .clicked()
-        {
-            self.active_playlist = None;
-            self.go(ui.ctx(), String::new());
-        }
-
-        let head_y = outer.top() + head_offset;
-        p.hline(outer.left()..=outer.right(), head_y, Stroke::new(1.0, BORDER_HALF()));
-        text(p, pos2(outer.left() + 110.0, head_y + 8.0), "TÍTULO", font(11.0, 600), MUTED());
-        text(p, pos2(outer.right() - 250.0, head_y + 8.0), "ANIME", font(11.0, 600), MUTED());
-        text(p, pos2(outer.right() - 96.0, head_y + 8.0), "TAMANHO", font(11.0, 600), MUTED());
-
-        if !has_items {
-            centered(p, rect.center().x, head_y + 80.0, "Playlist vazia: adicione episódios pelo acervo");
-            return;
-        }
-
-        let mut play = None;
-        let mut remove = None;
-        for (i, item) in pl.items.iter().enumerate() {
-            let row = Rect::from_min_size(pos2(outer.left(), head_y + 26.0 + i as f32 * 56.0), vec2(outer.width(), 56.0));
-            if !rect.intersects(row) {
-                continue;
-            }
-            let resp = ui.interact(row, ui.scope_id().with(("pl-row", i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-            }
-            text(p, pos2(row.left() + 8.0, row.center().y - 8.0), &(i + 1).to_string(), font(12.0, 500), MUTED());
-
-            // Cada linha usa a capa do próprio anime, não a do primeiro item.
-            let row_entry = self
-                .catalog
-                .as_ref()
-                .and_then(|c| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned());
-            if let Some(e) = &row_entry {
-                self.ensure_cover(e);
-            }
-            let thumb = Rect::from_min_size(pos2(row.left() + 34.0, row.top() + 10.0), vec2(64.0, 36.0));
-            match row_entry.as_ref().and_then(|e| self.covers.get(e.id)) {
-                Some(tex) => draw_cover(p, tex, thumb),
-                None => {
-                    p.rect_filled(thumb, CornerRadius::same(4), SURFACE());
-                }
-            }
-
-            let series = row_entry
-                .as_ref()
-                .map(|e| e.title.clone())
-                .or_else(|| anime_of(&item.path).and_then(|p| p.rsplit('/').next().map(|s| s.to_owned())))
-                .unwrap_or_default();
-            let title_x = row.left() + 110.0;
-            let anime_x = outer.right() - 250.0;
-            let title = truncate_w(p, &item.name, font(14.0, 600), anime_x - title_x - 24.0);
-            text(p, pos2(title_x, row.center().y - 9.0), &title, font(14.0, 600), FOREGROUND());
-            text(
-                p,
-                pos2(anime_x, row.center().y - 8.0),
-                &truncate_w(p, &series, font(12.0, 400), outer.right() - 104.0 - anime_x),
-                font(12.0, 400),
-                MUTED(),
-            );
-            let size = format_size(item.size);
-            let size_w = text_width_p(p, &size, font(12.0, 400));
-            text(p, pos2(outer.right() - 40.0 - size_w, row.center().y - 8.0), &size, font(12.0, 400), MUTED());
-
-            let rm = Rect::from_center_size(pos2(outer.right() - 26.0, row.center().y), vec2(28.0, 28.0));
-            // Id próprio: a lixeira da sidebar e o X da linha da playlist aberta convivem no
-            // mesmo frame, e id repetido compartilha hover/clique (um clique vira os dois).
-            let rm_resp = ui.interact(rm, ui.scope_id().with(("pl-item-rm", i)), Sense::click()).on_hover_text("Remover da playlist");
-            if resp.hovered() || rm_resp.hovered() {
-                icons::draw(
-                    p,
-                    Rect::from_center_size(rm.center(), vec2(12.0, 12.0)),
-                    Icon::X,
-                    if rm_resp.hovered() { DESTRUCTIVE() } else { MUTED() },
-                    2.0,
-                );
-            }
-            if rm_resp.clicked() {
-                remove = Some(i);
-            } else if resp.clicked() {
-                play = Some(i);
-            }
-        }
-
-        if let Some(i) = remove {
-            self.playlists.remove_item(id, i);
-            self.save_playlists();
-        } else if let Some(i) = play {
-            self.play_playlist(ui.ctx(), id, i, false);
-        }
-    }
-
-    /// Seletor de capa: um anime da playlist (capa do catálogo) ou imagem do computador.
-    fn pl_cover_picker_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter) {
-        if !self.pl_cover_picker {
-            return;
-        }
-        let (Some(anchor), Some(id)) = (self.pl_cover_anchor, self.active_playlist) else {
-            self.pl_cover_picker = false;
-            return;
-        };
-        let Some(pl) = self.playlists.get(id).cloned() else {
-            self.pl_cover_picker = false;
-            return;
-        };
-
-        let mut picks: Vec<catalog::Entry> = Vec::new();
-        if let Some(cat) = &self.catalog {
-            for item in &pl.items {
-                if let Some(e) = cat.iter().find(|e| !e.image.is_empty() && item.path.starts_with(&e.folder())) {
-                    if !picks.iter().any(|q| q.id == e.id) {
-                        picks.push(e.clone());
-                    }
-                    if picks.len() == 4 {
-                        break;
-                    }
-                }
-            }
-        }
-        for e in &picks {
-            self.ensure_cover(e);
-        }
-
-        let custom = pl.cover.is_some();
-        let w = 300.0;
-        let h = 30.0 + picks.len() as f32 * 44.0 + 8.0 + 40.0 + if custom { 40.0 } else { 0.0 } + 26.0;
-        let max_x = (ui.clip_rect().right() - 8.0).max(anchor.left() + w);
-        let x = (anchor.right() + 12.0).min(max_x - w).max(anchor.left());
-        let panel = Rect::from_min_size(pos2(x, anchor.top()), vec2(w, h));
-
-        let pointer = ui.input(|i| i.pointer.interact_pos());
-        if ui.input(|i| i.pointer.any_click())
-            && pointer.map(|q| !panel.contains(q) && !anchor.contains(q)).unwrap_or(false)
-        {
-            self.pl_cover_picker = false;
-            return;
-        }
-
-        p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
-        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
-        text(p, pos2(panel.left() + 12.0, panel.top() + 10.0), "Capa da playlist", font(12.0, 600), MUTED());
-
-        let mut set: Option<Option<String>> = None;
-        let mut y = panel.top() + 30.0;
-        for e in &picks {
-            let row = Rect::from_min_size(pos2(panel.left() + 8.0, y), vec2(w - 16.0, 40.0));
-            let resp = ui.interact(row, ui.scope_id().with(("pl-cover-pick", e.id)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
-            }
-            let thumb = Rect::from_min_size(pos2(row.left() + 4.0, row.top() + 4.0), vec2(28.0, 32.0));
-            match self.covers.get(e.id) {
-                Some(tex) => draw_cover(p, tex, thumb),
-                None => {
-                    p.rect_filled(thumb, CornerRadius::same(4), SURFACE_ELEVATED());
-                }
-            }
-            let spec = format!("anime:{}", e.id);
-            let selected = pl.cover.as_deref() == Some(spec.as_str());
-            let label = truncate_w(p, &e.title, font(12.0, 500), w - 92.0);
-            text(
-                p,
-                pos2(thumb.right() + 8.0, row.center().y - 8.0),
-                &label,
-                font(12.0, 500),
-                if selected { PRIMARY() } else { FOREGROUND() },
-            );
-            if resp.clicked() {
-                set = Some(Some(spec));
-            }
-            y += 44.0;
-        }
-
-        y += 8.0;
-        let file_btn = Rect::from_min_size(pos2(panel.left() + 8.0, y), vec2(w - 16.0, 32.0));
-        if secondary_button(
-            ui,
-            p,
-            file_btn,
-            ui.scope_id().with("pl-cover-file"),
-            "Escolher imagem…",
-            true,
-            "Abrir um PNG ou JPG do computador",
-        )
-        .clicked()
-        {
-            self.pick_cover_file(id);
-            return;
-        }
-        y += 40.0;
-
-        if custom {
-            let reset = Rect::from_min_size(pos2(panel.left() + 8.0, y), vec2(w - 16.0, 32.0));
-            if secondary_button(
-                ui,
-                p,
-                reset,
-                ui.scope_id().with("pl-cover-reset"),
-                "Voltar à capa do anime",
-                true,
-                "Remove a capa escolhida",
-            )
-            .clicked()
-            {
-                set = Some(None);
-            }
-            y += 40.0;
-        }
-        if let Some(e) = &self.pl_cover_error {
-            text(p, pos2(panel.left() + 12.0, y), &truncate(e, 42), font(11.0, 400), DESTRUCTIVE());
-        }
-
-        if let Some(spec) = set {
-            self.set_cover(id, spec);
-            self.pl_cover_picker = false;
-        }
-    }
-
-    fn playlist_picker_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter) {
-        if !self.pl_picker {
-            return;
-        }
-        let Some(anchor) = self.pl_picker_anchor else {
-            self.pl_picker = false;
-            return;
-        };
-        let row_h = 36.0;
-        let shown = self.playlists.playlists.len().min(6);
-        let w = 260.0;
-        let h = 8.0 + shown as f32 * row_h + row_h + 8.0;
-        let x = (anchor.right() - w).max(12.0);
-        let panel = Rect::from_min_size(pos2(x, anchor.top() - 6.0 - h), vec2(w, h));
-
-        let pointer = ui.input(|i| i.pointer.interact_pos());
-        if ui.input(|i| i.pointer.any_click())
-            && pointer.map(|pos| !panel.contains(pos) && !anchor.contains(pos)).unwrap_or(false)
-        {
-            self.pl_picker = false;
-            self.pl_pending.clear();
-            return;
-        }
-
-        p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
-        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
-
-        let mut chosen = None;
-        for (i, pl) in self.playlists.playlists.iter().take(6).enumerate() {
-            let row = Rect::from_min_size(pos2(panel.left() + 6.0, panel.top() + 8.0 + i as f32 * row_h), vec2(w - 12.0, row_h));
-            let resp = ui.interact(row, ui.scope_id().with(("pl-pick", i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
-            }
-            icons::draw(
-                p,
-                Rect::from_center_size(pos2(row.left() + 16.0, row.center().y), vec2(13.0, 13.0)),
-                Icon::List,
-                MUTED(),
-                2.0,
-            );
-            text(p, pos2(row.left() + 32.0, row.center().y - 8.0), &truncate(&pl.name, 28), font(13.0, 500), FOREGROUND());
-            if resp.clicked() {
-                chosen = Some(pl.id);
-            }
-        }
-
-        let new_row = Rect::from_min_size(pos2(panel.left() + 6.0, panel.top() + 8.0 + shown as f32 * row_h), vec2(w - 12.0, row_h));
-        let new_resp = ui.interact(new_row, ui.scope_id().with("pl-pick-new"), Sense::click());
-        if new_resp.hovered() {
-            p.rect_filled(new_row, CornerRadius::same(6), SECONDARY_HALF());
-        }
-        icons::draw(
-            p,
-            Rect::from_center_size(pos2(new_row.left() + 16.0, new_row.center().y), vec2(13.0, 13.0)),
-            Icon::Plus,
-            PRIMARY(),
-            2.0,
-        );
-        text(p, pos2(new_row.left() + 32.0, new_row.center().y - 8.0), "Nova playlist", font(13.0, 500), PRIMARY());
-
-        if chosen.is_some() || new_resp.clicked() {
-            let id = match chosen {
-                Some(id) => id,
-                None => self.playlists.create(""),
-            };
-            let items = std::mem::take(&mut self.pl_pending);
-            if self.playlists.add(id, items) > 0 {
-                self.save_playlists();
-            }
-            self.pl_target = Some(id);
-            self.pl_picker = false;
-        }
-    }
-
     fn catalog_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        if let Some((done, total)) = self.catalog_progress {
-            self.content_h = 0.0;
+        if let Some((done, total)) = self.catalog.progress {
+            self.explorer.content_h = 0.0;
             centered(p, rect.center().x, rect.center().y - 10.0, &format!("Carregando catálogo… {done}/{total}"));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             return;
         }
-        if let Some(err) = &self.catalog_error {
-            self.content_h = 0.0;
+        if let Some(err) = &self.catalog.error {
+            self.explorer.content_h = 0.0;
             let msg = format!("Catálogo indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
             let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
-            if secondary_button(ui, p, btn, ui.scope_id().with("catalog-retry"), "Tentar de novo", true, "Recarregar catálogo").clicked() {
-                self.catalog_error = None;
-                self.load_catalog(ui.ctx());
+            if secondary_button(
+                ui,
+                p,
+                ButtonSpec {
+                    rect: btn,
+                    id: ui.scope_id().with("catalog-retry"),
+                    enabled: true,
+                    tooltip: "Recarregar catálogo",
+                },
+                "Tentar de novo",
+            ).clicked() {
+                self.catalog.error = None;
+                self.catalog.load_catalog(ui.ctx());
             }
             return;
         }
-        let Some(entries) = self.catalog.clone() else {
+        let Some(entries) = self.catalog.entries.clone() else {
             centered(p, rect.center().x, rect.center().y - 10.0, "Catálogo indisponível");
             return;
         };
 
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
-        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog_letter) {
-            self.catalog_letter = value;
-            self.scroll = 0.0;
+        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog.letter) {
+            self.catalog.letter = value;
+            self.explorer.scroll = 0.0;
         }
 
         let filtered: Vec<catalog::Entry> = entries
             .into_iter()
-            .filter(|e| match self.catalog_letter {
+            .filter(|e| match self.catalog.letter {
                 None => true,
                 Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
             })
@@ -3638,162 +1836,89 @@ impl App {
     /// Catálogo de mangá: mesma grade do catálogo de anime, lendo a API própria. A contagem na
     /// tarja é de volumes, não de episódios.
     fn mangas_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        if let Some((done, total)) = self.mangas_progress {
-            self.content_h = 0.0;
+        if let Some((done, total)) = self.catalog.manga_progress {
+            self.explorer.content_h = 0.0;
             centered(p, rect.center().x, rect.center().y - 10.0, &format!("Carregando mangás… {done}/{total}"));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             return;
         }
-        if let Some(err) = &self.mangas_error {
-            self.content_h = 0.0;
+        if let Some(err) = &self.catalog.manga_error {
+            self.explorer.content_h = 0.0;
             let msg = format!("Catálogo de mangá indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
             let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
-            if secondary_button(ui, p, btn, ui.scope_id().with("mangas-retry"), "Tentar de novo", true, "Recarregar catálogo de mangá").clicked() {
-                self.mangas_error = None;
-                self.load_mangas(ui.ctx());
+            if secondary_button(
+                ui,
+                p,
+                ButtonSpec {
+                    rect: btn,
+                    id: ui.scope_id().with("mangas-retry"),
+                    enabled: true,
+                    tooltip: "Recarregar catálogo de mangá",
+                },
+                "Tentar de novo",
+            ).clicked() {
+                self.catalog.manga_error = None;
+                self.catalog.load_mangas(ui.ctx());
             }
             return;
         }
-        if self.mangas.is_none() {
+        if self.catalog.manga_entries.is_none() {
             centered(p, rect.center().x, rect.center().y - 10.0, "Carregando mangás…");
-            self.load_mangas(ui.ctx());
+            self.catalog.load_mangas(ui.ctx());
             return;
         }
 
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
-        if let Some(value) = self.letter_bar(ui, p, bar, self.mangas_letter) {
-            self.mangas_letter = value;
-            self.scroll = 0.0;
+        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog.manga_letter) {
+            self.catalog.manga_letter = value;
+            self.explorer.scroll = 0.0;
         }
 
         // Busca própria: a caixa do topo filtra este catálogo (não consulta o acervo) e a barra de
         // letras recorta por inicial. A lista é memoizada pela chave abaixo: refiltrar 1.016 entradas
         // a cada quadro é desperdício num app que repinta enquanto o mouse anda.
-        let key = (self.query.trim().to_owned(), self.mangas_letter, self.mangas.as_ref().map_or(0, Vec::len));
-        if self.mangas_filter_for.as_ref() != Some(&key) {
-            self.mangas_filter = filter_mangas(self.mangas.as_deref().unwrap_or(&[]), &key.0, key.1);
-            self.mangas_filter_for = Some(key);
+        let key = (self.catalog.query.trim().to_owned(), self.catalog.manga_letter, self.catalog.manga_entries.as_ref().map_or(0, Vec::len));
+        if self.catalog.manga_filter_for.as_ref() != Some(&key) {
+            self.catalog.manga_filter = filter_mangas(self.catalog.manga_entries.as_deref().unwrap_or(&[]), &key.0, key.1);
+            self.catalog.manga_filter_for = Some(key);
         }
         // `catalog_grid` precisa de `&mut self`: a lista sai e volta, sem clonar.
-        let filtered = std::mem::take(&mut self.mangas_filter);
+        let filtered = std::mem::take(&mut self.catalog.manga_filter);
         let grid = Rect::from_min_max(pos2(rect.left(), bar.bottom() + 10.0), rect.max);
         self.catalog_grid(ui, p, grid, &filtered, "vols");
-        self.mangas_filter = filtered;
+        self.catalog.manga_filter = filtered;
     }
 
-    fn search_results(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let q = self.query.trim().to_owned();
-        let back = Rect::from_min_size(pos2(rect.right() - 132.0, rect.top()), vec2(132.0, 30.0));
-        if secondary_button(ui, p, back, ui.scope_id().with("search-back"), "Voltar às pastas", true, "Limpar busca").clicked() {
-            self.search_page = false;
-            return;
-        }
 
-        // Fallback do catálogo local: grade com capas, como sempre foi.
-        if !self.search_hits.is_empty() {
-            let hits = self.search_hits.clone();
-            let label = format!("{} no catálogo local para \"{q}\"", hits.len());
-            text(p, pos2(rect.left(), rect.top() + 4.0), &label, font(13.0, 500), MUTED());
-            let grid = Rect::from_min_max(pos2(rect.left(), rect.top() + 42.0), rect.max);
-            self.catalog_grid(ui, p, grid, &hits, "eps");
-            return;
-        }
-
-        // Resultado do servidor: linha por pasta, com o tipo, exatos primeiro.
-        let (rows, split): (Vec<(String, String, String, bool)>, usize) = match &self.search {
-            Some(server) => {
-                let (matched, others) = split_hits(&server.results, &q);
-                let rows = matched
-                    .iter()
-                    .map(|r| (r.kind.clone(), r.name.clone(), r.path.clone(), true))
-                    .chain(others.iter().map(|r| (r.kind.clone(), r.name.clone(), r.path.clone(), false)))
-                    .collect();
-                (rows, matched.len())
-            }
-            None => (Vec::new(), 0),
-        };
-
-        if rows.is_empty() {
-            let msg = if self.search_loading { "Buscando…" } else { "Nenhum resultado encontrado" };
-            centered(p, rect.center().x, rect.top() + 60.0, msg);
-            return;
-        }
-
-        let has_others = split > 0 && split < rows.len();
-        let label = if has_others {
-            format!(
-                "{} resultados para \"{q}\" — {split} casam e {} são aproximados",
-                rows.len(),
-                rows.len() - split
-            )
-        } else {
-            format!("{} resultados para \"{q}\"", rows.len())
-        };
-        text(p, pos2(rect.left(), rect.top() + 4.0), &label, font(13.0, 500), MUTED());
-
-        let list = Rect::from_min_max(pos2(rect.left(), rect.top() + 34.0), rect.max);
-        let row_h = 46.0;
-        let group_h = if has_others { 30.0 } else { 0.0 };
-        let content_h = rows.len() as f32 * row_h + group_h + 8.0;
-        self.content_h = content_h;
-        self.handle_scroll(ui, list, (content_h - list.height()).max(0.0));
-
-        let clipped = p.with_clip_rect(p.clip_rect().intersect(list));
-        let cp = &clipped;
-        let mut y = list.top() - self.scroll;
-        let mut navigate = None;
-        for (i, (kind, name, path, matched)) in rows.iter().enumerate() {
-            if i == split && has_others {
-                y += group_h;
-                text(cp, pos2(list.left() + 4.0, y - group_h + 8.0), "Outros resultados (por aproximação)", font(12.0, 600), MUTED());
-            }
-            let row = Rect::from_min_size(pos2(list.left(), y), vec2(list.width(), row_h - 6.0));
-            y += row_h;
-            if !list.intersects(row) {
-                continue;
-            }
-            let resp = ui.interact(row.intersect(list), ui.scope_id().with(("srv-hit", i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-            }
-            let kw = text_width_p(cp, kind, font(10.0, 700));
-            let badge = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 9.0), vec2(kw + 12.0, 18.0));
-            p.rect_filled(badge, CornerRadius::same(5), SURFACE_ELEVATED());
-            text(cp, pos2(badge.left() + 6.0, badge.center().y - 7.0), kind, font(10.0, 700), if *matched { PRIMARY() } else { MUTED() });
-            let text_x = badge.right() + 10.0;
-            text(cp, pos2(text_x, row.top() + 4.0), name, font(14.0, 600), if *matched { FOREGROUND() } else { MUTED() });
-            text(cp, pos2(text_x, row.top() + 22.0), path, font(11.0, 400), MUTED());
-            if resp.clicked() {
-                navigate = Some(path.clone());
-            }
-        }
-        if let Some(path) = navigate {
-            self.go(ui.ctx(), path);
-        }
-    }
-
-    /// Abre um capítulo do acervo (`cbz`/`cbr`/`rar`): baixa uma vez para o cache e mostra a
-    /// primeira página.
+    /// Abre um capítulo do acervo (`cbz`/`cbr`/`rar`). Zip tem as páginas lidas por `Range` e o
+    /// arquivo nunca desce inteiro; rar e servidor sem `Range` baixam uma vez para o cache. Em
+    /// ambos os casos a primeira página aparece na abertura.
     fn open_reader(&mut self, ctx: &egui::Context, remote: String, title: String) {
-        let Some(session) = self.session.clone() else {
-            self.player_error = Some("sessão expirada: entre de novo para abrir o mangá".to_owned());
+        let Some(session) = self.session.value.clone() else {
+            self.player.error = Some("sessão expirada: entre de novo para abrir o mangá".to_owned());
             return;
         };
-        self.player = None;
-        self.player_proxy = None;
-        self.close_reader();
-        self.reader_seq += 1;
-        let id = self.reader_seq;
+        // Playlist e `--cbz` abrem o capítulo sem passar pela pasta dele: sem o catálogo de mangá a
+        // série fica sem nome e sem o botão do site, como o player abrindo direto.
+        if remote.starts_with("Mangás") && self.catalog.manga_entries.is_none() {
+            self.catalog.load_mangas(ctx);
+        }
+        self.player.mpv = None;
+        self.player.proxy = None;
+        self.reader.close();
+        let id = self.reader.next_seq();
         // shortcut: o cache guarda o arquivo inteiro do capítulo e nunca é limpo; limpar quando começar a incomodar.
         let file = reader_cache_file(&remote, &title);
-        let start = self.reader_progress.get(&remote).copied().unwrap_or(0);
+        let start = self.reader.start_page(&remote);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.reader = Some(Reader {
+        self.reader.current = Some(Reader {
             id,
             title: title.clone(),
             remote: remote.clone(),
             file: file.clone(),
+            source: ReaderSource::File,
+            loading: None,
             pages: Vec::new(),
             index: 0,
             status: ReaderStatus::Loading,
@@ -3803,8 +1928,8 @@ impl App {
             failed: std::collections::HashSet::new(),
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
-            fit_width: self.settings.reader_fit_width,
-            mode: ReaderMode::of(&self.settings),
+            fit_width: self.settings.current.reader_fit_width,
+            mode: ReaderMode::of(&self.settings.current),
             webtoon_scroll: 0.0,
             webtoon_step: 0.0,
             webtoon_anchor: None,
@@ -3812,26 +1937,47 @@ impl App {
             started: presence::now(),
             cancel: cancel.clone(),
         });
-        prune_reader_cache(self.reader.as_ref().map(|reader| reader.file.as_path()));
-        let tx = self.reader_tx.clone();
+        prune_reader_cache(self.reader.current.as_ref().map(|reader| reader.file.as_path()));
+        let tx = self.reader.tx.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             let msg = (|| -> Result<ReaderMsg, String> {
                 std::fs::create_dir_all(reader_cache_dir())
                     .map_err(|e| format!("pasta do leitor: {e}"))?;
-                let (_, client) = session_client(session)?;
-                // Zip: listar pelo diretório central remoto evita baixar o contêiner inteiro. Com o
-                // arquivo já no cache, o caminho local sai mais barato que alguns blocos de rede.
-                if !file.exists()
-                    && matches!(chapter::kind_of(&title), chapter::Kind::Zip)
-                    && let Some(chapters) = remote_container(&client, &remote)
-                {
-                    return Ok(ReaderMsg::Chapters { id, chapters });
+                let (session, client) = session_client(session)?;
+                // Zip: o diretório central remoto dá a lista e o `Range` dá a página pedida, sem
+                // baixar o capítulo inteiro. Com o arquivo já no cache, o caminho local sai mais
+                // barato que alguns blocos de rede.
+                if !file.exists() && remote_is_zip(&client, &remote, &title) {
+                    let tail = std::sync::Arc::new(RemoteTail::new());
+                    match open_remote_contents(&client, &remote, start, Some(&cancel), &tail) {
+                        Ok(RemoteContents::Chapters(chapters)) => {
+                            return Ok(ReaderMsg::Chapters { id, chapters })
+                        }
+                        Ok(RemoteContents::Pages { pages, index, image, len }) => {
+                            return Ok(ReaderMsg::Opened {
+                                id,
+                                pages,
+                                index,
+                                image,
+                                source: ReaderSource::Remote { client, session, remote, len, tail },
+                            })
+                        }
+                        // Servidor sem `Range`, zip estranho ou rede fora: baixar e abrir como antes.
+                        Err(_) => {}
+                    }
                 }
                 if !file.exists() {
                     let pause = std::sync::atomic::AtomicBool::new(false);
+                    let mut note = LoadingNote { tx: &tx, ctx: &ctx2, id, last: None };
                     client
-                        .download(&remote, &file, &mut |_, _| {}, &cancel, &pause)
+                        .download(
+                            &remote,
+                            &file,
+                            &mut |done, total| note.report(done, total),
+                            &cancel,
+                            &pause,
+                        )
                         .map_err(|e| e.to_string())?;
                 }
                 open_contents(id, &file, start)
@@ -3844,24 +1990,25 @@ impl App {
     /// Abre um capítulo guardado dentro de um contêiner: extrai para o cache (uma vez) e segue como
     /// qualquer outro arquivo local.
     fn reader_open_inner(&mut self, ctx: &egui::Context, source: ContainerSource, name: String) {
-        let Some(session) = self.session.clone() else {
-            self.player_error = Some("sessão expirada: entre de novo para abrir o capítulo".to_owned());
+        let Some(session) = self.session.value.clone() else {
+            self.player.error = Some("sessão expirada: entre de novo para abrir o capítulo".to_owned());
             return;
         };
         let remote = match &source {
             ContainerSource::Remote(remote) => format!("{remote}/{name}"),
             ContainerSource::File(path) => format!("{}/{name}", path.display()),
         };
-        let start = self.reader_progress.get(&remote).copied().unwrap_or(0);
+        let start = self.reader.start_page(&remote);
         let file = reader_cache_file(&remote, &name);
-        self.close_reader();
-        self.reader_seq += 1;
-        let id = self.reader_seq;
-        self.reader = Some(Reader {
+        self.reader.close();
+        let id = self.reader.next_seq();
+        self.reader.current = Some(Reader {
             id,
             title: name.clone(),
             remote,
             file: file.clone(),
+            source: ReaderSource::File,
+            loading: None,
             pages: Vec::new(),
             index: 0,
             status: ReaderStatus::Loading,
@@ -3871,8 +2018,8 @@ impl App {
             failed: std::collections::HashSet::new(),
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
-            fit_width: self.settings.reader_fit_width,
-            mode: ReaderMode::of(&self.settings),
+            fit_width: self.settings.current.reader_fit_width,
+            mode: ReaderMode::of(&self.settings.current),
             webtoon_scroll: 0.0,
             webtoon_step: 0.0,
             webtoon_anchor: None,
@@ -3880,18 +2027,48 @@ impl App {
             started: presence::now(),
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
-        prune_reader_cache(self.reader.as_ref().map(|reader| reader.file.as_path()));
-        let tx = self.reader_tx.clone();
+        prune_reader_cache(self.reader.current.as_ref().map(|reader| reader.file.as_path()));
+        let tx = self.reader.tx.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             let msg = (|| -> Result<ReaderMsg, String> {
                 if !file.exists() {
+                    // Sem a pasta do cache, extrair de um contêiner falha com "caminho não encontrado".
+                    std::fs::create_dir_all(reader_cache_dir())
+                        .map_err(|e| format!("pasta do leitor: {e}"))?;
                     match &source {
                         ContainerSource::File(container) => chapter::extract(container, &name, &file)?,
                         ContainerSource::Remote(container) => {
                             let (_, client) = session_client(session)?;
-                            let mut source = RemoteZip::open(&client, container.clone())?;
-                            chapter::extract_from(&mut source, &name, &file)?;
+                            // Zip se lê pelo diretório central, sem baixar o contêiner. Rar não tem
+                            // índice remoto, então baixa uma vez para o cache e extrai dali, que é o
+                            // mesmo caminho de quando o contêiner já estava em disco.
+                            if chapter::kind_of(&container) == chapter::Kind::Zip {
+                                let mut source = RemoteZip::open(&client, container.clone(), None, None)?;
+                                chapter::extract_from(&mut source, &name, &file)?;
+                            } else {
+                                let nome = std::path::Path::new(&container)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("container")
+                                    .to_owned();
+                                let baixado = reader_cache_file(&container, &nome);
+                                if !baixado.exists() {
+                                    let parar = std::sync::atomic::AtomicBool::new(false);
+                                    let pausa = std::sync::atomic::AtomicBool::new(false);
+                                    let mut note = LoadingNote { tx: &tx, ctx: &ctx2, id, last: None };
+                                    client
+                                        .download(
+                                            &container,
+                                            &baixado,
+                                            &mut |done, total| note.report(done, total),
+                                            &parar,
+                                            &pausa,
+                                        )
+                                        .map_err(|e| e.to_string())?;
+                                }
+                                chapter::extract(&baixado, &name, &file)?;
+                            }
                         }
                     }
                 }
@@ -3904,12 +2081,12 @@ impl App {
 
     /// Id no MyAnimeList da série que está no player, pela mesma resolução que o presence usa.
     fn player_mal_id(&self) -> Option<i64> {
-        presence::resolve_media(self.player_remote.as_deref(), &self.player_title, self.catalog.as_deref()).mal_id
+        presence::resolve_media(self.player.remote.as_deref(), &self.player.title, self.catalog.entries.as_deref()).mal_id
     }
 
     fn update_presence(&mut self) {
-        self.presence.set_generic(self.settings.discord_presence_style == "generico");
-        if !self.settings.discord_presence {
+        self.presence.set_generic(self.settings.current.discord_presence_style == "generico");
+        if !self.settings.current.discord_presence {
             self.presence.update(presence::State::Disabled);
             return;
         }
@@ -3918,9 +2095,9 @@ impl App {
                 self.external_proc = None;
             }
         }
-        let catalog = self.catalog.as_deref();
-        let state = if let Some(r) = &self.reader {
-            let series = self.mangas.as_deref().and_then(|entries| manga::series_for(entries, &r.remote));
+        let catalog = self.catalog.entries.as_deref();
+        let state = if let Some(r) = &self.reader.current {
+            let series = self.catalog.manga_entries.as_deref().and_then(|entries| manga::series_for(entries, &r.remote));
             let cover = series.map(|entry| entry.image.clone()).filter(|image| !image.is_empty());
             let series = series.map(|entry| entry.title.clone());
             let link = self.reader_mal_id().map(|id| mal_url(true, id));
@@ -3933,11 +2110,11 @@ impl App {
                 cover,
                 link,
             }
-        } else if let Some(player) = self.player.as_ref().filter(|_| !self.player_hidden)
+        } else if let Some(player) = self.player.mpv.as_ref().filter(|_| !self.player.hidden)
             && let Ok(p) = player.lock()
             && !p.eof()
         {
-            let info = presence::resolve_media(self.player_remote.as_deref(), &self.player_title, catalog);
+            let info = presence::resolve_media(self.player.remote.as_deref(), &self.player.title, catalog);
             let (start, end) = if p.paused() {
                 (None, None)
             } else {
@@ -3952,7 +2129,7 @@ impl App {
                 cover: info.cover,
                 start,
                 end,
-                audio: self.player_audio,
+                audio: self.player.audio,
                 link: info.mal_id.map(|id| mal_url(false, id)),
             }
         } else if let Some(ext) = &self.external_proc {
@@ -3967,13 +2144,13 @@ impl App {
                 link: info.mal_id.map(|id| mal_url(false, id)),
             }
         } else {
-            let area = if self.active_playlist.is_some() {
+            let area = if self.playlists.active.is_some() {
                 presence::IdleArea::Playlist
-            } else if self.search_page {
+            } else if self.catalog.search_page {
                 presence::IdleArea::Busca
-            } else if self.catalog_mode {
+            } else if self.catalog.catalog_mode {
                 presence::IdleArea::Catalogo
-            } else if self.mangas_mode {
+            } else if self.catalog.mangas_mode {
                 presence::IdleArea::Mangas
             } else {
                 presence::IdleArea::Acervo
@@ -3985,27 +2162,11 @@ impl App {
 
     /// Guarda em que página o capítulo aberto está. Só escreve quando muda de verdade: no contínuo o
     /// índice anda enquanto rola, e regravar a cada quadro seria I/O à toa.
-    fn save_reader_progress(&mut self) {
-        let Some(reader) = &self.reader else { return };
-        if reader.pages.is_empty() {
-            return;
-        }
-        let index = reader.index.min(reader.pages.len() - 1);
-        if self.reader_progress.get(&reader.remote) == Some(&index) {
-            return;
-        }
-        self.reader_progress.insert(reader.remote.clone(), index);
-        if let Err(e) = progress::save(&self.reader_progress) {
-            if cfg!(debug_assertions) {
-                eprintln!("progresso: {e}");
-            }
-        }
-    }
 
     /// Última página pediu a próxima: abre o capítulo seguinte da mesma pasta, ou o próximo capítulo
     /// guardado no contêiner aberto.
     fn reader_next_chapter(&mut self, ctx: &egui::Context) {
-        let Some(reader) = &self.reader else { return };
+        let Some(reader) = &self.reader.current else { return };
         if reader.pages.is_empty() {
             return;
         }
@@ -4014,7 +2175,7 @@ impl App {
         // continua no arquivo seguinte da pasta (o acervo põe `Caps. 1-100.zip` e `Caps. 101-200.zip`
         // lado a lado) em vez de parar no fim do primeiro.
         let mut from = name.clone();
-        if let Some(container) = self.container.clone()
+        if let Some(container) = self.reader.container.clone()
             && container.chapters.iter().any(|chapter| *chapter == name)
         {
             if let Some(next) = next_chapter(container.chapters.iter().map(String::as_str), &name) {
@@ -4023,9 +2184,9 @@ impl App {
             }
             from = container.title.clone();
         }
-        let Some(listing) = &self.listing else { return };
+        let Some(listing) = &self.explorer.listing else { return };
         if let Some(next) = next_chapter(listing.files.iter().map(|file| file.name.as_str()), &from) {
-            let remote = join_path(&self.path, &next);
+            let remote = join_path(&self.explorer.path, &next);
             self.open_reader(ctx, remote, next);
             return;
         }
@@ -4035,16 +2196,16 @@ impl App {
     /// Fim da pasta: se ela é uma versão dentro de um título (`Abara (2005)/Versão Chrono`), segue para
     /// o primeiro capítulo da versão seguinte em vez de parar no fim do primeiro volume.
     fn reader_next_folder(&mut self, ctx: &egui::Context) {
-        let Some(session) = self.session.clone() else { return };
-        let Some((parent, folder)) = self.path.rsplit_once('/') else { return };
+        let Some(session) = self.session.value.clone() else { return };
+        let Some((parent, folder)) = self.explorer.path.rsplit_once('/') else { return };
         // Fora de uma pasta de título o vizinho é outro mangá: emendar ali seria ler o título errado.
         if !is_title_folder(parent.rsplit('/').next().unwrap_or_default()) {
             return;
         }
-        let Some(reader) = self.reader.as_ref().filter(|reader| !reader.pages.is_empty()) else { return };
+        let Some(reader) = self.reader.current.as_ref().filter(|reader| !reader.pages.is_empty()) else { return };
         let id = reader.id;
         let (parent, folder) = (parent.to_owned(), folder.to_owned());
-        let tx = self.reader_tx.clone();
+        let tx = self.reader.tx.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             let found = (|| -> Result<Option<(String, String)>, String> {
@@ -4072,35 +2233,28 @@ impl App {
         });
     }
 
-    fn close_reader(&mut self) {
-        self.save_reader_progress();
-        if let Some(reader) = self.reader.take() {
-            reader.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        prune_reader_cache(None);
-    }
 
     fn reader_zoom_by(&mut self, delta: f32) {
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             reader.zoom = reader_zoom_step(reader.zoom, delta);
         }
     }
 
     fn reader_zoom_scale(&mut self, factor: f32) {
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             reader.zoom = reader_zoom_mul(reader.zoom, factor);
         }
     }
 
     fn reader_reset_zoom(&mut self) {
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             reader.zoom = 1.0;
             reader.pan = egui::Vec2::ZERO;
         }
     }
 
     fn reader_toggle_fit(&mut self) {
-        let fit = match &mut self.reader {
+        let fit = match &mut self.reader.current {
             Some(reader) => {
                 reader.fit_width = !reader.fit_width;
                 reader.pan = egui::Vec2::ZERO;
@@ -4108,21 +2262,29 @@ impl App {
             }
             None => return,
         };
-        self.settings.reader_fit_width = fit;
-        let _ = settings::save(&self.settings);
+        self.settings.current.reader_fit_width = fit;
+        let _ = settings::save(&self.settings.current);
     }
 
     /// Id no MyAnimeList da série que está aberta no leitor, achada pela pasta do arquivo.
     fn reader_mal_id(&self) -> Option<i64> {
-        let remote = &self.reader.as_ref()?.remote;
-        manga::series_for(self.mangas.as_deref().unwrap_or(&[]), remote)?.mal_id
+        let remote = &self.reader.current.as_ref()?.remote;
+        manga::series_for(self.catalog.manga_entries.as_deref().unwrap_or(&[]), remote)?.mal_id
+    }
+
+    /// Id no AniList da série aberta, quando ela veio de lá e não tem par no MAL: é o caso em que o
+    /// botão do leitor aponta para o AniList em vez do MyAnimeList.
+    fn reader_anilist_id(&self) -> Option<i64> {
+        let remote = &self.reader.current.as_ref()?.remote;
+        let entry = manga::series_for(self.catalog.manga_entries.as_deref().unwrap_or(&[]), remote)?;
+        (entry.mal_id.is_none() && entry.source == "anilist").then_some(entry.id)
     }
 
     fn reader_cycle_mode(&mut self) {
-        let mode = ReaderMode::of(&self.settings).next();
-        self.settings.reader_mode = mode.as_str().to_owned();
-        let _ = settings::save(&self.settings);
-        let Some(reader) = &mut self.reader else { return };
+        let mode = ReaderMode::of(&self.settings.current).next();
+        self.settings.current.reader_mode = mode.as_str().to_owned();
+        let _ = settings::save(&self.settings.current);
+        let Some(reader) = &mut self.reader.current else { return };
         reader.mode = mode;
         reader.pan = egui::Vec2::ZERO;
         if mode.is_webtoon() {
@@ -4145,7 +2307,7 @@ impl App {
     /// último quadro; o fim real só é conhecido no desenho, então `Last` fica em `f32::MAX` e é
     /// preso lá.
     fn reader_scroll_nav(&mut self, nav: ReaderNav) {
-        let Some(reader) = &mut self.reader else { return };
+        let Some(reader) = &mut self.reader.current else { return };
         let step = reader.webtoon_step.max(80.0) * 0.85;
         reader.webtoon_scroll = match nav {
             ReaderNav::Prev => (reader.webtoon_scroll - step).max(0.0),
@@ -4156,12 +2318,15 @@ impl App {
     }
 
     fn reader_goto(&mut self, ctx: &egui::Context, index: usize) {
-        let Some(reader) = &mut self.reader else { return };
+        let Some(reader) = &mut self.reader.current else { return };
         if reader.pages.is_empty() || index >= reader.pages.len() || index == reader.index {
             return;
         }
         reader.index = index;
         reader.pan = egui::Vec2::ZERO;
+        // Página que falhou (rede caiu, token venceu) volta a ser pedida quando o leitor passa por
+        // ela de novo: sem isto ela ficaria "carregando" para sempre nesta sessão.
+        reader.failed.remove(&index);
         if reader.mode.is_webtoon() {
             // Sem virada: a página vem do cache e a rolagem pula para ela.
             reader.webtoon_anchor = Some(index);
@@ -4179,7 +2344,7 @@ impl App {
                 reader.status = ReaderStatus::Loading;
             }
         }
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             trim_reader_cache(reader);
         }
         self.reader_prefetch(ctx);
@@ -4187,10 +2352,10 @@ impl App {
 
     fn poll_reader(&mut self, ctx: &egui::Context) {
         let mut changed = false;
-        while let Ok(msg) = self.reader_rx.try_recv() {
+        while let Ok(msg) = self.reader.rx.try_recv() {
             // Contêiner não é capítulo: o leitor sai de cena e o acervo lista os capítulos de dentro.
             if let ReaderMsg::Chapters { id, chapters } = &msg
-                && let Some(reader) = self.reader.as_ref().filter(|reader| reader.id == *id)
+                && let Some(reader) = self.reader.current.as_ref().filter(|reader| reader.id == *id)
             {
                 let source = if reader.file.exists() {
                     ContainerSource::File(reader.file.clone())
@@ -4198,39 +2363,39 @@ impl App {
                     ContainerSource::Remote(reader.remote.clone())
                 };
                 let container = Container { source, title: reader.title.clone(), chapters: chapters.clone() };
-                self.close_reader();
-                self.container = Some(container);
-                self.scroll = 0.0;
+                self.reader.close();
+                self.reader.container = Some(container);
+                self.explorer.scroll = 0.0;
                 changed = true;
                 continue;
             }
             // A pasta acabou e o próximo capítulo já veio resolvido da outra versão do título.
             if let ReaderMsg::NextChapter { id, remote, title } = &msg
-                && self.reader.as_ref().is_some_and(|reader| reader.id == *id)
+                && self.reader.current.as_ref().is_some_and(|reader| reader.id == *id)
             {
                 self.open_reader(ctx, remote.clone(), title.clone());
                 changed = true;
                 continue;
             }
-            let Some(reader) = &mut self.reader else { continue };
+            let Some(reader) = &mut self.reader.current else { continue };
             changed |= apply_reader_msg(reader, msg, |name, img| Some(texture_from(ctx, name, img)));
         }
         if changed {
             ctx.request_repaint();
         }
-        if let Some(reader) = &mut self.reader {
+        if let Some(reader) = &mut self.reader.current {
             trim_reader_cache(reader);
         }
         // Preenche o que faltar (página atual e vizinhas); sem nada faltando, não faz nada.
         self.reader_prefetch(ctx);
-        self.save_reader_progress();
+        self.reader.save_progress();
     }
 
     /// Decodifica em segundo plano a página atual e as vizinhas (`atual ± PREFETCH`), para a virada
     /// não pagar decode. Medido nos volumes do acervo: abrir o arquivo custa ~7 ms e decodificar
     /// domina (10–45 ms por página), então vale decodificar adiantado.
     fn reader_prefetch(&mut self, ctx: &egui::Context) {
-        let Some(reader) = &mut self.reader else { return };
+        let Some(reader) = &mut self.reader.current else { return };
         if reader.pages.is_empty() {
             return;
         }
@@ -4253,15 +2418,20 @@ impl App {
         }
         let id = reader.id;
         let file = reader.file.clone();
-        let tx = self.reader_tx.clone();
+        let source = reader.source.clone();
+        let cancel = reader.cancel.clone();
+        let tx = self.reader.tx.clone();
         for index in wanted {
             reader.pending.insert(index);
             let name = reader.pages[index].clone();
             let file = file.clone();
+            let source = source.clone();
+            let cancel = cancel.clone();
             let tx = tx.clone();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let msg = match chapter::page(&file, &name).and_then(|bytes| chapter::decode(&bytes)) {
+                let msg =
+                    match read_page(&source, &file, &name, Some(&cancel)).and_then(|bytes| chapter::decode(&bytes)) {
                     Ok(image) => ReaderMsg::Page { id, index, image },
                     Err(error) => ReaderMsg::Failed { id, index: Some(index), error },
                 };
@@ -4271,713 +2441,15 @@ impl App {
         }
     }
 
-    fn reader_overlay(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        let Some(view) = self.reader.as_ref().map(ReaderView::of) else { return };
-        p.rect_filled(full, CornerRadius::ZERO, Color32::from_rgb(9, 9, 12));
-
-        let bar = Rect::from_min_size(full.min, vec2(full.width(), 46.0));
-        p.rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(14, 14, 18));
-        text(p, pos2(bar.left() + 18.0, bar.center().y - 9.0), &view.title, font(13.5, 600), FOREGROUND());
-        text(p, pos2(bar.center().x, bar.center().y - 9.0), &view.counter, font(13.0, 500), MUTED());
-
-        // Controles, da direita para a esquerda: fechar, zoom, encaixe e modo de leitura.
-        let close = Rect::from_min_size(pos2(bar.right() - 46.0, bar.center().y - 15.0), vec2(30.0, 30.0));
-        let close_clicked =
-            icon_button(ui, p, close, ui.scope_id().with("reader-close"), Icon::X, FOREGROUND(), true, "Fechar (Esc)").clicked();
-        let zoom_rect = Rect::from_min_size(pos2(close.left() - 60.0, bar.center().y - 12.0), vec2(52.0, 24.0));
-        let zoom_clicked = reader_pill(
-            ui,
-            p,
-            zoom_rect,
-            ui.scope_id().with("reader-zoom"),
-            &format!("{}%", (view.zoom * 100.0).round() as i32),
-            view.zoom != 1.0,
-            "+ / - ampliam, 0 volta a 100%",
-        )
-        .clicked();
-        // No contínuo a coluna já acompanha a largura: o encaixe não tem o que alternar.
-        let fit_rect = Rect::from_min_size(pos2(zoom_rect.left() - 52.0, bar.center().y - 12.0), vec2(44.0, 24.0));
-        let fit_clicked = !view.mode.is_webtoon()
-            && reader_pill(ui, p, fit_rect, ui.scope_id().with("reader-fit"), "FIT", view.fit_width, "Ajustar pela largura (F)")
-                .clicked();
-        let mode_left = if view.mode.is_webtoon() { fit_rect.left() } else { fit_rect.left() - 52.0 };
-        let mode_rect = Rect::from_min_size(pos2(mode_left, bar.center().y - 12.0), vec2(44.0, 24.0));
-        let mode_clicked = reader_pill(
-            ui,
-            p,
-            mode_rect,
-            ui.scope_id().with("reader-mode"),
-            view.mode.label(),
-            view.mode != ReaderMode::Ltr,
-            "Modo de leitura: LTR ocidental, RTL mangá, WEB coluna contínua",
-        )
-        .clicked();
-        // A série aberta pode ter par no MyAnimeList; sem id, o botão não aparece.
-        let mal_id = self.reader_mal_id();
-        let mal_rect = Rect::from_min_size(pos2(mode_rect.left() - 52.0, bar.center().y - 12.0), vec2(44.0, 24.0));
-        let mal_clicked = mal_id.is_some()
-            && reader_pill(ui, p, mal_rect, ui.scope_id().with("reader-mal"), "MAL", false, "Abrir no MyAnimeList")
-                .clicked();
-
-        let body = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
-        if view.mode.is_webtoon() {
-            self.reader_webtoon(ui, p, body, &view);
-        } else {
-            self.reader_paged(ui, p, body, &view);
-        }
-        if mal_clicked && let Some(id) = mal_id {
-            if let Err(e) = auth::open_url(&mal_url(true, id)) {
-                self.player_error = Some(format!("abrir no MyAnimeList: {e}"));
-            }
-        }
-        if mode_clicked {
-            self.reader_cycle_mode();
-        }
-        if fit_clicked {
-            self.reader_toggle_fit();
-        }
-        if zoom_clicked {
-            self.reader_reset_zoom();
-        }
-        if close_clicked {
-            self.close_reader();
-        }
-    }
-
-    /// Uma página por vez: encaixa na janela (ou na largura), arrasta quando passa da tela e vira
-    /// clicando numa metade — invertida em RTL.
-    fn reader_paged(&mut self, ui: &mut egui::Ui, p: &egui::Painter, body: Rect, view: &ReaderView) {
-        // Encaixe: `FIT` usa a largura toda (a altura pede arrasto); o normal cabe inteiro na janela
-        // e nunca amplia além do tamanho original.
-        let fit_scale = |size: egui::Vec2| {
-            let fit = if view.fit_width {
-                body.width() / size.x
-            } else {
-                (body.width() / size.x).min(body.height() / size.y).min(1.0)
-            };
-            size * (fit * view.zoom)
-        };
-        let scaled = view.texture.as_ref().map(|tex| fit_scale(tex.size_vec2()));
-        if let (Some(tex), Some(scaled)) = (&view.texture, scaled) {
-            p.with_clip_rect(p.clip_rect().intersect(body)).image(
-                tex.id(),
-                Rect::from_center_size(body.center() + view.pan, scaled),
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else if let Some(err) = &view.error {
-            let x = body.center().x - text_width_p(p, err, font(13.0, 500)) / 2.0;
-            text(p, pos2(x, body.center().y), err, font(13.0, 500), Color32::from_rgb(220, 120, 120));
-        } else {
-            let msg = "Abrindo mangá…";
-            let x = body.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
-            text(p, pos2(x, body.center().y), msg, font(13.0, 500), MUTED());
-        }
-
-        // Ctrl+roda (ou gesto de zoom) amplia; roda sozinha não mexe em nada.
-        let wheel = ui.input(|i| i.zoom_delta());
-        if (wheel - 1.0).abs() > 0.001 {
-            self.reader_zoom_scale(wheel);
-        }
-        // Arrastar move a página ampliada; clicar numa metade vira (invertido em RTL).
-        let area = ui.interact(body, ui.scope_id().with("reader-body"), Sense::click_and_drag());
-        if area.dragged() {
-            let moved = clamp_pan(view.pan + area.drag_delta(), scaled.unwrap_or(body.size()), body.size());
-            if let Some(reader) = &mut self.reader {
-                reader.pan = moved;
-            }
-        }
-        if area.clicked() {
-            let left = area.interact_pointer_pos().map(|pos| pos.x < body.center().x).unwrap_or(false);
-            match reader_half_nav(view.mode, left) {
-                ReaderNav::Prev => self.reader_goto(ui.ctx(), view.index.saturating_sub(1)),
-                ReaderNav::Next if view.index >= view.pages.saturating_sub(1) => self.reader_next_chapter(ui.ctx()),
-                ReaderNav::Next => self.reader_goto(ui.ctx(), view.index + 1),
-                ReaderNav::First => self.reader_goto(ui.ctx(), 0),
-                ReaderNav::Last => self.reader_goto(ui.ctx(), view.pages.saturating_sub(1)),
-            }
-        }
-    }
-
-    /// Coluna contínua: as páginas empilham na largura da janela e a rolagem substitui a virada.
-    /// Página ainda não decodificada vira bloco vazio, para o layout não pular quando ela chega.
-    fn reader_webtoon(&mut self, ui: &mut egui::Ui, p: &egui::Painter, body: Rect, view: &ReaderView) {
-        if view.pages == 0 {
-            let (msg, color) = match &view.error {
-                Some(err) => (err.as_str(), Color32::from_rgb(220, 120, 120)),
-                None => ("Abrindo mangá…", MUTED()),
-            };
-            let x = body.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
-            text(p, pos2(x, body.center().y), msg, font(13.0, 500), color);
-            return;
-        }
-        let width = body.width() * view.zoom;
-        let (tops, heights) = webtoon_layout(view.pages, width, &view.ratios);
-        let total = tops[view.pages - 1] + heights[view.pages - 1];
-        let max_scroll = (total - body.height()).max(0.0);
-        // Roda do mouse rola (é o gesto do contínuo); Ctrl+roda continua ampliando.
-        let (wheel, zoom) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
-        if (zoom - 1.0).abs() > 0.001 {
-            self.reader_zoom_scale(zoom);
-        }
-        let area = ui.interact(body, ui.scope_id().with("reader-body"), Sense::drag());
-        let mut scroll = match view.anchor {
-            Some(anchor) => tops[anchor.min(view.pages - 1)],
-            None => view.scroll - wheel,
-        };
-        if area.dragged() {
-            scroll -= area.drag_delta().y;
-        }
-        let scroll = scroll.clamp(0.0, max_scroll);
-
-        let left = body.center().x - width / 2.0;
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        let clipped = p.with_clip_rect(p.clip_rect().intersect(body));
-        for index in 0..view.pages {
-            let rect = Rect::from_min_size(pos2(left, body.top() + tops[index] - scroll), vec2(width, heights[index]));
-            if !body.intersects(rect) {
-                continue;
-            }
-            match view.cache.get(&index) {
-                Some(tex) => clipped.image(tex.id(), rect, uv, Color32::WHITE),
-                None => clipped.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(18, 18, 24)),
-            };
-        }
-
-        // O contador segue a página que ocupa o centro da janela: é o que se está lendo.
-        let index = webtoon_page_at(&tops, scroll + body.height() * 0.5);
-        if let Some(reader) = &mut self.reader {
-            reader.webtoon_scroll = scroll;
-            reader.webtoon_step = body.height();
-            reader.webtoon_anchor = None;
-            reader.index = index;
-        }
-    }
-
     /// Grade de capas do catálogo. `unit` é o rótulo da contagem: `eps` no anime, `vols` no mangá.
-    fn catalog_grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, entries: &[catalog::Entry], unit: &str) {
-        if entries.is_empty() {
-            self.content_h = 0.0;
-            centered(p, clip.center().x, clip.center().y - 10.0, "Nenhum resultado encontrado");
-            return;
-        }
-        let cols = (((clip.width() + 16.0) / 200.0).floor() as usize).max(1);
-        let gap = 16.0;
-        let card_w = (clip.width() - gap * (cols as f32 - 1.0)) / cols as f32;
-        let cover_h = card_w * 1.5;
-        let card_h = cover_h + 62.0;
-        let rows = (entries.len() + cols - 1) / cols;
-        let total_h = rows as f32 * (card_h + gap);
 
-        self.content_h = total_h;
-        self.handle_scroll(ui, clip, (self.content_h - clip.height()).max(0.0));
-
-        let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
-        let cp = &clipped;
-        let mut navigate = None;
-        for (i, entry) in entries.iter().enumerate() {
-            let row = i / cols;
-            let col = i % cols;
-            let x = clip.left() + col as f32 * (card_w + gap);
-            let card = Rect::from_min_size(
-                pos2(x, clip.top() + row as f32 * (card_h + gap) - self.scroll),
-                vec2(card_w, card_h),
-            );
-            if !clip.intersects(card) {
-                continue;
-            }
-            self.ensure_cover(entry);
-            // Recorte no `clip`: card rolado para fora não pode roubar o clique da barra de letras.
-            let resp = ui.interact(card.intersect(clip), ui.scope_id().with(("catalog-card", entry.id, i)), Sense::click());
-            let hovered = resp.hovered();
-            cp.rect_filled(card, CornerRadius::same(RADIUS_CARD), if hovered { SECONDARY_HALF() } else { SURFACE() });
-            cp.rect_stroke(
-                card,
-                CornerRadius::same(RADIUS_CARD),
-                Stroke::new(1.0, if hovered { PRIMARY_THIRTY() } else { BORDER_HALF() }),
-                StrokeKind::Inside,
-            );
-            let cover = Rect::from_min_size(card.min, vec2(card_w, cover_h));
-            match self.covers.get(entry.id) {
-                Some(tex) => draw_cover(cp, tex, cover),
-                None => {
-                    cp.rect_filled(cover, CornerRadius { nw: RADIUS_CARD, ne: RADIUS_CARD, sw: 0, se: 0 }, SURFACE_ELEVATED());
-                    icons::draw(
-                        cp,
-                        Rect::from_center_size(cover.center(), vec2(28.0, 28.0)),
-                        Icon::Folder,
-                        MUTED(),
-                        2.0,
-                    );
-                }
-            }
-            let inner_w = card_w - 16.0;
-            let max_chars = (inner_w / 7.6).max(8.0) as usize;
-            text(cp, pos2(card.left() + 8.0, card.top() + cover_h + 6.0), &truncate(&entry.title, max_chars), font(13.0, 600), FOREGROUND());
-            let mut meta = Vec::new();
-            if let Some(year) = entry.year {
-                meta.push(year.to_string());
-            }
-            if let Some(eps) = entry.episodes {
-                meta.push(format!("{eps} {unit}"));
-            }
-            let meta = meta.join(" • ");
-            text(cp, pos2(card.left() + 8.0, card.top() + cover_h + 26.0), &truncate(&meta, max_chars + 4), font(11.0, 400), MUTED());
-            if let Some(score) = entry.score {
-                let score = format!("{score:.2}");
-                let sw = text_width_p(cp, &score, font(11.0, 500));
-                let sx = card.right() - 8.0 - sw;
-                icons::draw(
-                    cp,
-                    Rect::from_min_size(pos2(sx - 13.0, card.top() + cover_h + 28.0), vec2(10.0, 10.0)),
-                    Icon::Star,
-                    WARNING(),
-                    1.6,
-                );
-                text(cp, pos2(sx, card.top() + cover_h + 26.0), &score, font(11.0, 500), MUTED());
-            }
-            if resp.clicked() {
-                navigate = Some(entry.folder());
-            }
-        }
-        if let Some(target) = navigate {
-            self.catalog_mode = false;
-            self.mangas_mode = false;
-            self.settings.catalog = false;
-            let _ = settings::save(&self.settings);
-            self.go(ui.ctx(), target);
-        }
-    }
-
-    fn grid(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
-        let cols = columns_for_width(clip.width());
-        let twice_grid = theme::is_twice();
-        let gap = 18.0;
-        let row_gap = if twice_grid { 26.0 } else { 16.0 };
-        let top_pad = if twice_grid { 16.0 } else { 4.0 };
-        let card_w = (clip.width() - gap * (cols as f32 - 1.0)) / cols as f32;
-        let total_rows = (files.len() + cols - 1) / cols;
-        let total_h = top_pad + total_rows as f32 * (82.0 + row_gap);
-        self.content_h = total_h + 8.0;
-        self.handle_scroll(ui, clip, (self.content_h - clip.height()).max(0.0));
-
-        let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
-        let p = &clipped;
-        let mut navigate = None;
-        let mut download = None;
-        let mut menu: Option<(Pos2, CtxTarget)> = None;
-        let now = ui.input(|i| i.time);
-
-        for (i, entry) in files.iter().enumerate() {
-            let row = i / cols;
-            let col = i % cols;
-            let x = clip.left() + col as f32 * (card_w + gap);
-            let mut card = Rect::from_min_size(
-                pos2(x, clip.top() + top_pad + row as f32 * (82.0 + row_gap) - self.scroll),
-                vec2(card_w, 82.0),
-            );
-            if !clip.intersects(card) {
-                continue;
-            }
-            let is_selected = self.selected.contains(&entry.name);
-            let check_hit = Rect::from_min_size(pos2(card.right() - 36.0, card.top() + 10.0), vec2(32.0, 32.0));
-            let check_visual = Rect::from_center_size(check_hit.center(), vec2(20.0, 20.0));
-
-            let hovered = ui.rect_contains_pointer(card.intersect(clip));
-            if hovered {
-                card = card.translate(vec2(0.0, -4.0));
-            }
-            let check_hit = if hovered { check_hit.translate(vec2(0.0, -4.0)) } else { check_hit };
-            let check_visual = if hovered { check_visual.translate(vec2(0.0, -4.0)) } else { check_visual };
-
-            let check_clicked = if hovered || is_selected {
-                draw_checkbox(ui, p, check_hit, check_visual, ui.scope_id().with(("card-chk", i)), is_selected)
-            } else {
-                false
-            };
-
-            let card_hit = if hovered || is_selected {
-                Rect::from_min_max(card.min, pos2(check_hit.left(), card.bottom()))
-            } else {
-                card
-            };
-            // Recorte no `clip`: card fora da área visível não pode roubar o clique do cabeçalho.
-            let resp = ui.interact(card_hit.intersect(clip), ui.scope_id().with(("card", i)), Sense::click());
-
-            if check_clicked {
-                if is_selected {
-                    self.selected.remove(&entry.name);
-                } else {
-                    self.selected.insert(entry.name.clone());
-                }
-            } else if resp.double_clicked() && !entry.is_directory {
-                // Duplo clique em episódio: baixar (e cancela o play do primeiro clique).
-                self.play_click = None;
-                download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size));
-            } else if resp.clicked() {
-                let remote = join_path(&self.path, &entry.name);
-                if entry.is_directory {
-                    self.folder_click = Some((now, remote.clone(), entry.name.clone()));
-                    navigate = Some(remote);
-                } else {
-                    self.play_click = Some((now + PLAY_CLICK_DELAY, remote, entry.name.clone()));
-                }
-            }
-            if resp.secondary_clicked() {
-                let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(card.center());
-                let path = join_path(&self.path, &entry.name);
-                menu = Some((
-                    pos,
-                    if entry.is_directory {
-                        CtxTarget::Folder { path, name: entry.name.clone() }
-                    } else {
-                        CtxTarget::File { remote: path, name: entry.name.clone(), size: entry.size }
-                    },
-                ));
-            }
-
-            let twice = theme::is_twice();
-            if twice && hovered {
-                card = card.translate(vec2(-2.0, -2.0));
-            }
-            if twice {
-                let off = if hovered { vec2(6.0, 6.0) } else { vec2(4.0, 4.0) };
-                let (card_bg, title_fg, meta_fg, tile_bg) = if entry.is_directory {
-                    theme::twice_folder_palette(i)
-                } else {
-                    (SURFACE(), FOREGROUND(), MUTED(), SURFACE_ELEVATED())
-                };
-                let card_rad = if entry.is_directory {
-                    CornerRadius { nw: 0, ne: 18, sw: 18, se: 18 }
-                } else {
-                    CornerRadius::same(18)
-                };
-                let neon = theme::is_twice_dark();
-                let outline = if is_selected {
-                    PRIMARY_THIRTY()
-                } else if neon && hovered {
-                    theme::NEON_HOVER
-                } else if neon && entry.is_directory && i % 3 != 1 {
-                    theme::APRICOT
-                } else {
-                    BORDER()
-                };
-                if neon && (hovered || is_selected || card_bg == theme::APRICOT) {
-                    twice_glow(p, card, card_rad, if hovered { PRIMARY() } else { outline }, 34);
-                } else {
-                    p.rect_filled(card.translate(off), card_rad, SHADOW());
-                }
-                if entry.is_directory {
-                    let tab = Rect::from_min_size(pos2(card.left(), card.top() - 10.0), vec2(card.width() * 0.42, 12.0));
-                    let tab_rad = CornerRadius { nw: 8, ne: 12, sw: 0, se: 0 };
-                    p.rect_filled(tab, tab_rad, card_bg);
-                    // Contorno apenas em volta da aba (esquerda, topo, direita) para unir com o corpo da pasta.
-                    p.rect_stroke(tab, tab_rad, Stroke::new(2.0, outline), StrokeKind::Inside);
-                }
-                p.rect_filled(card, card_rad, card_bg);
-                p.rect_stroke(
-                    card,
-                    card_rad,
-                    Stroke::new(if is_selected { 3.0 } else { 2.0 }, outline),
-                    StrokeKind::Inside,
-                );
-                if entry.is_directory {
-                    // Cobre a linha interna entre a aba e o topo esquerdo do card.
-                    p.line_segment(
-                        [pos2(card.left() + 2.0, card.top() + 1.0), pos2(card.left() + card.width() * 0.42 - 2.0, card.top() + 1.0)],
-                        Stroke::new(4.0, card_bg),
-                    );
-                }
-                draw_focus_ring(p, card, 18, resp.has_focus());
-
-                let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
-                p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), tile_bg);
-                p.rect_stroke(tile, CornerRadius::same(RADIUS_TILE), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
-                let icon_color = if neon && !entry.is_directory {
-                    FOREGROUND()
-                } else if entry.is_directory && i % 3 == 2 {
-                    WHITE()
-                } else {
-                    Color32::from_rgb(0x2a, 0x0f, 0x22)
-                };
-                icons::draw(
-                    p,
-                    Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
-                    if entry.is_directory { Icon::Folder } else { Icon::File },
-                    icon_color,
-                    2.0,
-                );
-                if hovered || is_selected {
-                    paint_checkbox(p, check_visual, is_selected);
-                }
-                explorer_entry_name(
-                    p,
-                    pos2(card.left() + 81.0, card.top() + 19.0),
-                    card.width() - 115.0,
-                    entry,
-                    font(16.0, 700),
-                    title_fg,
-                );
-                let meta = if entry.is_directory {
-                    format!("pasta • {}", format_date(&entry.modified))
-                } else {
-                    format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
-                };
-                text(p, pos2(card.left() + 81.0, card.top() + 43.0), &meta, font(12.0, 600), meta_fg);
-            } else {
-                p.rect_filled(card.translate(vec2(0.0, 1.0)), CornerRadius::same(RADIUS_CARD), SHADOW());
-                p.rect_filled(
-                    card,
-                    CornerRadius::same(RADIUS_CARD),
-                    if hovered || is_selected { SECONDARY_HALF() } else { SURFACE() },
-                );
-                p.rect_stroke(
-                    card,
-                    CornerRadius::same(RADIUS_CARD),
-                    Stroke::new(
-                        1.0,
-                        if is_selected {
-                            PRIMARY()
-                        } else if hovered {
-                            PRIMARY_THIRTY()
-                        } else {
-                            BORDER_HALF()
-                        },
-                    ),
-                    StrokeKind::Inside,
-                );
-                draw_focus_ring(p, card, RADIUS_CARD, resp.has_focus());
-
-                let tile = Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(48.0, 48.0));
-                if entry.is_directory {
-                    gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
-                } else {
-                    p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), SURFACE_ELEVATED());
-                }
-                icons::draw(
-                    p,
-                    Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
-                    if entry.is_directory { Icon::Folder } else { Icon::File },
-                    if entry.is_directory { WHITE() } else { MUTED() },
-                    2.0,
-                );
-
-                // Redesenha o checkbox por cima do fundo do card quando visível.
-                if hovered || is_selected {
-                    paint_checkbox(p, check_visual, is_selected);
-                }
-
-                explorer_entry_name(
-                    p,
-                    pos2(card.left() + 81.0, card.top() + 19.0),
-                    card.width() - 115.0,
-                    entry,
-                    font(16.0, 600),
-                    if hovered { PRIMARY() } else { FOREGROUND() },
-                );
-                let meta = if entry.is_directory {
-                    format!("Folder • {}", format_date(&entry.modified))
-                } else {
-                    format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
-                };
-                text(p, pos2(card.left() + 81.0, card.top() + 43.0), &meta, font(12.0, 400), MUTED());
-            }
-        }
-
-        if let Some(path) = navigate {
-            self.go(ui.ctx(), path);
-        }
-        if let Some((remote, name, size)) = download {
-            self.start_download(ui.ctx(), remote, name, size);
-        }
-        if let Some((pos, target)) = menu {
-            self.ctx_menu = Some((pos, target, now));
-        }
-    }
-
-    fn table(&mut self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) {
-        let height = 44.5 + 49.0 * files.len() as f32;
-        self.content_h = height;
-        self.handle_scroll(ui, clip, (height - clip.height()).max(0.0));
-        let outer = Rect::from_min_size(pos2(clip.left(), clip.top() - self.scroll), vec2(clip.width(), height));
-        let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
-        let p = &clipped;
-
-        let radius = CornerRadius::same(RADIUS_TABLE);
-        let outline = if is_twice_dark() {
-            p.rect_filled(outer, radius, SURFACE());
-            BORDER()
-        } else {
-            BORDER_HALF()
-        };
-        p.rect_stroke(outer, radius, Stroke::new(1.0, outline), StrokeKind::Inside);
-
-        let inner_left = outer.left() + 1.0;
-        let inner_right = outer.right() - 1.0;
-        let inner_w = inner_right - inner_left;
-        let check_w = 48.0;
-        let action_w = 72.0;
-        let [name_w, size_w, date_w] = fit_table_cols(self.table_cols, inner_w, check_w, action_w);
-
-        let head = Rect::from_min_size(pos2(inner_left, outer.top()), vec2(inner_w, 44.5));
-        let all_selected = !files.is_empty() && files.iter().all(|f| self.selected.contains(&f.name));
-        let hdr_chk_hit = Rect::from_min_size(pos2(inner_left + 8.0, head.center().y - 16.0), vec2(32.0, 32.0));
-        let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(20.0, 20.0));
-        if draw_checkbox(ui, p, hdr_chk_hit, hdr_chk_vis, ui.scope_id().with("tbl-chk-all"), all_selected) {
-            if all_selected {
-                self.selected.clear();
-            } else {
-                for f in files {
-                    self.selected.insert(f.name.clone());
-                }
-            }
-        }
-        paint_checkbox(p, hdr_chk_vis, all_selected);
-
-        let headers = [("Nome", name_w), ("Tamanho", size_w), ("Modificado", date_w), ("Ações", action_w)];
-        let mut hx = inner_left + check_w;
-        for (label, cw) in headers {
-            text(p, pos2(hx + 8.0, head.center().y - 9.0), label, font(14.0, 500), MUTED());
-            hx += cw;
-        }
-        p.hline(inner_left..=inner_right, head.bottom(), Stroke::new(1.0, BORDER_THIRD()));
-
-        // Divisórias arrastáveis (estilo Explorer): 8 px sobre a borda, cursor de resize.
-        // A última (Modificado|Ações) fica fixa: a largura de Ações vem da direita.
-        let cols = [name_w, size_w, date_w];
-        let mut bx = inner_left + check_w;
-        for i in 0..2 {
-            bx += cols[i];
-            let hit = Rect::from_min_size(pos2(bx - 4.0, head.top()), vec2(8.0, head.height())).intersect(clip);
-            let resp = ui.interact(hit, ui.scope_id().with(("col-resize", i)), Sense::drag());
-            if resp.hovered() || resp.dragged() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            }
-            let dx = resp.drag_delta().x;
-            if resp.dragged() && dx != 0.0 {
-                self.table_cols = Some(drag_col(cols, i, dx));
-            }
-        }
-
-        let mut navigate = None;
-        let mut download = None;
-        let mut menu: Option<(Pos2, CtxTarget)> = None;
-        let now = ui.input(|i| i.time);
-
-        for (i, entry) in files.iter().enumerate() {
-            let y = head.bottom() + i as f32 * 49.0;
-            let row = Rect::from_min_size(pos2(inner_left, y), vec2(inner_w, 49.0));
-            if !clip.intersects(row) {
-                continue;
-            }
-            let is_selected = self.selected.contains(&entry.name);
-            let chk_hit = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 16.0), vec2(32.0, 32.0));
-            let chk_vis = Rect::from_center_size(chk_hit.center(), vec2(20.0, 20.0));
-            let act_btn = Rect::from_min_size(pos2(row.right() - action_w + 16.0, row.center().y - 16.0), vec2(32.0, 32.0));
-            let row_hit = Rect::from_min_max(pos2(chk_hit.right(), row.top()), pos2(act_btn.left(), row.bottom()));
-
-            // Recorte no `clip`: linha fora da área visível não pode roubar o clique do cabeçalho.
-            let resp = ui.interact(row_hit.intersect(clip), ui.scope_id().with(("row", i)), Sense::click());
-            let hovered = ui.rect_contains_pointer(row.intersect(clip));
-            if hovered || is_selected {
-                p.rect_filled(row, CornerRadius::same(0), SECONDARY_HALF());
-            }
-            if i > 0 {
-                p.hline(inner_left..=inner_right, y, Stroke::new(1.0, BORDER_THIRD()));
-            }
-            draw_focus_ring(p, row, 0, resp.has_focus());
-
-            if draw_checkbox(ui, p, chk_hit, chk_vis, ui.scope_id().with(("tbl-chk", i)), is_selected) {
-                if is_selected {
-                    self.selected.remove(&entry.name);
-                } else {
-                    self.selected.insert(entry.name.clone());
-                }
-            }
-            paint_checkbox(p, chk_vis, is_selected);
-
-            icons::draw(
-                p,
-                Rect::from_min_size(pos2(row.left() + check_w + 8.0, row.center().y - 10.0), vec2(20.0, 20.0)),
-                if entry.is_directory { Icon::Folder } else { Icon::File },
-                if entry.is_directory { PRIMARY() } else { MUTED() },
-                2.0,
-            );
-            explorer_entry_name(
-                p,
-                pos2(row.left() + check_w + 38.0, row.center().y - 11.0),
-                name_w - 44.0,
-                entry,
-                font(16.0, 500),
-                FOREGROUND(),
-            );
-            let size = if entry.is_directory { "—".to_owned() } else { format_size(entry.size) };
-            text(p, pos2(row.left() + check_w + name_w + 8.0, row.center().y - 9.0), &size, font(14.0, 400), MUTED());
-            text(
-                p,
-                pos2(row.left() + check_w + name_w + size_w + 8.0, row.center().y - 9.0),
-                &format_date(&entry.modified),
-                font(14.0, 400),
-                MUTED(),
-            );
-
-            let act_icon = if entry.is_directory { Icon::ChevronRight } else { Icon::Download };
-            let act_tip = if entry.is_directory { "Abrir pasta" } else { "Baixar arquivo" };
-            let act_resp = icon_button(ui, p, act_btn, ui.scope_id().with(("tbl-act", i)), act_icon, MUTED(), true, act_tip);
-
-            if act_resp.clicked() {
-                // Botão de ação: baixar arquivo ou abrir pasta.
-                if entry.is_directory {
-                    navigate = Some(join_path(&self.path, &entry.name));
-                } else {
-                    download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size));
-                }
-            } else if resp.double_clicked() && !entry.is_directory {
-                self.play_click = None;
-                download = Some((join_path(&self.path, &entry.name), entry.name.clone(), entry.size));
-            } else if resp.clicked() {
-                let remote = join_path(&self.path, &entry.name);
-                if entry.is_directory {
-                    self.folder_click = Some((now, remote.clone(), entry.name.clone()));
-                    navigate = Some(remote);
-                } else {
-                    self.play_click = Some((now + PLAY_CLICK_DELAY, remote, entry.name.clone()));
-                }
-            }
-            if resp.secondary_clicked() {
-                let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(row.center());
-                menu = Some((
-                    pos,
-                    if entry.is_directory {
-                        CtxTarget::Folder { path: join_path(&self.path, &entry.name), name: entry.name.clone() }
-                    } else {
-                        CtxTarget::File {
-                            remote: join_path(&self.path, &entry.name),
-                            name: entry.name.clone(),
-                            size: entry.size,
-                        }
-                    },
-                ));
-            }
-        }
-
-        if let Some(path) = navigate {
-            self.go(ui.ctx(), path);
-        }
-        if let Some((remote, name, size)) = download {
-            self.start_download(ui.ctx(), remote, name, size);
-        }
-        if let Some((pos, target)) = menu {
-            self.ctx_menu = Some((pos, target, now));
-        }
-    }
-
+    /// Barra de baixo do explorador: a contagem do que está aberto e as ações em lote.
     fn explorer_footer(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         p.rect_filled(rect, CornerRadius { nw: 0, ne: 0, sw: RADIUS_CARD, se: RADIUS_CARD }, SECONDARY_HALF());
         p.hline(rect.left()..=rect.right(), rect.top(), Stroke::new(1.0, BORDER_HALF()));
 
-        if let Some(id) = self.active_playlist {
-            if let Some(pl) = self.playlists.get(id) {
+        if let Some(id) = self.playlists.active {
+            if let Some(pl) = self.playlists.store.get(id) {
                 let cy = rect.center().y;
                 let mut x = rect.left() + 14.0;
                 x += draw_badge(p, pos2(x, cy - 15.0), &pl.items.len().to_string(), "episódios", Icon::Play) + 10.0;
@@ -4989,26 +2461,15 @@ impl App {
             }
         }
 
-        if let Some(container) = &self.container {
+        if let Some(container) = &self.reader.container {
             let cy = rect.center().y;
             let count = container.chapters.len().to_string();
             draw_badge(p, pos2(rect.left() + 14.0, cy - 15.0), &count, "capítulos", Icon::File);
             return;
         }
 
-        let (folders, files, bytes) = self.counts();
         let stacked = rect.height() > 44.0;
-        let cy = rect.top() + 22.0;
-        let mut x = rect.left() + 14.0;
-
-        x += draw_badge(p, pos2(x, cy - 15.0), &folders.to_string(), "pastas", Icon::Folder) + 8.0;
-        x += draw_badge(p, pos2(x, cy - 15.0), &files.to_string(), "arquivos", Icon::File) + 12.0;
-        if bytes > 0 {
-            let bw = text_width_p(p, &format_size(bytes), font(12.0, 500));
-            text(p, pos2(x, cy - 8.0), &format_size(bytes), font(12.0, 500), MUTED());
-            x += bw + 12.0;
-        }
-
+        let mut x = self.footer_counts(p, rect, rect.top() + 22.0);
         if stacked {
             x = rect.left() + 14.0;
         }
@@ -5020,33 +2481,58 @@ impl App {
             x += draw_badge(p, pos2(x, cy - 15.0), &format!("{have}/{want}"), "volumes", Icon::Info) + 12.0;
         }
 
+        self.footer_folder_buttons(ui, p, x, cy);
+        self.footer_selection(ui, p, rect, cy, stacked);
+    }
+
+    /// Contagem da pasta aberta: pastas, arquivos e o tamanho somado. Devolve o x livre à direita.
+    fn footer_counts(&self, p: &egui::Painter, rect: Rect, cy: f32) -> f32 {
+        let (folders, files, bytes) = self.explorer.counts();
+        let mut x = rect.left() + 14.0;
+
+        x += draw_badge(p, pos2(x, cy - 15.0), &folders.to_string(), "pastas", Icon::Folder) + 8.0;
+        x += draw_badge(p, pos2(x, cy - 15.0), &files.to_string(), "arquivos", Icon::File) + 12.0;
+        if bytes > 0 {
+            let bw = text_width_p(p, &format_size(bytes), font(12.0, 500));
+            text(p, pos2(x, cy - 8.0), &format_size(bytes), font(12.0, 500), MUTED());
+            x += bw + 12.0;
+        }
+        x
+    }
+
+    /// Os dois botões da pasta aberta: mandar a pasta inteira para a playlist ou streamar em sequência.
+    fn footer_folder_buttons(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32) {
         // Pasta inteira para a playlist ou streaming direto em sequência.
-        let folder_items = self.folder_items();
+        let folder_items = self.explorer.folder_items();
         let folder_btn = Rect::from_min_size(pos2(x, cy - 16.0), vec2(150.0, 32.0));
         if secondary_button(
             ui,
             p,
-            folder_btn,
-            ui.scope_id().with("pl-add-folder"),
+            ButtonSpec {
+                rect: folder_btn,
+                id: ui.scope_id().with("pl-add-folder"),
+                enabled: !folder_items.is_empty(),
+                tooltip: "Adicionar todos os vídeos desta pasta à playlist",
+            },
             "Adicionar pasta",
-            !folder_items.is_empty(),
-            "Adicionar todos os vídeos desta pasta à playlist",
         )
         .clicked()
         {
-            self.pl_picker_anchor = Some(folder_btn);
+            self.playlists.picker_anchor = Some(folder_btn);
             self.add_to_playlist(folder_items.clone());
         }
-        if self.selected.is_empty() && !folder_items.is_empty() {
+        if self.explorer.selected.is_empty() && !folder_items.is_empty() {
             let stream_btn = Rect::from_min_size(pos2(folder_btn.right() + 8.0, cy - 16.0), vec2(138.0, 32.0));
             if secondary_button(
                 ui,
                 p,
-                stream_btn,
-                ui.scope_id().with("folder-stream"),
+                ButtonSpec {
+                    rect: stream_btn,
+                    id: ui.scope_id().with("folder-stream"),
+                    enabled: true,
+                    tooltip: "Reproduzir todos os episódios desta pasta em sequência",
+                },
                 "Streamar pasta",
-                true,
-                "Reproduzir todos os episódios desta pasta em sequência",
             )
             .clicked()
             {
@@ -5055,9 +2541,12 @@ impl App {
                 self.play_queue_current(ui.ctx());
             }
         }
+    }
 
+    /// Ações dos itens marcados, à direita: baixar em lote, adicionar à playlist e limpar a seleção.
+    fn footer_selection(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, cy: f32, stacked: bool) {
         // Ações de seleção à direita (download em lote ainda não existe no núcleo: botão desabilitado).
-        let sel_count = self.selected.len();
+        let sel_count = self.explorer.selected.len();
         let mut rx = rect.right() - 14.0;
         let dl_w = 160.0;
         rx -= dl_w;
@@ -5067,17 +2556,27 @@ impl App {
         } else {
             "Marque itens no checkbox para baixar em lote"
         };
-        if primary_button(ui, p, dl_rect, ui.scope_id().with("bulk-dl"), "Baixar selecionados", sel_count > 0, dl_tip)
+        if primary_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: dl_rect,
+                id: ui.scope_id().with("bulk-dl"),
+                enabled: sel_count > 0,
+                tooltip: dl_tip,
+            },
+            "Baixar selecionados",
+        )
             .clicked()
         {
-            let items = self.selected_items();
+            let items = self.explorer.selected_items();
             for item in items {
                 self.start_download(ui.ctx(), item.path, item.name, item.size);
             }
         }
 
         if sel_count > 0 {
-            let items = self.selected_items();
+            let items = self.explorer.selected_items();
 
             rx -= 8.0;
             let add_w = 168.0;
@@ -5086,15 +2585,17 @@ impl App {
             if secondary_button(
                 ui,
                 p,
-                add_rect,
-                ui.scope_id().with("pl-add-selected"),
+                ButtonSpec {
+                    rect: add_rect,
+                    id: ui.scope_id().with("pl-add-selected"),
+                    enabled: true,
+                    tooltip: "Adicionar os marcados à playlist",
+                },
                 "Adicionar à playlist",
-                true,
-                "Adicionar os marcados à playlist",
             )
             .clicked()
             {
-                self.pl_picker_anchor = Some(add_rect);
+                self.playlists.picker_anchor = Some(add_rect);
                 self.add_to_playlist(items);
             }
 
@@ -5102,8 +2603,18 @@ impl App {
             let clr_w = 72.0;
             rx -= clr_w;
             let clr_rect = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(clr_w, 32.0));
-            if secondary_button(ui, p, clr_rect, ui.scope_id().with("bulk-clear"), "Limpar", true, "Limpar seleção").clicked() {
-                self.selected.clear();
+            if secondary_button(
+                ui,
+                p,
+                ButtonSpec {
+                    rect: clr_rect,
+                    id: ui.scope_id().with("bulk-clear"),
+                    enabled: true,
+                    tooltip: "Limpar seleção",
+                },
+                "Limpar",
+            ).clicked() {
+                self.explorer.selected.clear();
             }
             let sel_label = if sel_count == 1 { "1 selecionado".to_owned() } else { format!("{sel_count} selecionados") };
             let sw = text_width_p(p, &sel_label, font(12.0, 500));
@@ -5112,1623 +2623,34 @@ impl App {
         }
     }
 
-    fn selected_items(&self) -> Vec<playlist::Item> {
-        let Some(listing) = &self.listing else { return Vec::new() };
-        let mut items: Vec<playlist::Item> = listing
-            .files
-            .iter()
-            .filter(|f| !f.is_directory && self.selected.contains(&f.name))
-            .map(|f| playlist::Item { path: join_path(&self.path, &f.name), name: f.name.clone(), size: f.size })
-            .collect();
-        items.sort_by(|a, b| natural_cmp(&a.name, &b.name));
-        items
-    }
 
-    fn folder_items(&self) -> Vec<playlist::Item> {
-        let Some(listing) = &self.listing else { return Vec::new() };
-        let mut items: Vec<playlist::Item> = listing
-            .files
-            .iter()
-            .filter(|f| !f.is_directory && is_media(&f.name))
-            .map(|f| playlist::Item { path: join_path(&self.path, &f.name), name: f.name.clone(), size: f.size })
-            .collect();
-        items.sort_by(|a, b| natural_cmp(&a.name, &b.name));
-        items
-    }
-
-    fn set_player_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
-        self.player_fullscreen = on;
-        self.player_controls_at = ctx.input(|i| i.time);
-        self.track_menu = None;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
-    }
-
-    /// Fecha o player: sai do fullscreen e para o mpv (`stop` descarrega o arquivo, então o
-    /// vídeo não continua carregando em fundo com o card escondido).
-    fn close_player(&mut self, ctx: &egui::Context, player: &player::SharedPlayer) {
-        if self.player_fullscreen {
-            self.set_player_fullscreen(ctx, false);
-        }
-        if let Ok(pl) = player.lock() {
-            pl.stop();
-        }
-        self.player_hidden = true;
-        self.track_menu = None;
-    }
-
-    /// Player embutido no desenho do player da Crunchyroll: o vídeo ocupa o card e a barra de
-    /// controles fica **por cima** dele, com gradiente preto embaixo, transporte em ícones e a
-    /// linha do tempo na cor do app (medidas tiradas do player de referência a 1889x816).
-    fn player_overlay(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        let Some(player) = self.player.clone() else { return };
-        if self.player_hidden || self.show_connect_modal() {
-            return;
-        }
-        let now = ui.input(|i| i.time);
-        if ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) || ui.input(|i| i.pointer.any_down()) {
-            self.player_controls_at = now;
-        }
-        if !self.player_fullscreen {
-            self.player_controls_at = now;
-        }
-        let fullscreen = self.player_fullscreen;
-        // Em tela cheia, três segundos com o mouse parado escondem controles e cursor.
-        let controls_visible =
-            !fullscreen || now - self.player_controls_at < 3.0 || self.track_menu.is_some();
-        if fullscreen && !controls_visible {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-        }
-
-        if !ui.ctx().egui_wants_keyboard_input() {
-            let (space, left, right, esc, f, m) = ui.input(|i| {
-                (
-                    i.key_pressed(egui::Key::Space),
-                    i.key_pressed(egui::Key::ArrowLeft),
-                    i.key_pressed(egui::Key::ArrowRight),
-                    i.key_pressed(egui::Key::Escape),
-                    i.key_pressed(egui::Key::F),
-                    i.key_pressed(egui::Key::M),
-                )
-            });
-            if let Ok(pl) = player.lock() {
-                if space {
-                    pl.toggle_pause();
-                }
-                if left {
-                    pl.skip(-10.0);
-                }
-                if right {
-                    pl.skip(10.0);
-                }
-                if m {
-                    pl.toggle_mute();
-                }
-            }
-            if f {
-                self.set_player_fullscreen(ui.ctx(), !fullscreen);
-            }
-            if esc && fullscreen {
-                self.set_player_fullscreen(ui.ctx(), false);
-            }
-            // Volume pelas setas: toque = 5%; segurando mais de 1 s, 10% a cada 0,25 s.
-            let (up_pressed, down_pressed, up_held, down_held) = ui.input(|i| {
-                (
-                    i.key_pressed(egui::Key::ArrowUp),
-                    i.key_pressed(egui::Key::ArrowDown),
-                    i.key_down(egui::Key::ArrowUp),
-                    i.key_down(egui::Key::ArrowDown),
-                )
-            });
-            let dir = if up_pressed { 1.0 } else if down_pressed { -1.0 } else { 0.0 };
-            let held = if self.player_vol_keys.dir > 0.0 { up_held } else { down_held };
-            let current = player.lock().map(|p| p.volume()).unwrap_or(70.0);
-            if let Some(v) = self.player_vol_keys.step(dir, held, now, current) {
-                self.apply_player_volume(&player, v, now);
-            }
-            if self.player_vol_keys.pressed_at > 0.0 {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
-            }
-        }
-
-        // O card mantém o tamanho de sempre; por dentro o vídeo é 16:9 e a barra cobre a base dele.
-        let card = if fullscreen {
-            full
-        } else {
-            Rect::from_center_size(
-                full.center(),
-                vec2((full.width() - 80.0).min(1100.0), (full.height() - 80.0).min(760.0)),
-            )
-        };
-        if fullscreen {
-            p.rect_filled(full, CornerRadius::ZERO, Color32::BLACK);
-        } else {
-            p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
-            p.rect_filled(card, CornerRadius::same(RADIUS_CARD), Color32::BLACK);
-        }
-        let (vw, vh) = if card.width() / card.height() > 16.0 / 9.0 {
-            (card.height() * 16.0 / 9.0, card.height())
-        } else {
-            (card.width(), card.width() * 9.0 / 16.0)
-        };
-        let video = Rect::from_center_size(card.center(), vec2(vw.max(1.0), vh.max(1.0)));
-        let bars = player_bar_geom(video);
-
-        // Clique fora do card (fora do fullscreen) fecha o player. O fundo entra antes do vídeo
-        // e dos botões, então clique neles não conta como clique no fundo.
-        if !fullscreen {
-            let backdrop = ui.interact(full, ui.scope_id().with("player-backdrop"), Sense::click());
-            let outside = ui
-                .input(|i| i.pointer.interact_pos())
-                .is_some_and(|pos| !card.contains(pos));
-            if backdrop.clicked() && outside {
-                self.close_player(ui.ctx(), &player);
-                return;
-            }
-        }
-
-        let video_resp = ui.interact(video, ui.scope_id().with("player-video"), Sense::click());
-        let on_bar = ui
-            .input(|i| i.pointer.interact_pos())
-            .is_some_and(|pos| bars.bar.contains(pos));
-        if !on_bar && video_resp.double_clicked() {
-            self.set_player_fullscreen(ui.ctx(), !fullscreen);
-        } else if !on_bar && video_resp.clicked() {
-            if let Ok(pl) = player.lock() {
-                pl.toggle_pause();
-            }
-            self.player_controls_at = now;
-        }
-
-        let cb_player = player.clone();
-        let callback = egui_glow::CallbackFn::new(move |info, painter| {
-            if let Ok(mut pl) = cb_player.lock() {
-                pl.render(painter.gl(), info);
-            }
-        });
-        ui.painter().add(egui::PaintCallback { rect: video, callback: Arc::new(callback) });
-
-
-        let (pos, dur, paused, err, volume, muted, cache) = match player.lock() {
-            Ok(pl) => (
-                pl.time_pos(),
-                pl.duration(),
-                pl.paused(),
-                pl.error.clone(),
-                pl.volume(),
-                pl.muted(),
-                pl.cache_ahead(),
-            ),
-            Err(_) => (0.0, 0.0, false, Some("player travado".to_owned()), 100.0, false, 0.0),
-        };
-
-        // Legendas: o mpv desenha na base do vídeo, que a barra cobre. Sobem enquanto a barra está
-        // visível e voltam ao padrão quando ela some.
-        let wanted_pos = if controls_visible { sub_pos_for(video.height()) } else { 100.0 };
-        if (wanted_pos - self.player_sub_pos).abs() > 0.01 {
-            self.player_sub_pos = wanted_pos;
-            if let Ok(pl) = player.lock() {
-                pl.set_sub_pos(wanted_pos);
-            }
-        }
-
-
-        // Capítulos (abertura/encerramento) só existem depois que o arquivo carregou: lê uma vez
-        // por (título, duração) para não consultar a propriedade a cada frame.
-        if dur > 0.0
-            && (self.player_chapters_for.0 != self.player_title
-                || (self.player_chapters_for.1 - dur).abs() > 1.0)
-        {
-            if let Ok(pl) = player.lock() {
-                self.player_chapters = pl.chapters();
-            }
-            self.player_chapters_for = (self.player_title.clone(), dur);
-        }
-
-        if controls_visible {
-            let top = Rect::from_min_size(
-                video.min,
-                vec2(video.width(), 92.0_f32.min(video.height() * 0.45)),
-            );
-            vgradient(p, top, Color32::from_black_alpha(170), Color32::TRANSPARENT);
-            let title = truncate(&self.player_title, 80);
-            text(p, pos2(video.left() + 20.0, video.top() + 16.0), &title, font(16.0, 600), WHITE());
-            // Botão do MyAnimeList ao lado do título: sem par no MAL, não aparece. A posição é presa
-            // dentro do vídeo, senão um título longo em janela estreita joga a etiqueta para fora.
-            let mal_id = self.player_mal_id();
-            let mal_x = (32.0 + text_width_p(p, &title, font(16.0, 600))).clamp(0.0, (video.width() - 60.0).max(0.0));
-            let mal_rect =
-                Rect::from_min_size(pos2(video.left() + mal_x, video.top() + 12.0), vec2(44.0, 24.0));
-            let mal_clicked = mal_id.is_some()
-                && reader_pill(ui, p, mal_rect, ui.scope_id().with("player-mal"), "MAL", false, "Abrir no MyAnimeList")
-                    .clicked();
-            if mal_clicked && let Some(id) = mal_id {
-                if let Err(e) = auth::open_url(&mal_url(false, id)) {
-                    self.player_error = Some(format!("abrir no MyAnimeList: {e}"));
-                }
-            }
-            if let Some(e) = &err {
-                let msg = truncate(e, 90);
-                let tw = text_width_p(p, &msg, font(12.0, 500));
-                let pill =
-                    Rect::from_center_size(pos2(video.center().x, video.top() + 56.0), vec2(tw + 24.0, 26.0));
-                p.rect_filled(pill, CornerRadius::same(13), Color32::from_black_alpha(200));
-                text(
-                    p,
-                    pos2(pill.center().x - tw / 2.0, pill.center().y - 8.0),
-                    &msg,
-                    font(12.0, 500),
-                    DESTRUCTIVE(),
-                );
-            }
-
-            vgradient(p, bars.bar, Color32::TRANSPARENT, Color32::BLACK);
-
-            text(p, pos2(bars.time_l.left(), bars.time_l.top()), &mmss(pos), font(14.0, 700), WHITE());
-            let total = mmss(dur);
-            let tw = text_width_p(p, &total, font(14.0, 700));
-            text(p, pos2(bars.time_r.right() - tw, bars.time_r.top()), &total, font(14.0, 700), WHITE());
-            self.player_timeline(ui, p, &player, bars.track, pos, dur, pos + cache);
-
-            let live = player.lock().is_ok();
-            let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(44.0, 44.0));
-
-            let play_r = box_at(bars.row.left());
-            if player_button(
-                ui,
-                p,
-                play_r,
-                ui.scope_id().with("player-play"),
-                if paused { Icon::Play } else { Icon::Pause },
-                20.0,
-                if paused { "Reproduzir (espaço)" } else { "Pausar (espaço)" },
-                live,
-            )
-            .clicked()
-            {
-                if let Ok(pl) = player.lock() {
-                    pl.toggle_pause();
-                }
-            }
-            let next_r = box_at(bars.row.left() + 44.0);
-            let has_next = self.queue_pos + 1 < self.queue.len();
-            if player_button(
-                ui,
-                p,
-                next_r,
-                ui.scope_id().with("player-next"),
-                Icon::Next,
-                22.0,
-                "Próximo episódio",
-                has_next,
-            )
-            .clicked()
-            {
-                self.queue_step(ui.ctx(), 1);
-            }
-            let vol_r = box_at(bars.row.left() + 88.0);
-            let vol_panel = volume_panel_rect(vol_r);
-            // Aberto enquanto o mouse estiver no ícone **ou no próprio controle**: antes ele fechava
-            // no meio do caminho, porque o ícone deixa de estar em hover quando o mouse sobe.
-            let pointer_over = ui
-                .input(|i| i.pointer.hover_pos())
-                .is_some_and(|q| vol_r.contains(q) || vol_panel.contains(q));
-            let vol_resp = ui
-                .interact(vol_r, ui.scope_id().with("player-volume"), Sense::click())
-                .on_hover_text("Mudo (M) · volume com ↑ ↓");
-            if vol_resp.clicked() {
-                if let Ok(pl) = player.lock() {
-                    pl.toggle_mute();
-                }
-            }
-            let vol_color = if vol_resp.hovered() { WHITE() } else { Color32::from_white_alpha(235) };
-            player_icon(p, vol_r, if muted { Icon::VolumeX } else { Icon::Volume }, vol_color, 22.0);
-            let volume_open = pointer_over || self.player_volume_drag || now - self.player_volume_at < 0.4;
-            if volume_open {
-                self.player_volume_ui(ui, p, vol_panel, &player, volume, muted);
-            }
-            if now - self.player_volume_hint_at < 1.6 {
-                volume_popup(p, vol_r, vol_panel, video, volume, volume_open);
-            }
-            for (slot, icon, label, delta) in [
-                (3usize, Icon::Back10, "Voltar 10s", -10.0),
-                (4, Icon::Fwd10, "Avançar 10s", 10.0),
-            ] {
-                let r = box_at(bars.row.left() + 44.0 * slot as f32);
-                if player_button(ui, p, r, ui.scope_id().with(("player-skip", label)), icon, 22.0, label, live)
-                    .clicked()
-                {
-                    if let Ok(pl) = player.lock() {
-                        pl.skip(delta);
-                    }
-                }
-                player_num(p, r, "10");
-            }
-
-            let fs_r = box_at(bars.row.right() - 44.0);
-            if player_button(
-                ui,
-                p,
-                fs_r,
-                ui.scope_id().with("player-fs"),
-                if fullscreen { Icon::Minimize } else { Icon::Maximize },
-                20.0,
-                if fullscreen { "Sair da tela cheia (F)" } else { "Tela cheia (F)" },
-                true,
-            )
-            .clicked()
-            {
-                self.set_player_fullscreen(ui.ctx(), !fullscreen);
-            }
-            let gear_r = box_at(bars.row.right() - 88.0);
-            if player_button(
-                ui,
-                p,
-                gear_r,
-                ui.scope_id().with("player-gear"),
-                Icon::Settings,
-                20.0,
-                "Configurações do player",
-                true,
-            )
-            .clicked()
-            {
-                self.track_menu = match self.track_menu.as_deref() {
-                    Some("player") => None,
-                    _ => Some("player".to_owned()),
-                };
-            }
-            if self.track_menu.is_some() {
-                p.circle_filled(gear_r.center(), 20.0, Color32::from_white_alpha(26));
-            }
-            let close_r = box_at(bars.row.right() - 132.0);
-            if player_button(
-                ui,
-                p,
-                close_r,
-                ui.scope_id().with("player-close"),
-                Icon::X,
-                20.0,
-                "Fechar player",
-                true,
-            )
-            .clicked()
-            {
-                self.close_player(ui.ctx(), &player);
-                return;
-            }
-
-            // Pular abertura/encerramento: o capítulo do arquivo diz onde começa e termina.
-            if let Some((kind, target)) = skip_chapter_at(&self.player_chapters, dur, pos) {
-                let label = match kind {
-                    SkipKind::Opening => "Pular abertura",
-                    SkipKind::Ending => "Pular encerramento",
-                };
-                let tw = text_width_p(p, label, font(13.0, 700));
-                let pill = Rect::from_min_size(
-                    pos2(
-                        (bars.row.right() - tw - 26.0).max(bars.row.left()),
-                        bars.bar.top() - 40.0,
-                    ),
-                    vec2(tw + 26.0, 28.0),
-                );
-                let resp = ui
-                    .interact(pill, ui.scope_id().with("player-skip-chapter"), Sense::click())
-                    .on_hover_text("Pular o capítulo");
-                p.rect_filled(
-                    pill,
-                    CornerRadius::same(6),
-                    if resp.hovered() {
-                        SURFACE_ELEVATED()
-                    } else {
-                        player_panel()
-                    },
-                );
-                p.rect_stroke(
-                    pill,
-                    CornerRadius::same(6),
-                    Stroke::new(1.0, player_panel_border()),
-                    StrokeKind::Inside,
-                );
-                text(
-                    p,
-                    pos2(pill.left() + 13.0, pill.center().y - 8.0),
-                    label,
-                    font(13.0, 700),
-                    if resp.hovered() { player_accent() } else { WHITE() },
-                );
-                if resp.clicked() {
-                    if let Ok(pl) = player.lock() {
-                        pl.seek_exact(target);
-                    }
-                    self.player_controls_at = now;
-                }
-            }
-
-            if let Some(kind) = self.track_menu.clone() {
-                self.player_menu_ui(ui, p, &player, &kind, gear_r, video);
-            }
-        } else if fullscreen && ui.input(|i| i.pointer.any_click()) {
-            self.player_controls_at = now;
-        }
-
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
-    }
-
-    /// Linha do tempo: trilho de 4 px (laranja = tocado, cinza claro = em cache, cinza = resto),
-    /// bolinha só com o mouse em cima, e clique/arraste busca.
-    fn player_timeline(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        player: &player::SharedPlayer,
-        track: Rect,
-        pos: f64,
-        dur: f64,
-        buffered: f64,
-    ) {
-        let hit = Rect::from_min_max(
-            pos2(track.left(), track.center().y - 22.0),
-            pos2(track.right(), track.center().y + 22.0),
-        );
-        let resp = ui.interact(hit, ui.scope_id().with("player-timeline"), Sense::click_and_drag());
-        let hovered = resp.hovered() || resp.dragged();
-        let total = dur.max(0.001);
-        let frac = (pos / total).clamp(0.0, 1.0) as f32;
-        // Arquivo local (ou remoto já todo em cache) não tem trecho "carregando" para mostrar.
-        let cache = if buffered >= total - 0.5 {
-            0.0
-        } else {
-            (buffered / total).clamp(0.0, 1.0) as f32
-        };
-        let h = if hovered { 6.0 } else { 4.0 };
-        let radius = CornerRadius::same((h / 2.0) as u8);
-        let rail = Rect::from_center_size(track.center(), vec2(track.width(), h));
-        p.rect_filled(rail, radius, player_track());
-        if cache > frac {
-            p.rect_filled(
-                Rect::from_min_max(
-                    pos2(track.left() + track.width() * frac, rail.top()),
-                    pos2(track.left() + track.width() * cache, rail.bottom()),
-                ),
-                radius,
-                player_buffer(),
-            );
-        }
-        let played = track.left() + track.width() * frac;
-        p.rect_filled(Rect::from_min_max(rail.min, pos2(played, rail.bottom())), radius, player_accent());
-
-        let cursor = ui.input(|i| i.pointer.interact_pos()).map(|q| q.x);
-        let hovered = hovered && cursor.is_some();
-        if hovered {
-            if let Some(x) = cursor {
-                p.circle_filled(pos2(played, rail.center().y), 7.0, player_accent());
-                p.circle_stroke(pos2(played, rail.center().y), 7.0, Stroke::new(2.0, Color32::BLACK));
-                let time = (x - track.left()) / track.width();
-                let label = mmss(time.clamp(0.0, 1.0) as f64 * total);
-                let tw = text_width_p(p, &label, font(12.0, 600));
-                let cx = x.clamp(track.left() + tw / 2.0 + 8.0, track.right() - tw / 2.0 - 8.0);
-                let bubble =
-                    Rect::from_center_size(pos2(cx, rail.top() - 16.0), vec2(tw + 16.0, 22.0));
-                p.rect_filled(bubble, CornerRadius::same(11), Color32::from_black_alpha(210));
-                text(
-                    p,
-                    pos2(bubble.center().x - tw / 2.0, bubble.center().y - 8.0),
-                    &label,
-                    font(12.0, 600),
-                    WHITE(),
-                );
-            }
-        }
-        if resp.clicked() || resp.dragged() || resp.drag_stopped() {
-            if let Some(x) = cursor {
-                let time = ((x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * total;
-                if let Ok(pl) = player.lock() {
-                    // Arrastando: busca por keyframe, que responde na hora; ao soltar ou clicar, a
-                    // posição exata.
-                    if resp.dragged() {
-                        pl.seek(time);
-                    } else {
-                        pl.seek_exact(time);
-                    }
-                }
-            }
-        }
-    }
 
     /// Volume salvo do tipo atual: vídeo e áudio têm valores próprios, ambos começam em 70%.
     fn saved_player_volume(&self) -> u32 {
-        if self.player_audio {
-            self.settings.volume_audio
+        if self.player.audio {
+            self.settings.current.volume_audio
         } else {
-            self.settings.volume_video
+            self.settings.current.volume_video
         }
     }
 
-    /// Aplica o volume (slider ou teclas), guarda no tipo certo e marca o balão com a %.
-    fn apply_player_volume(&mut self, player: &player::SharedPlayer, value: f64, now: f64) {
-        let value = value.clamp(0.0, 100.0).round();
-        if let Ok(pl) = player.lock() {
-            pl.set_volume(value);
-            if pl.muted() && value > 0.0 {
-                pl.toggle_mute();
-            }
-        }
-        let slot =
-            if self.player_audio { &mut self.settings.volume_audio } else { &mut self.settings.volume_video };
-        if *slot != value as u32 {
-            *slot = value as u32;
-            let _ = settings::save(&self.settings);
-        }
-        self.player_volume_hint_at = now;
-        self.player_controls_at = now;
-    }
-
-    /// Volume no hover do ícone: controle vertical de 100 px sobre o botão, como no player de
-    /// referência (o slider horizontal do app sumiu da barra).
-    fn player_volume_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        panel: Rect,
-        player: &player::SharedPlayer,
-        volume: f64,
-        muted: bool,
-    ) {
-        p.rect_filled(panel, CornerRadius::same(8), Color32::from_black_alpha(215));
-        let resp = ui.interact(panel, ui.scope_id().with("player-volume-slider"), Sense::click_and_drag());
-        let now = ui.input(|i| i.time);
-        if resp.hovered() || resp.dragged() {
-            self.player_volume_at = now;
-        }
-        if resp.drag_started() {
-            self.player_volume_drag = true;
-        }
-        if resp.drag_stopped() {
-            self.player_volume_drag = false;
-        }
-        let track = Rect::from_center_size(panel.center(), vec2(4.0, panel.height() - 24.0));
-        if resp.dragged() || resp.clicked() {
-            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                let v = ((track.bottom() - pos.y) / track.height()).clamp(0.0, 1.0) * 100.0;
-                self.apply_player_volume(player, v as f64, now);
-            }
-        }
-        p.rect_filled(track, CornerRadius::same(2), player_track());
-        let frac = if muted { 0.0 } else { (volume / 100.0).clamp(0.0, 1.0) as f32 };
-        let top = track.bottom() - track.height() * frac;
-        if frac > 0.0 {
-            p.rect_filled(
-                Rect::from_min_max(pos2(track.left(), top), track.max),
-                CornerRadius::same(2),
-                player_accent(),
-            );
-        }
-        p.circle_filled(pos2(track.center().x, top), 6.0, WHITE());
-    }
-
-    /// Menu da engrenagem no desenho do player de referência: cartão de 320 px colado acima da
-    /// barra, linhas de 50 px, valor em cinza à direita e a lista de opções no lugar das linhas.
-    fn player_menu_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        player: &player::SharedPlayer,
-        kind: &str,
-        anchor: Rect,
-        bounds: Rect,
-    ) {
-        const W: f32 = 320.0;
-        const ROW: f32 = 50.0;
-
-        #[derive(Clone)]
-        enum Act {
-            Back,
-            Open(&'static str),
-            Pick(f64),
-            Prev,
-        }
-        struct Row {
-            label: String,
-            value: String,
-            selected: bool,
-            disabled: bool,
-            act: Act,
-        }
-
-        let (tracks, speed) = match player.lock() {
-            Ok(pl) => (pl.tracks(), pl.speed()),
-            Err(_) => (Vec::new(), 1.0),
-        };
-        let current = |k: &str| {
-            tracks
-                .iter()
-                .find(|t| t.kind == k && t.selected)
-                .map(|t| t.label())
-                .unwrap_or_else(|| "Nenhum".to_owned())
-        };
-
-        let sub_title = match kind {
-            "audio" => Some("Áudio"),
-            "sub" => Some("Legendas/CC"),
-            "speed" => Some("Velocidade"),
-            _ => None,
-        };
-        let mut rows: Vec<Row> = Vec::new();
-        if let Some(title) = sub_title {
-            rows.push(Row {
-                label: title.to_owned(),
-                value: String::new(),
-                selected: false,
-                disabled: false,
-                act: Act::Back,
-            });
-            match kind {
-                "speed" => {
-                    for s in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] {
-                        rows.push(Row {
-                            label: format!("{s}x"),
-                            value: String::new(),
-                            selected: (speed - s).abs() < 0.01,
-                            disabled: false,
-                            act: Act::Pick(s),
-                        });
-                    }
-                }
-                _ => {
-                    if kind == "sub" {
-                        rows.push(Row {
-                            label: "Desativadas".to_owned(),
-                            value: String::new(),
-                            selected: !tracks.iter().any(|t| t.kind == "sub" && t.selected),
-                            disabled: false,
-                            act: Act::Pick(-1.0),
-                        });
-                    }
-                    for t in tracks.iter().filter(|t| t.kind == kind) {
-                        rows.push(Row {
-                            label: t.label(),
-                            value: String::new(),
-                            selected: t.selected,
-                            disabled: false,
-                            act: Act::Pick(t.id as f64),
-                        });
-                    }
-                    if rows.len() == 1 {
-                        rows.push(Row {
-                            label: "Nenhuma faixa disponível".to_owned(),
-                            value: String::new(),
-                            selected: false,
-                            disabled: true,
-                            act: Act::Pick(-2.0),
-                        });
-                    }
-                }
-            }
-        } else {
-            for (label, value, target) in [
-                ("Áudio".to_owned(), current("audio"), "audio"),
-                ("Legendas/CC".to_owned(), current("sub"), "sub"),
-                ("Velocidade de reprodução".to_owned(), format!("{speed}x"), "speed"),
-            ] {
-                rows.push(Row { label, value, selected: false, disabled: false, act: Act::Open(target) });
-            }
-            // O player de referência não tem botão de episódio anterior; aqui a ação mora no menu
-            // para não perder o recurso da fila.
-            if self.queue_pos > 0 {
-                rows.push(Row {
-                    label: "Episódio anterior".to_owned(),
-                    value: String::new(),
-                    selected: false,
-                    disabled: false,
-                    act: Act::Prev,
-                });
-            }
-        }
-
-        let h = rows.len() as f32 * ROW;
-        let x = (anchor.right() - W).clamp(bounds.left() + 8.0, (bounds.right() - W - 8.0).max(bounds.left() + 8.0));
-        let y = (anchor.top() - h).clamp(bounds.top() + 8.0, (bounds.bottom() - h - 8.0).max(bounds.top() + 8.0));
-        let panel = Rect::from_min_size(pos2(x, y), vec2(W, h));
-        p.rect_filled(panel, CornerRadius::same(8), player_panel());
-        p.rect_stroke(
-            panel,
-            CornerRadius::same(8),
-            Stroke::new(1.0, player_panel_border()),
-            StrokeKind::Inside,
-        );
-
-        let mut action: Option<Act> = None;
-        for (i, row) in rows.iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(panel.left(), panel.top() + i as f32 * ROW), vec2(W, ROW));
-            let resp = ui.interact(rect, ui.scope_id().with(("pm", kind, i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(14));
-            }
-            let cy = rect.center().y;
-            let tx = if matches!(row.act, Act::Back) {
-                icons::draw(
-                    p,
-                    Rect::from_center_size(pos2(rect.left() + 20.0, cy), vec2(16.0, 16.0)),
-                    Icon::ArrowLeft,
-                    MUTED(),
-                    2.0,
-                );
-                rect.left() + 44.0
-            } else {
-                rect.left() + 20.0
-            };
-            let label_color = if row.disabled { MUTED() } else { WHITE() };
-            text(p, pos2(tx, cy - 9.0), &truncate(&row.label, 34), font(14.0, 500), label_color);
-            if !row.value.is_empty() {
-                let v = truncate(&row.value, 24);
-                let vw = text_width_p(p, &v, font(14.0, 400));
-                text(
-                    p,
-                    pos2(rect.right() - 20.0 - 20.0 - vw, cy - 9.0),
-                    &v,
-                    font(14.0, 400),
-                    Color32::from_rgb(0xbb, 0xbb, 0xbb),
-                );
-            }
-            if matches!(row.act, Act::Open(_)) {
-                icons::draw(
-                    p,
-                    Rect::from_center_size(pos2(rect.right() - 26.0, cy), vec2(16.0, 16.0)),
-                    Icon::ChevronRight,
-                    Color32::from_rgb(0xbb, 0xbb, 0xbb),
-                    2.0,
-                );
-            }
-            if row.selected {
-                icons::draw(
-                    p,
-                    Rect::from_center_size(pos2(rect.right() - 22.0, cy), vec2(16.0, 16.0)),
-                    Icon::Check,
-                    player_accent(),
-                    2.0,
-                );
-            }
-            if resp.clicked() && !row.disabled {
-                action = Some(row.act.clone());
-            }
-        }
-
-        match action {
-            Some(Act::Back) => self.track_menu = Some("player".to_owned()),
-            Some(Act::Open(target)) => self.track_menu = Some(target.to_owned()),
-            Some(Act::Prev) => {
-                self.track_menu = None;
-                self.queue_step(ui.ctx(), -1);
-            }
-            Some(Act::Pick(value)) => {
-                if let Ok(pl) = player.lock() {
-                    if kind == "speed" {
-                        pl.set_speed(value);
-                    } else if value < 0.0 {
-                        pl.disable_track(kind);
-                    } else {
-                        pl.set_track(kind, value as i64);
-                    }
-                }
-                self.track_menu = Some("player".to_owned());
-            }
-            None => {}
-        }
-
-        if ui.input(|i| i.pointer.any_click())
-            && ui
-                .input(|i| i.pointer.interact_pos())
-                .is_some_and(|pos| !panel.contains(pos) && !anchor.contains(pos))
-        {
-            self.track_menu = None;
-        }
-    }
-
-    fn transfer_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        draw_panel(p, rect, RADIUS_CARD);
-
-        let header_h = 60.0;
-        let header = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
-        p.hline(header.left()..=header.right(), header.bottom(), Stroke::new(1.0, BORDER_HALF()));
-
-        let cy = header.center().y;
-        icons::draw(
-            p,
-            Rect::from_min_size(pos2(header.left() + 16.0, cy - 9.0), vec2(18.0, 18.0)),
-            Icon::Download,
-            PRIMARY(),
-            2.0,
-        );
-        let title_size = if header.width() < 300.0 { 16.0 } else { 18.0 };
-        text(p, pos2(header.left() + 42.0, cy - 10.0), "Transferências", font(title_size, 600), FOREGROUND());
-
-        // Fila: pausar/retomar todos os ativos e cancelar todos.
-        let jobs_now = self.jobs.lock().map(|j| j.clone()).unwrap_or_default();
-        let has_active = jobs_now.iter().any(|j| j.started && j.is_active());
-        let any_paused = jobs_now.iter().any(|j| j.started && j.pause.load(std::sync::atomic::Ordering::Relaxed));
-        let cancel_r = Rect::from_min_size(pos2(header.right() - 44.0, cy - 16.0), vec2(32.0, 32.0));
-        let pause_r = Rect::from_min_size(pos2(cancel_r.left() - 36.0, cy - 16.0), vec2(32.0, 32.0));
-        let clean_r = Rect::from_min_size(pos2(pause_r.left() - 36.0, cy - 16.0), vec2(32.0, 32.0));
-        let has_done = jobs_now.iter().any(|j| !j.is_active());
-        if icon_button(
-            ui,
-            p,
-            clean_r,
-            ui.scope_id().with("queue-clean"),
-            Icon::Check,
-            FOREGROUND(),
-            has_done,
-            "Limpar concluídos",
-        )
-        .clicked()
-        {
-            if let Ok(mut jobs) = self.jobs.lock() {
-                clear_done_jobs(&mut jobs);
-            }
-            self.save_queue();
-        }
-        if icon_button(
-            ui,
-            p,
-            pause_r,
-            ui.scope_id().with("queue-pause"),
-            if any_paused { Icon::Play } else { Icon::Pause },
-            FOREGROUND(),
-            has_active,
-            if any_paused { "Retomar fila" } else { "Pausar fila" },
-        )
-        .clicked()
-        {
-            let pause = !any_paused;
-            if let Ok(mut jobs) = self.jobs.lock() {
-                for job in jobs.iter_mut() {
-                    if job.started && !job.cancelled && job.error.is_none() {
-                        job.pause.store(pause, std::sync::atomic::Ordering::Relaxed);
-                        job.reset_speed();
-                    }
-                }
-            }
-        }
-        if icon_button(
-            ui,
-            p,
-            cancel_r,
-            ui.scope_id().with("queue-cancel"),
-            Icon::X,
-            FOREGROUND(),
-            !jobs_now.is_empty(),
-            "Cancelar todas as transferências",
-        )
-        .clicked()
-        {
-            if let Ok(mut jobs) = self.jobs.lock() {
-                for job in jobs.iter_mut() {
-                    if job.started {
-                        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-                    } else {
-                        job.cancelled = true;
-                    }
-                }
-            }
-            self.save_queue();
-        }
-
-        let list_rect = Rect::from_min_max(pos2(rect.left(), header.bottom()), rect.max).shrink(12.0);
-        let jobs = self.jobs.lock().map(|j| j.clone()).unwrap_or_default();
-
-        if jobs.is_empty() {
-            icons::draw(
-                p,
-                Rect::from_center_size(pos2(list_rect.center().x, list_rect.center().y - 22.0), vec2(28.0, 28.0)),
-                Icon::Download,
-                MUTED(),
-                2.0,
-            );
-            centered(p, list_rect.center().x, list_rect.center().y + 4.0, "Nenhuma transferência");
-            let hint = match &self.folder_plan {
-                Some(name) => format!(
-                    "Mapeando «{name}»… {} itens",
-                    self.plan_seen.load(std::sync::atomic::Ordering::Relaxed)
-                ),
-                None => "Um clique para reproduzir. Dois para baixar.".to_owned(),
-            };
-            let mut job = egui::text::LayoutJob::simple(hint, font(12.0, 400), MUTED(), list_rect.width());
-            job.halign = egui::Align::Center;
-            job.wrap.max_rows = 2;
-            let hint = p.layout_job(job);
-            let y = (list_rect.center().y + 28.0).min(list_rect.bottom() - hint.size().y);
-            p.galley(pos2(list_rect.center().x, y), hint, MUTED());
-            self.transfer_scroll = 0.0;
-            return;
-        }
-
-        let card_h = 68.0;
-        let gap = 10.0;
-        let total_h = jobs.len() as f32 * (card_h + gap) - gap;
-        if ui.rect_contains_pointer(list_rect) {
-            self.transfer_scroll -= ui.input(|i| i.smooth_scroll_delta.y);
-        }
-        self.transfer_scroll = self.transfer_scroll.clamp(0.0, (total_h - list_rect.height()).max(0.0));
-
-        let clipped = p.with_clip_rect(p.clip_rect().intersect(list_rect));
-        let tp = &clipped;
-        let mut resume: Option<u64> = None;
-        let mut cancelled_now: Vec<u64> = Vec::new();
-        for (i, job) in jobs.iter().enumerate() {
-            let y = list_rect.top() + i as f32 * (card_h + gap) - self.transfer_scroll;
-            let card = Rect::from_min_size(pos2(list_rect.left(), y), vec2(list_rect.width(), card_h));
-            if !list_rect.intersects(card) {
-                continue;
-            }
-            tp.rect_filled(card, CornerRadius::same(RADIUS_TABLE), SECONDARY_HALF());
-            tp.rect_stroke(card, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-
-            let pct = if job.total > 0 {
-                (job.done.min(job.total) as f32 / job.total as f32 * 100.0).round() as u32
-            } else {
-                0
-            };
-            let paused = job.pause.load(std::sync::atomic::Ordering::Relaxed);
-            let (status_label, status_color, bar_color) = if job.cancelled {
-                ("Cancelado".to_owned(), MUTED(), MUTED())
-            } else if let Some(e) = &job.error {
-                (format!("Erro: {}", truncate(e, 24)), DESTRUCTIVE(), DESTRUCTIVE())
-            } else if job.finished {
-                ("Concluído".to_owned(), SUCCESS(), SUCCESS())
-            } else if paused || !job.started {
-                ("Pausado".to_owned(), WARNING(), WARNING())
-            } else if job.waiting {
-                ("Na fila".to_owned(), MUTED(), MUTED())
-            } else {
-                (format!("{pct}%"), MUTED(), PRIMARY())
-            };
-
-            let status_label = truncate_w(tp, &status_label, font(12.0, 500), card.width() - 154.0);
-            let sw = text_width_p(tp, &status_label, font(12.0, 500));
-            text(tp, pos2(card.right() - 84.0 - sw, card.top() + 11.0), &status_label, font(12.0, 500), status_color);
-
-            // Nome ocupa só o que sobra à esquerda do status e dos dois botões.
-            let name_w = (card.width() - 104.0 - sw).max(40.0);
-            let name = truncate_w(tp, &job.name, font(13.0, 500), name_w);
-            text(tp, pos2(card.left() + 12.0, card.top() + 10.0), &name, font(13.0, 500), FOREGROUND());
-
-            let active = job.is_active();
-            let play_btn = Rect::from_min_size(pos2(card.right() - 76.0, card.top() + 6.0), vec2(32.0, 32.0));
-            if icon_button(
-                ui,
-                tp,
-                play_btn,
-                ui.scope_id().with(("job-pause", job.id)),
-                if paused || !job.started { Icon::Play } else { Icon::Pause },
-                FOREGROUND(),
-                active,
-                if paused || !job.started { "Retomar" } else { "Pausar" },
-            )
-            .clicked()
-            {
-                if job.started {
-                    job.pause.store(!paused, std::sync::atomic::Ordering::Relaxed);
-                    if let Ok(mut jobs) = self.jobs.lock() {
-                        if let Some(j) = find_job_mut(&mut jobs, job.id) {
-                            j.reset_speed();
-                        }
-                    }
-                } else {
-                    resume = Some(job.id);
-                }
-            }
-
-            let dis_btn = Rect::from_min_size(pos2(card.right() - 40.0, card.top() + 6.0), vec2(32.0, 32.0));
-            if icon_button(
-                ui,
-                tp,
-                dis_btn,
-                ui.scope_id().with(("job-cancel", job.id)),
-                Icon::X,
-                MUTED(),
-                active,
-                "Cancelar download",
-            )
-            .clicked()
-            {
-                if job.started {
-                    job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-                } else {
-                    cancelled_now.push(job.id);
-                }
-            }
-
-            let downloading = !paused && job.started && !job.waiting && !job.finished && !job.cancelled && job.error.is_none();
-            let detail_line = if job.total > 0 {
-                let base = format!("{} / {}", format_size(job.done as i64), format_size(job.total as i64));
-                if downloading && job.speed_bps > 0.0 {
-                    format!("{base} · {}", format_speed(job.speed_bps))
-                } else {
-                    base
-                }
-            } else if downloading && job.speed_bps > 0.0 {
-                format!("{} · {}", format_size(job.done as i64), format_speed(job.speed_bps))
-            } else {
-                String::new()
-            };
-            if !detail_line.is_empty() {
-                let detail_w = (card.width() - 24.0).max(40.0);
-                let detail = truncate_w(tp, &detail_line, font(11.0, 400), detail_w);
-                text(tp, pos2(card.left() + 12.0, card.top() + 31.0), &detail, font(11.0, 400), MUTED());
-            }
-
-            let bar = Rect::from_min_size(pos2(card.left() + 12.0, card.bottom() - 16.0), vec2(card.width() - 24.0, 4.0));
-            tp.rect_filled(bar, CornerRadius::same(2), BORDER());
-            if job.total > 0 {
-                let frac = (job.done.min(job.total) as f32 / job.total as f32).clamp(0.0, 1.0);
-                if frac > 0.0 {
-                    tp.rect_filled(
-                        Rect::from_min_size(bar.min, vec2(bar.width() * frac, 4.0)),
-                        CornerRadius::same(2),
-                        bar_color,
-                    );
-                }
-            }
-        }
-        if let Some(id) = resume {
-            self.start_job(ui.ctx(), id);
-        }
-        if !cancelled_now.is_empty() {
-            if let Ok(mut jobs) = self.jobs.lock() {
-                for id in cancelled_now {
-                    if let Some(job) = find_job_mut(&mut jobs, id) {
-                        job.cancelled = true;
-                    }
-                }
-            }
-            self.save_queue();
-        }
-    }
-
-    fn connect_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
-        let card = Rect::from_center_size(full.center(), vec2(440.0_f32.min(full.width() - 32.0), 240.0));
-        draw_panel(p, card, RADIUS_CARD);
-
-        let tile = Rect::from_min_size(card.min + vec2(28.0, 28.0), vec2(44.0, 44.0));
-        gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
-        icons::draw(p, Rect::from_center_size(tile.center(), vec2(22.0, 22.0)), Icon::Cloud, WHITE(), 2.0);
-        let mut bx = tile.right() + 12.0;
-        bx += text(p, pos2(bx, tile.top() + 6.0), "Anitsu", font(24.0, 700), WHITE());
-        text(p, pos2(bx, tile.top() + 6.0), " Cloud", font(24.0, 700), PRIMARY());
-
-        match &self.phase {
-            Phase::Loading => {
-                text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Conectando ao acervo", font(20.0, 600), FOREGROUND());
-                text(p, pos2(card.left() + 28.0, card.top() + 126.0), "Carregando sessão salva e listagem inicial…", font(14.0, 400), MUTED());
-            }
-            Phase::LoggingIn => {
-                text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Aguardando autorização", font(20.0, 600), FOREGROUND());
-                text(p, pos2(card.left() + 28.0, card.top() + 126.0), "Conclua o login com Discord no navegador.", font(14.0, 400), MUTED());
-                // Navegador que não abre não pode travar o login: o link fica aqui para copiar.
-                if let Some(url) = self.login_url.clone() {
-                    text(p, pos2(card.left() + 28.0, card.top() + 156.0), &truncate(&url, 52), font(11.0, 400), MUTED());
-                    let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(160.0, 36.0));
-                    if primary_button(ui, p, btn, ui.scope_id().with("copy-login"), "Copiar link", true, "Copiar o link de login").clicked() {
-                        ui.ctx().copy_text(url);
-                    }
-                }
-            }
-            Phase::LoggedOut => {
-                let note = self.login_note.clone();
-                text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Entre para acessar o acervo", font(20.0, 600), FOREGROUND());
-                match &note {
-                    Some(n) => {
-                        text(p, pos2(card.left() + 28.0, card.top() + 126.0), &truncate(n, 52), font(14.0, 400), DESTRUCTIVE());
-                    }
-                    None => {
-                        text(p, pos2(card.left() + 28.0, card.top() + 126.0), "O login abre no navegador do sistema via Discord.", font(14.0, 400), MUTED());
-                    }
-                }
-                let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(200.0, 36.0));
-                if primary_button(ui, p, btn, ui.scope_id().with("login"), "Entrar com Discord", true, "Abrir login no navegador").clicked() {
-                    self.login_start(ui.ctx());
-                }
-            }
-            Phase::Error(e) => {
-                let err = e.clone();
-                text(p, pos2(card.left() + 28.0, card.top() + 94.0), "Falha na conexão", font(20.0, 600), FOREGROUND());
-                text(p, pos2(card.left() + 28.0, card.top() + 126.0), &truncate(&err, 48), font(14.0, 400), DESTRUCTIVE());
-                let btn = Rect::from_min_size(pos2(card.left() + 28.0, card.bottom() - 64.0), vec2(160.0, 36.0));
-                if primary_button(ui, p, btn, ui.scope_id().with("retry"), "Tentar de novo", true, "Reconectar").clicked() {
-                    self.load_start(ui.ctx());
-                }
-            }
-            Phase::Ready => {}
-        }
-    }
-
-    fn other_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect, modal: Modal) {
-        p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
-        let w = 520.0_f32.min(full.width() - 32.0);
-        let h = match modal {
-            Modal::Settings => 740.0_f32.min(full.height() - 40.0),
-            Modal::About => 470.0_f32.min(full.height() - 40.0),
-        };
-        let card = Rect::from_center_size(full.center(), vec2(w, h));
-        draw_panel(p, card, RADIUS_CARD);
-
-        let close_btn = Rect::from_min_size(pos2(card.right() - 48.0, card.top() + 16.0), vec2(32.0, 32.0));
-        if icon_button(ui, p, close_btn, ui.scope_id().with("modal-close-x"), Icon::X, MUTED(), true, "Fechar").clicked() {
-            self.close_modal();
-            return;
-        }
-
-        match modal {
-            Modal::Settings => {
-                text(p, pos2(card.left() + 24.0, card.top() + 20.0), "Configurações", font(20.0, 600), FOREGROUND());
-                let cancel_btn = Rect::from_min_size(pos2(card.right() - 236.0, card.bottom() - 56.0), vec2(100.0, 36.0));
-                if secondary_button(ui, p, cancel_btn, ui.scope_id().with("settings-cancel"), "Cancelar", true, "Descartar").clicked() {
-                    self.close_modal();
-                }
-                let save_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
-                if primary_button(ui, p, save_btn, ui.scope_id().with("settings-save"), "Salvar", true, "Salvar preferências").clicked() {
-                    self.save_settings(ui.ctx());
-                }
-
-                // O corpo rola quando a janela é baixa demais; título e botões ficam fixos.
-                const BODY_END: f32 = 660.0;
-                let body = Rect::from_min_max(pos2(card.left(), card.top() + 56.0), pos2(card.right(), card.bottom() - 64.0));
-                let scroll_id = ui.scope_id().with("settings-scroll");
-                let max_scroll = (card.top() + BODY_END - body.bottom()).max(0.0);
-                let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-                let scroll = (ui.data(|d| d.get_temp::<f32>(scroll_id)).unwrap_or(0.0) - wheel).clamp(0.0, max_scroll);
-                ui.data_mut(|d| d.insert_temp(scroll_id, scroll));
-                let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
-                body_ui.set_clip_rect(body.intersect(ui.clip_rect()));
-                let ui = &mut body_ui;
-                let p = &p.with_clip_rect(p.clip_rect().intersect(body));
-                if max_scroll > 0.0 {
-                    let thumb = body.height() * body.height() / (body.height() + max_scroll);
-                    let top = body.top() + (body.height() - thumb) * scroll / max_scroll;
-                    p.rect_filled(Rect::from_min_size(pos2(card.right() - 10.0, top), vec2(4.0, thumb)), CornerRadius::same(2), BORDER());
-                }
-                let card = card.translate(vec2(0.0, -scroll));
-                let mut y = card.top() + 64.0;
-
-                text(p, pos2(card.left() + 24.0, y), "Destino dos downloads", font(13.0, 500), FOREGROUND());
-                y += 22.0;
-                let dest_box = Rect::from_min_size(pos2(card.left() + 24.0, y), vec2(card.width() - 48.0, 36.0));
-                p.rect_filled(dest_box, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                p.rect_stroke(dest_box, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-                ui.put(
-                    dest_box.shrink2(vec2(10.0, 7.0)),
-                    egui::TextEdit::singleline(&mut self.settings.download_dir)
-                        .frame(egui::Frame::NONE)
-                        .font(font(13.0, 400))
-                        .text_color(FOREGROUND())
-                        .align(egui::Align2::LEFT_CENTER),
-                );
-                y += 52.0;
-
-                // Quantas pastas cada download cria dentro do destino.
-                text(p, pos2(card.left() + 24.0, y), "Organização dos downloads", font(13.0, 500), FOREGROUND());
-                let lw = (card.width() - 68.0) / 3.0;
-                for (i, (label, value, tip)) in [
-                    ("Pasta do anime", "anime", "Naruto/01.mkv"),
-                    ("Como no acervo", "acervo", "Naruto/Temporada 1/[Grupo] Naruto/01.mkv"),
-                    ("Sem pasta", "flat", "01.mkv solto no destino; pasta baixada inteira mantém as subpastas"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (lw + 10.0), y + 22.0), vec2(lw, 34.0));
-                    let active = self.settings.download_layout == value;
-                    let resp = ui.interact(r, ui.scope_id().with(("download-layout", value)), Sense::click()).on_hover_text(tip);
-                    if active {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
-                    } else {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-                    }
-                    let tw = text_width_p(p, label, font(12.0, 500));
-                    text(p, pos2(r.center().x - tw / 2.0, r.center().y - 8.0), label, font(12.0, 500), if active { WHITE() } else { FOREGROUND() });
-                    if resp.clicked() {
-                        self.settings.download_layout = value.to_owned();
-                    }
-                }
-                y += 66.0;
-
-                let col_w = (card.width() - 60.0) / 2.0;
-                for (i, (label, value, min)) in [
-                    ("Threads por arquivo", &mut self.settings.threads, 1u32),
-                    ("Downloads simultâneos", &mut self.settings.concurrency, 1u32),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let x = card.left() + 24.0 + i as f32 * (col_w + 12.0);
-                    text(p, pos2(x, y), label, font(13.0, 500), FOREGROUND());
-                    let box_r = Rect::from_min_size(pos2(x, y + 22.0), vec2(col_w, 36.0));
-                    p.rect_filled(box_r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                    p.rect_stroke(box_r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-                    text(p, pos2(box_r.left() + 12.0, box_r.center().y - 9.0), &value.to_string(), font(14.0, 500), FOREGROUND());
-                    let minus = Rect::from_min_size(pos2(box_r.right() - 64.0, box_r.top() + 4.0), vec2(28.0, 28.0));
-                    let plus = Rect::from_min_size(pos2(box_r.right() - 34.0, box_r.top() + 4.0), vec2(28.0, 28.0));
-                    for (rect, sym, delta) in [(minus, "-", -1i32), (plus, "+", 1)] {
-                        let resp = ui.interact(rect, ui.scope_id().with(("step", i, sym)), Sense::click());
-                        if resp.hovered() {
-                            p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), SURFACE_ELEVATED());
-                        }
-                        let sw = text_width_p(p, sym, font(14.0, 600));
-                        text(p, pos2(rect.center().x - sw / 2.0, rect.center().y - 9.0), sym, font(14.0, 600), FOREGROUND());
-                        if resp.clicked() {
-                            *value = (*value as i32 + delta).clamp(min as i32, 4) as u32;
-                        }
-                    }
-                }
-                y += 70.0;
-
-                // Temas padrão e variantes da Galeria TWICE.
-                text(p, pos2(card.left() + 24.0, y), "Tema", font(13.0, 500), FOREGROUND());
-                let theme_w = (card.width() - 60.0) / 2.0;
-                let themes = [
-                    ("Escuro", "dark"),
-                    ("Claro", "light"),
-                    ("TWICE", "twice"),
-                    ("TWICE escuro", "twice-dark"),
-                ];
-                let pw = (card.width() - 48.0 + 10.0) / themes.len() as f32 - 10.0;
-                for (i, (label, value)) in themes.into_iter().enumerate() {
-                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (pw + 10.0), y + 22.0), vec2(pw, 34.0));
-                    let active = self.settings.theme == value;
-                    let resp = ui.interact(r, ui.scope_id().with(("theme", value)), Sense::click());
-                    let rad = if theme::is_twice() { 17 } else { RADIUS_CONTROL };
-                    if active {
-                        p.rect_filled(r, CornerRadius::same(rad), PRIMARY());
-                        if theme::is_twice() {
-                            p.rect_stroke(r, CornerRadius::same(rad), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
-                        }
-                    } else {
-                        p.rect_filled(r, CornerRadius::same(rad), if theme::is_twice() { SURFACE() } else { SECONDARY_HALF() });
-                        p.rect_stroke(r, CornerRadius::same(rad), Stroke::new(if theme::is_twice() { 2.0 } else { 1.0 }, if theme::is_twice() { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
-                    }
-                    let tw = text_width_p(p, label, font(13.0, 500));
-                    text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
-                    if resp.clicked() {
-                        self.select_theme(ui.ctx(), value, resp.interact_pointer_pos().unwrap_or(r.center()));
-                    }
-                }
-                y += 66.0;
-
-                // De quanto em quanto tempo o aviso para abrir o acervo volta.
-                text(p, pos2(card.left() + 24.0, y), "Aviso do acervo", font(13.0, 500), FOREGROUND());
-                let nw = (card.width() - 68.0) / 3.0;
-                for (i, (label, value)) in
-                    [("1 semana", "week"), ("2 semanas", "fortnight"), ("1 mês", "month")].into_iter().enumerate()
-                {
-                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (nw + 10.0), y + 22.0), vec2(nw, 34.0));
-                    let active = self.settings.acervo_notice_period == value;
-                    let resp = ui.interact(r, ui.scope_id().with(("acervo-notice", value)), Sense::click());
-                    if active {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
-                    } else {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-                    }
-                    let tw = text_width_p(p, label, font(12.0, 500));
-                    text(p, pos2(r.center().x - tw / 2.0, r.center().y - 8.0), label, font(12.0, 500), if active { WHITE() } else { FOREGROUND() });
-                    if resp.clicked() {
-                        self.settings.acervo_notice_period = value.to_owned();
-                    }
-                }
-                y += 66.0;
-
-                // Discord Rich Presence (ligado por padrão).
-                text(p, pos2(card.left() + 24.0, y), "Discord Rich Presence", font(13.0, 500), FOREGROUND());
-                for (i, (label, value)) in [("Ligado", true), ("Desligado", false)].into_iter().enumerate() {
-                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (theme_w + 12.0), y + 22.0), vec2(theme_w, 34.0));
-                    let active = self.settings.discord_presence == value;
-                    let resp = ui.interact(r, ui.scope_id().with(("discord-rpc", value)), Sense::click());
-                    if active {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
-                    } else {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-                    }
-                    let tw = text_width_p(p, label, font(13.0, 500));
-                    text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
-                    if resp.clicked() {
-                        self.settings.discord_presence = value;
-                    }
-                }
-                y += 46.0;
-
-                // Estilo do cartão: com a marca do AniGUI ou só o que está tocando.
-                for (i, (label, value)) in [("AniGUI", "app"), ("Genérico", "generico")].into_iter().enumerate() {
-                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (theme_w + 12.0), y + 14.0), vec2(theme_w, 34.0));
-                    let active = self.settings.discord_presence_style == value;
-                    let resp = ui.interact(r, ui.scope_id().with(("discord-style", value)), Sense::click());
-                    if active {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
-                    } else {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-                    }
-                    let tw = text_width_p(p, label, font(13.0, 500));
-                    text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
-                    if resp.clicked() {
-                        self.settings.discord_presence_style = value.to_owned();
-                    }
-                }
-                y += 60.0;
-
-                // Player: embutido (libmpv) ou executáveis externos.
-                text(p, pos2(card.left() + 24.0, y), "Player", font(13.0, 500), FOREGROUND());
-                let pw = (card.width() - 68.0) / 3.0;
-                for (i, (label, value)) in [("Embutido", "embedded"), ("MPV externo", "mpv"), ("VLC", "vlc")].into_iter().enumerate() {
-                    let r = Rect::from_min_size(pos2(card.left() + 24.0 + i as f32 * (pw + 10.0), y + 22.0), vec2(pw, 34.0));
-                    let active = self.settings.player == value;
-                    let resp = ui.interact(r, ui.scope_id().with(("player", value)), Sense::click());
-                    if active {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
-                    } else {
-                        p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-                    }
-                    let tw = text_width_p(p, label, font(12.0, 500));
-                    text(p, pos2(r.center().x - tw / 2.0, r.center().y - 8.0), label, font(12.0, 500), if active { WHITE() } else { FOREGROUND() });
-                    if resp.clicked() {
-                        self.settings.player = value.to_owned();
-                    }
-                }
-                y += 66.0;
-
-                // Caminhos dos executáveis externos (vazio = procurar no PATH).
-                for (i, (label, value)) in [
-                    ("Executável do MPV (vazio = PATH)", &mut self.settings.mpv_path),
-                    ("Executável do VLC (vazio = padrão)", &mut self.settings.vlc_path),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let x = card.left() + 24.0 + i as f32 * (theme_w + 12.0);
-                    text(p, pos2(x, y), label, font(11.0, 500), MUTED());
-                    let r = Rect::from_min_size(pos2(x, y + 18.0), vec2(theme_w, 34.0));
-                    p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                    p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-                    ui.put(
-                        r.shrink2(vec2(8.0, 6.0)),
-                        egui::TextEdit::singleline(value)
-                            .frame(egui::Frame::NONE)
-                            .font(font(12.0, 400))
-                            .text_color(FOREGROUND())
-                            .align(egui::Align2::LEFT_CENTER),
-                    );
-                }
-                y += 62.0;
-
-                if let Some(err) = &self.settings_error {
-                    text(p, pos2(card.left() + 24.0, y), &truncate(err, 60), font(12.0, 400), DESTRUCTIVE());
-                }
-            }
-            Modal::About => {
-                let mut bx = card.left() + 24.0;
-                bx += text(p, pos2(bx, card.top() + 20.0), "Ani", font(22.0, 700), FOREGROUND());
-                text(p, pos2(bx, card.top() + 20.0), "GUI", font(22.0, 700), PRIMARY());
-                text(p, pos2(card.left() + 24.0, card.top() + 50.0), &format!("v{}", env!("CARGO_PKG_VERSION")), font(12.0, 500), MUTED());
-
-                let mut y = card.top() + 86.0;
-                let width = card.width() - 48.0;
-                text(p, pos2(card.left() + 24.0, y), "Créditos:", font(15.0, 700), FOREGROUND());
-                y += 26.0;
-
-                text(p, pos2(card.left() + 24.0, y), "AniGUI Legado:", font(13.0, 700), PRIMARY());
-                y += 20.0;
-                for line in [
-                    "Mahakali — Primeira Ideia, Streaming e desenvolvimento das primeiras versões.",
-                    "ViniciusXL & ZLKing — Sistema de busca, integração com a JikanAPI e renovação de sessão.",
-                    "KingVegeta — Sistema de Login, Interface e Modo Catálogo.",
-                ] {
-                    y += paragraph(p, pos2(card.left() + 24.0, y), width, line, font(12.0, 400), FOREGROUND()) + 6.0;
-                }
-                y += 6.0;
-                text(p, pos2(card.left() + 24.0, y), "AniGUI Rust:", font(13.0, 700), PRIMARY());
-                y += 20.0;
-                y += paragraph(
-                    p,
-                    pos2(card.left() + 24.0, y),
-                    width,
-                    "Bryan_ — Cliente nativo em Rust: login Discord, downloads paralelos com retomada, player libmpv embutido e players externos.",
-                    font(12.0, 400),
-                    FOREGROUND(),
-                ) + 14.0;
-
-                let prefix = "Anitsu Cloud feito com ";
-                let suffix = " por Skap";
-                let pw = text_width_p(p, prefix, font(12.0, 500));
-                let sw = text_width_p(p, suffix, font(12.0, 500));
-                let start = card.center().x - (pw + 16.0 + sw) / 2.0;
-                text(p, pos2(start, y), prefix, font(12.0, 500), MUTED());
-                icons::draw(
-                    p,
-                    Rect::from_min_size(pos2(start + pw + 2.0, y + 1.0), vec2(12.0, 12.0)),
-                    Icon::Heart,
-                    PRIMARY(),
-                    1.6,
-                );
-                text(p, pos2(start + pw + 16.0, y), suffix, font(12.0, 500), MUTED());
-
-                let ok_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - 56.0), vec2(100.0, 36.0));
-                if primary_button(ui, p, ok_btn, ui.scope_id().with("about-ok"), "Fechar", true, "Fechar").clicked() {
-                    self.modal = None;
-                }
-            }
-        }
-    }
 }
 
-/// Cores do player na paleta do app (DESIGN.md): o acento é o mesmo vermelho do resto da
-/// interface e o trilho usa os cinzas de borda/texto. O player fica sempre sobre o vídeo, então
-/// esses tons não seguem o tema claro.
-fn player_accent() -> Color32 {
-    PRIMARY()
-}
 
-fn player_track() -> Color32 {
-    Color32::from_rgb(0x27, 0x27, 0x2a)
-}
-
-fn player_buffer() -> Color32 {
-    Color32::from_rgb(0x71, 0x71, 0x7a)
-}
-
-fn player_panel() -> Color32 {
-    Color32::from_rgb(0x12, 0x12, 0x15)
-}
-
-fn player_panel_border() -> Color32 {
-    Color32::from_rgb(0x27, 0x27, 0x2a)
-}
-
-/// Posição vertical das legendas, em % da altura do vídeo (100 = base), para deixá-las 8 px
-/// acima da barra de 116 px do player.
-///
-/// Medido na tela: o mpv já deixa 5% de folga na base e cada ponto de `sub-pos` vale 1% da
-/// altura, então `base_da_legenda = 5% + (100 - pos)%`. Igualar isso a (116 + 8) px da barra
-/// dá `pos = 105 - 12400 / altura_do_vídeo`. Em 618,8 px isso dá 85 (a legenda sobe 124 px); em
-/// 1080 px dá 93,5 (sobe os mesmos 124 px, e não a altura toda como a porcentagem crua sugere).
-fn sub_pos_for(video_h: f32) -> f64 {
-    (105.0 - 12400.0 / video_h.max(1.0) as f64).clamp(50.0, 100.0)
-}
-
-/// Barra do player: 116 px de altura, 20 px de margem lateral, linha de transporte de 44 px em
-/// cima e tempo + linha do tempo embaixo (medidas do player de referência a 1889x816).
-struct PlayerBar {
-    bar: Rect,
-    row: Rect,
-    time_l: Rect,
-    time_r: Rect,
-    track: Rect,
-}
-
-fn player_bar_geom(video: Rect) -> PlayerBar {
-    const H: f32 = 116.0;
-    const PAD: f32 = 20.0;
-    const ROW: f32 = 44.0;
-    const TIME_W: f32 = 100.0;
-    const GAP: f32 = 10.0;
-    let bar = Rect::from_min_max(pos2(video.left(), video.bottom() - H), video.max);
-    let row = Rect::from_min_size(
-        pos2(bar.left() + PAD, bar.top() + PAD),
-        vec2((bar.width() - PAD * 2.0).max(1.0), ROW),
-    );
-    let labels = row.bottom() + (ROW - 21.0) / 2.0;
-    let time_l = Rect::from_min_size(pos2(bar.left() + PAD, labels), vec2(TIME_W, 21.0));
-    let time_r = Rect::from_min_size(pos2(bar.right() - PAD - TIME_W, labels), vec2(TIME_W, 21.0));
-    let track = Rect::from_min_size(
-        pos2(time_l.right() + GAP, row.bottom() + 16.5 - 2.0),
-        vec2((time_r.left() - GAP - (time_l.right() + GAP)).max(8.0), 4.0),
-    );
-    PlayerBar { bar, row, time_l, time_r, track }
-}
-
-/// Degradê vertical de duas cores (topo do vídeo e base do player).
-fn vgradient(p: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
-    if rect.width() <= 0.0 || rect.height() <= 0.0 {
-        return;
-    }
-    let uv = egui::Pos2::ZERO;
-    let v = |pos: Pos2, color: Color32| egui::epaint::Vertex { pos, uv, color };
-    let mut mesh = egui::Mesh::default();
-    mesh.vertices.push(v(rect.left_top(), top));
-    mesh.vertices.push(v(rect.right_top(), top));
-    mesh.vertices.push(v(rect.right_bottom(), bottom));
-    mesh.vertices.push(v(rect.left_bottom(), bottom));
-    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
-    p.add(egui::Shape::mesh(mesh));
-}
-
-fn player_icon(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32, size: f32) {
-    icons::draw(p, Rect::from_center_size(rect.center(), vec2(size, size)), icon, color, 2.0);
-}
-
-/// Volume pelas setas: toque muda 5%; segurando, a partir de 1 s, 10% a cada 0,25 s.
-const VOLUME_TAP: f64 = 5.0;
-const VOLUME_HOLD: f64 = 10.0;
-const VOLUME_HOLD_AFTER: f64 = 1.0;
-const VOLUME_HOLD_EVERY: f64 = 0.25;
-
-/// Volume depois de um passo, preso entre 0 e 100%.
-fn volume_after(current: f64, delta: f64) -> f64 {
-    (current + delta).clamp(0.0, 100.0)
-}
-
-/// Estado das setas de volume: toque aplica 5%; segurando, 10% a partir de 1 s, a cada 0,25 s.
-#[derive(Clone, Copy, Default)]
-struct VolumeKeys {
-    pressed_at: f64,
-    dir: f64,
-    next_at: f64,
-}
-
-impl VolumeKeys {
-    /// Novo volume a aplicar agora, ou `None` enquanto não é hora de outro passo.
-    fn step(&mut self, dir: f64, held: bool, now: f64, current: f64) -> Option<f64> {
-        if dir != 0.0 && self.pressed_at == 0.0 {
-            self.pressed_at = now;
-            self.dir = dir;
-            self.next_at = now + VOLUME_HOLD_AFTER;
-            return Some(volume_after(current, dir * VOLUME_TAP));
-        }
-        if self.pressed_at == 0.0 {
-            return None;
-        }
-        if !held {
-            self.pressed_at = 0.0;
-            return None;
-        }
-        if now >= self.next_at {
-            self.next_at = now + VOLUME_HOLD_EVERY;
-            return Some(volume_after(current, self.dir * VOLUME_HOLD));
-        }
-        None
-    }
-}
-
-/// Retângulo do controle vertical de volume, aberto acima do ícone (44x100, como a referência).
-fn volume_panel_rect(anchor: Rect) -> Rect {
-    Rect::from_min_size(pos2(anchor.center().x - 22.0, anchor.top() - 108.0), vec2(44.0, 100.0))
-}
-
-/// Balão com a porcentagem atual do volume, no desenho da barra (preto translúcido com borda).
-/// Fica acima do controle quando ele está aberto, senão acima do próprio ícone.
-fn volume_popup(
-    p: &egui::Painter,
-    anchor: Rect,
-    panel: Rect,
-    video: Rect,
-    volume: f64,
-    panel_open: bool,
-) {
-    let label = format!("{:.0}%", volume.clamp(0.0, 100.0));
-    let tw = text_width_p(p, &label, font(12.0, 700));
-    let size = vec2(tw + 18.0, 22.0);
-    let bottom = (if panel_open { panel.top() } else { anchor.top() }) - 8.0;
-    let x = (anchor.center().x - size.x / 2.0).clamp(video.left() + 4.0, video.right() - size.x - 4.0);
-    let y = (bottom - size.y).max(video.top() + 4.0);
-    let rect = Rect::from_min_size(pos2(x, y), size);
-    p.rect_filled(rect, CornerRadius::same(6), Color32::from_black_alpha(215));
-    p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, player_panel_border()), StrokeKind::Inside);
-    text(p, pos2(rect.center().x - tw / 2.0, rect.center().y - 7.5), &label, font(12.0, 700), WHITE());
-}
-
-/// Botão do player: 44x44, ícone branco e realce redondo de 10% no hover.
-/// Etiqueta clicável do cabeçalho do leitor (modo, encaixe, zoom).
-fn reader_pill(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
+/// Etiqueta do cabeçalho do leitor (modo, encaixe, zoom) e a do AniList: mesmo fundo redondo, com o
+/// texto ou a marca por cima.
+#[derive(Clone, Copy)]
+struct PillSpec<'a> {
     rect: Rect,
     id: egui::Id,
-    label: &str,
+    /// Ligada (o modo em uso) pinta o fundo com o acento e o texto forte; desligada fica em cinza.
     active: bool,
-    tooltip: &str,
-) -> egui::Response {
+    tooltip: &'a str,
+}
+
+/// Etiqueta clicável do cabeçalho do leitor, com o texto por cima do fundo.
+fn reader_pill(ui: &mut egui::Ui, p: &egui::Painter, spec: PillSpec, label: &str) -> egui::Response {
+    let PillSpec { rect, id, active, tooltip } = spec;
     let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
     let bg = if active {
         PRIMARY_HALF()
@@ -6744,16 +2666,21 @@ fn reader_pill(
     resp
 }
 
-fn player_button(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
-    icon: Icon,
-    size: f32,
-    tooltip: &str,
-    enabled: bool,
-) -> egui::Response {
+/// Pílula com a marca do AniList no lugar do texto: mesmo fundo, mesmo tamanho e mesma cor da do
+/// MAL, para as duas se lerem como o mesmo botão.
+fn reader_pill_anilist(ui: &mut egui::Ui, p: &egui::Painter, spec: PillSpec) -> egui::Response {
+    let PillSpec { rect, id, tooltip, .. } = spec;
+    let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
+    let bg = if resp.hovered() { Color32::from_rgb(28, 28, 36) } else { Color32::from_rgb(20, 20, 26) };
+    p.rect_filled(rect, CornerRadius::same(6), bg);
+    let marca = Rect::from_center_size(rect.center(), vec2(15.0, 15.0));
+    icons::draw_anilist(p, ui.ctx(), marca, MUTED());
+    resp
+}
+
+/// Botão do player: 44x44, ícone branco e realce redondo de 10% no hover.
+fn player_button(ui: &mut egui::Ui, p: &egui::Painter, spec: ButtonSpec, icon: Icon, size: f32) -> egui::Response {
+    let ButtonSpec { rect, id, enabled, tooltip } = spec;
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
     if enabled && resp.hovered() {
@@ -6821,143 +2748,6 @@ fn paint_twice_background(p: &egui::Painter, rect: Rect) {
     }
 }
 
-fn draw_panel(p: &egui::Painter, rect: Rect, radius: u8) {
-    if theme::is_twice() {
-        let r = radius.max(16);
-        p.rect_filled(rect.translate(vec2(4.0, 4.0)), CornerRadius::same(r), SHADOW());
-        p.rect_filled(rect, CornerRadius::same(r), SURFACE());
-        p.rect_stroke(rect, CornerRadius::same(r), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
-    } else {
-        p.rect_filled(rect.translate(vec2(0.0, 2.0)), CornerRadius::same(radius), SHADOW());
-        p.rect_filled(rect, CornerRadius::same(radius), SURFACE());
-        p.rect_stroke(rect, CornerRadius::same(radius), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-    }
-}
-
-fn draw_focus_ring(p: &egui::Painter, rect: Rect, radius: u8, has_focus: bool) {
-    if has_focus {
-        p.rect_stroke(rect, CornerRadius::same(radius), Stroke::new(3.0, PRIMARY_HALF()), StrokeKind::Outside);
-    }
-}
-
-fn icon_button(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
-    icon: Icon,
-    color: Color32,
-    enabled: bool,
-    tooltip: &str,
-) -> egui::Response {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let resp = ui.interact(rect.intersect(p.clip_rect()), id, sense).on_hover_text(tooltip);
-    if enabled && resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), SURFACE_ELEVATED());
-    }
-    draw_focus_ring(p, rect, RADIUS_CONTROL, enabled && resp.has_focus());
-    let draw_color = if !enabled {
-        Color32::from_rgba_premultiplied(color.r() / 2, color.g() / 2, color.b() / 2, 128)
-    } else if resp.hovered() {
-        PRIMARY()
-    } else {
-        color
-    };
-    icons::draw(p, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), icon, draw_color, 2.0);
-    resp
-}
-
-fn primary_button(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
-    label: &str,
-    enabled: bool,
-    tooltip: &str,
-) -> egui::Response {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
-    let bg = if !enabled {
-        PRIMARY_HALF()
-    } else if resp.hovered() {
-        PRIMARY_HOVER()
-    } else {
-        PRIMARY()
-    };
-    let fg = if enabled {
-        WHITE()
-    } else {
-        Color32::from_rgba_premultiplied(128, 128, 128, 128)
-    };
-    let twice = theme::is_twice();
-    let rad = if twice { 18 } else { RADIUS_CONTROL };
-    let draw_rect = if twice && enabled && resp.hovered() { rect.translate(vec2(-1.0, -1.0)) } else { rect };
-    let bg = if twice && !enabled {
-        SURFACE_ELEVATED()
-    } else {
-        bg
-    };
-    let fg = if twice && !enabled {
-        MUTED()
-    } else {
-        fg
-    };
-    if theme::is_twice_dark() && enabled {
-        twice_glow(p, draw_rect, CornerRadius::same(rad), PRIMARY(), if resp.hovered() { 32 } else { 18 });
-    } else if twice && enabled {
-        let off = if resp.hovered() { vec2(5.0, 5.0) } else { vec2(3.0, 3.0) };
-        p.rect_filled(draw_rect.translate(off), CornerRadius::same(rad), SHADOW());
-    }
-    p.rect_filled(draw_rect, CornerRadius::same(rad), bg);
-    if twice {
-        p.rect_stroke(draw_rect, CornerRadius::same(rad), Stroke::new(if enabled { 2.0 } else { 1.5 }, if enabled { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
-    }
-    draw_focus_ring(p, draw_rect, rad, enabled && resp.has_focus());
-    let tw = text_width_p(p, label, font(14.0, if twice { 700 } else { 500 }));
-    text(p, pos2(draw_rect.center().x - tw / 2.0, draw_rect.center().y - 9.0), label, font(14.0, if twice { 700 } else { 500 }), fg);
-    resp
-}
-
-fn secondary_button(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
-    label: &str,
-    enabled: bool,
-    tooltip: &str,
-) -> egui::Response {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
-    let twice = theme::is_twice();
-    let rad = if twice { 16 } else { RADIUS_CONTROL };
-    let bg = if enabled && resp.hovered() {
-        SURFACE_ELEVATED()
-    } else if twice {
-        SURFACE()
-    } else {
-        SECONDARY_HALF()
-    };
-    if theme::is_twice_dark() && enabled {
-        twice_glow(p, rect, CornerRadius::same(rad), PRIMARY(), if resp.hovered() { 32 } else { 18 });
-    } else if twice && enabled {
-        p.rect_filled(rect.translate(vec2(3.0, 3.0)), CornerRadius::same(rad), SHADOW());
-    }
-    p.rect_filled(rect, CornerRadius::same(rad), bg);
-    p.rect_stroke(rect, CornerRadius::same(rad), Stroke::new(if twice { 2.0 } else { 1.0 }, if twice { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
-    draw_focus_ring(p, rect, rad, enabled && resp.has_focus());
-    let tw = text_width_p(p, label, font(14.0, if twice { 700 } else { 500 }));
-    text(
-        p,
-        pos2(rect.center().x - tw / 2.0, rect.center().y - 9.0),
-        label,
-        font(14.0, if twice { 700 } else { 500 }),
-        if enabled { FOREGROUND() } else { MUTED() },
-    );
-    resp
-}
-
 /// Texto e medidas do aviso de estrela: card estreito no canto de cima do explorador.
 const STAR_NOTICE_URL: &str = "https://github.com/SouBryan/anigui-rust";
 const STAR_NOTICE_TITLE: &str = "Deixe uma estrela no GitHub";
@@ -7021,75 +2811,6 @@ fn star_notice_buttons(card: Rect) -> (Rect, Rect) {
     (close, star)
 }
 
-/// Botão do aviso: fundo, hover e foco vêm dos botões padrão, para o visual valer igual nos quatro
-/// temas. O ícone e o rótulo entram por cima porque os botões do app não têm ícone.
-fn notice_button(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
-    icon: Icon,
-    label: &str,
-    primary: bool,
-    tooltip: &str,
-) -> egui::Response {
-    let resp = if primary {
-        primary_button(ui, p, rect, id, "", true, tooltip)
-    } else {
-        secondary_button(ui, p, rect, id, "", true, tooltip)
-    };
-    let twice = theme::is_twice();
-    let f = font(12.0, if twice { 700 } else { 500 });
-    let fg = if primary { WHITE() } else { FOREGROUND() };
-    let gap = 6.0;
-    let iw = 14.0;
-    let x = rect.center().x - (iw + gap + text_width_p(p, label, f.clone())) / 2.0;
-    icons::draw(p, Rect::from_center_size(pos2(x + iw / 2.0, rect.center().y), vec2(iw, iw)), icon, fg, 1.8);
-    text(p, pos2(x + iw + gap, rect.center().y - 8.0), label, f, fg);
-    resp
-}
-
-fn draw_badge(p: &egui::Painter, pos: Pos2, count: &str, label: &str, icon: Icon) -> f32 {
-    let w = 12.0 + 12.0 + 6.0 + text_width_p(p, count, font(12.0, 600)) + 4.0 + text_width_p(p, label, font(12.0, 500)) + 12.0;
-    let r = Rect::from_min_size(pos, vec2(w, 30.0));
-    p.rect_filled(r, CornerRadius::same(15), SURFACE_ELEVATED());
-    icons::draw(
-        p,
-        Rect::from_min_size(pos2(r.left() + 12.0, r.center().y - 6.0), vec2(12.0, 12.0)),
-        icon,
-        MUTED(),
-        1.6,
-    );
-    let tx = r.left() + 12.0 + 12.0 + 6.0;
-    let cw = text(p, pos2(tx, r.center().y - 8.0), count, font(12.0, 600), FOREGROUND());
-    text(p, pos2(tx + cw + 4.0, r.center().y - 8.0), label, font(12.0, 500), MUTED());
-    w
-}
-
-fn draw_checkbox(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    hit: Rect,
-    visual: Rect,
-    id: egui::Id,
-    checked: bool,
-) -> bool {
-    let resp = ui.interact(hit.intersect(p.clip_rect()), id, Sense::click());
-    draw_focus_ring(p, visual, RADIUS_CHECKBOX, resp.has_focus());
-    let _ = checked;
-    resp.clicked()
-}
-
-fn paint_checkbox(p: &egui::Painter, visual: Rect, checked: bool) {
-    if checked {
-        p.rect_filled(visual, CornerRadius::same(RADIUS_CHECKBOX), PRIMARY());
-        icons::draw(p, Rect::from_center_size(visual.center(), vec2(14.0, 14.0)), Icon::Check, WHITE(), 2.2);
-    } else {
-        p.rect_filled(visual, CornerRadius::same(RADIUS_CHECKBOX), SURFACE());
-        p.rect_stroke(visual, CornerRadius::same(RADIUS_CHECKBOX), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
-    }
-}
-
 fn load_saved() -> Result<Option<Value>, String> {
     let Some(raw) = vault::load()? else { return Ok(None) };
     let session: Value = serde_json::from_str(&raw).map_err(|e| format!("sessão salva inválida: {e}"))?;
@@ -7140,22 +2861,152 @@ impl From<Failure> for String {
     }
 }
 
+/// Quantas vezes a listagem inicial é tentada antes de desistir da sessão salva.
+const AUTH_ATTEMPTS: u32 = 3;
+
+/// O que fazer quando a listagem inicial falha.
+#[derive(Debug, PartialEq)]
+enum LoadStep {
+    /// 401/403: renova a sessão e tenta de novo.
+    Retry,
+    /// 401/403 na última tentativa, ou refresh recusado: cai no login.
+    Denied,
+    /// Rede, servidor fora, resposta estranha: tela de erro com "Tentar de novo".
+    Fail,
+}
+
+fn load_step(err: &anitsu::Error, attempt: u32) -> LoadStep {
+    let denied = matches!(err, anitsu::Error::Status { status: 401 | 403, .. });
+    match (denied, attempt >= AUTH_ATTEMPTS) {
+        (false, _) => LoadStep::Fail,
+        (true, true) => LoadStep::Denied,
+        (true, false) => LoadStep::Retry,
+    }
+}
+
+/// A conta entrou no Discord mas o acervo não a aceita (novo cadastro, inativo ou removido).
+fn denied_note(err: &str) -> String {
+    format!(
+        "o acervo não liberou esta conta ({err}). Entre com outra conta do Discord que tenha acesso."
+    )
+}
+
+/// Carrega a sessão salva e lista o acervo. Em `401`/`403` renova e tenta de novo:
+/// o relógio local não é confiável para dizer que o token ainda vale, e uma conta sem
+/// acesso precisa sair do loop em vez de repetir o erro para sempre.
+fn load_msg() -> Msg {
+    let mut session = match load_saved() {
+        Ok(None) => return Msg::LoggedOut,
+        Ok(Some(session)) => session,
+        Err(e) => return Msg::Failed(e.to_string()),
+    };
+    let mut last = String::new();
+    for attempt in 1..=AUTH_ATTEMPTS {
+        let (current, client) = match session_client(session) {
+            Ok(pair) => pair,
+            Err(Failure::Session(e)) => return Msg::SessionExpired(e),
+            Err(e) => return Msg::Failed(e.to_string()),
+        };
+        match client.list("") {
+            Ok(listing) => {
+                let avatar = fetch_avatar(&current);
+                let discord_name = discord_name(&current);
+                return Msg::Loaded(Loaded {
+                    session: current,
+                    listing,
+                    path: String::new(),
+                    avatar,
+                    discord_name,
+                });
+            }
+            Err(e) => match load_step(&e, attempt) {
+                LoadStep::Fail => return Msg::Failed(e.to_string()),
+                LoadStep::Retry => {
+                    last = e.to_string();
+                    match refresh_shared(&current) {
+                        Ok(fresh) => session = fresh,
+                        Err(err) => return Msg::SessionExpired(denied_note(&err.to_string())),
+                    }
+                }
+                LoadStep::Denied => return Msg::SessionExpired(denied_note(&e.to_string())),
+            },
+        }
+    }
+    Msg::SessionExpired(denied_note(&last))
+}
+
+/// Uma renovação por vez. A API gira o refresh token a cada renovação (ver API-ANITSU.md): duas
+/// threads gastando o mesmo token fazem a segunda ser recusada, e a recusa derrubava a sessão.
+/// `ja_renovada` diz se o cofre já tem uma sessão melhor, checado dentro do cadeado: quem chega
+/// depois não gasta o token de novo, só usa o resultado de quem renovou.
+fn refresh_once<F, G>(session: &Value, ja_renovada: G, fetch: F) -> Result<Value, auth::Error>
+where
+    G: Fn(&Value) -> Option<Value>,
+    F: FnOnce(&Value) -> Result<Value, auth::Error>,
+{
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(fresher) = ja_renovada(session) {
+        return Ok(fresher);
+    }
+    fetch(session)
+}
+
+fn refresh_shared(session: &Value) -> Result<Value, auth::Error> {
+    // As capturas do README rodam com uma cópia do cofre: renovar ali giraria o token de verdade e
+    // derrubaria a sessão de quem está logado.
+    if std::env::var_os("ANIGUI_NO_REFRESH").is_some() {
+        return Ok(session.clone());
+    }
+    let fresh = refresh_once(session, fresher_saved, |atual| match auth::refresh(atual) {
+        Ok(fresh) => Ok(fresh),
+        // A recusa pode ser o token girado por outra instância entre a checagem e a chamada.
+        Err(e) => match fresher_saved(atual) {
+            Some(fresher) => Ok(fresher),
+            None => Err(e),
+        },
+    })?;
+    save_session(&fresh);
+    Ok(fresh)
+}
+
+/// Sessão do cofre que já vale mais que esta: outra thread ou instância renovou enquanto esta
+/// esperava, e gastar o mesmo refresh token de novo só queimaria a sessão.
+fn fresher_saved(current: &Value) -> Option<Value> {
+    let saved = load_saved().ok().flatten()?;
+    is_fresher(current, &saved, auth::now()).then_some(saved)
+}
+
+/// O cofre guarda uma sessão de outra geração, e ela ainda vale?
+fn is_fresher(current: &Value, saved: &Value, now: i64) -> bool {
+    saved["access_token"].as_str().is_some()
+        && saved["access_token"] != current["access_token"]
+        && !auth::needs_refresh(saved, now)
+}
+
+/// Grava a sessão no cofre. Falhar em silêncio aqui perde o refresh token novo para sempre: o
+/// antigo já foi girado e não vale mais.
+fn save_session(session: &Value) {
+    let gravado = serde_json::to_string(session)
+        .map_err(|e| e.to_string())
+        .and_then(|text| vault::save(&text));
+    if let Err(e) = gravado {
+        eprintln!("sessão não gravada no cofre: {e}");
+    }
+}
+
 fn session_client(session: Value) -> Result<(Value, anitsu::Client), Failure> {
     let session = if auth::needs_refresh(&session, auth::now()) {
         if session["refresh_token"].as_str().is_none() {
             return Err(Failure::Session("sessão salva sem refresh_token".to_owned()));
         }
-        let refreshed = auth::refresh(&session).map_err(|e| {
+        refresh_shared(&session).map_err(|e| {
             if e.is_auth() {
                 Failure::Session(e.to_string())
             } else {
                 Failure::Other(e.to_string())
             }
-        })?;
-        if let Ok(text) = serde_json::to_string(&refreshed) {
-            let _ = vault::save(&text);
-        }
-        refreshed
+        })?
     } else {
         session
     };
@@ -7331,21 +3182,6 @@ fn reader_zoom_mul(zoom: f32, factor: f32) -> f32 {
     round_zoom(zoom * factor)
 }
 
-/// Altura de cada página na coluna contínua: `largura × proporção`. Página ainda não decodificada
-/// usa a proporção da primeira que já chegou (ou 1,4), então o layout não pula quando ela chega.
-fn webtoon_layout(pages: usize, width: f32, ratios: &std::collections::HashMap<usize, f32>) -> (Vec<f32>, Vec<f32>) {
-    let fallback = ratios.get(&0).copied().or_else(|| ratios.values().next().copied()).unwrap_or(1.4);
-    let mut tops = Vec::with_capacity(pages);
-    let mut heights = Vec::with_capacity(pages);
-    let mut y = 0.0;
-    for index in 0..pages {
-        let height = width * ratios.get(&index).copied().unwrap_or(fallback);
-        tops.push(y);
-        heights.push(height);
-        y += height;
-    }
-    (tops, heights)
-}
 
 /// Pasta de título do acervo: termina com o ano entre parênteses (`Abara (2005)`). É o que separa
 /// "outra versão do mesmo mangá" (`Versão Panini`) de "o mangá seguinte da letra" (`Bakuman (2008)`).
@@ -7424,6 +3260,12 @@ fn mal_url(manga: bool, id: i64) -> String {
     format!("https://myanimelist.net/{kind}/{id}")
 }
 
+/// Ficha no AniList, para a série que não tem par no MyAnimeList.
+fn anilist_url(manga: bool, id: i64) -> String {
+    let kind = if manga { "manga" } else { "anime" };
+    format!("https://anilist.co/{kind}/{id}")
+}
+
 /// Próximo capítulo depois de `current`, em ordem natural. Só nome que abre no leitor entra na conta.
 fn next_chapter<'a>(names: impl Iterator<Item = &'a str>, current: &str) -> Option<String> {
     let mut chapters: Vec<&str> = names.filter(|name| chapter::is_chapter(name)).collect();
@@ -7432,35 +3274,18 @@ fn next_chapter<'a>(names: impl Iterator<Item = &'a str>, current: &str) -> Opti
     chapters.get(pos + 1).map(|name| (*name).to_owned())
 }
 
-/// Página que ocupa o centro da janela — é ela que o contador e o Rich Presence mostram.
-fn webtoon_page_at(tops: &[f32], focus: f32) -> usize {
-    if tops.is_empty() {
-        return 0;
-    }
-    let mut page = 0;
-    for index in 0..tops.len() {
-        if tops[index] <= focus {
-            page = index;
-        } else {
-            break;
-        }
-    }
-    page
-}
 
-/// Arrasto preso à imagem: nunca sobra vazio além da borda quando a página é maior que a janela.
-fn clamp_pan(pan: egui::Vec2, image: egui::Vec2, body: egui::Vec2) -> egui::Vec2 {
-    let limit = ((image - body) / 2.0).max(egui::Vec2::ZERO);
-    egui::vec2(pan.x.clamp(-limit.x, limit.x), pan.y.clamp(-limit.y, limit.y))
-}
 
 enum ReaderMsg {
     /// `index` é a página em que o leitor começa: a que ficou salva do capítulo, ou a primeira.
-    Opened { id: u64, pages: Vec<String>, index: usize, image: image::RgbaImage },
+    Opened { id: u64, pages: Vec<String>, index: usize, image: image::RgbaImage, source: ReaderSource },
     /// O arquivo é um contêiner: guarda capítulos, não páginas (o acervo tem `Caps. 101-200.zip`
     /// com 100 `.zip` dentro).
     Chapters { id: u64, chapters: Vec<String> },
     Page { id: u64, index: usize, image: image::RgbaImage },
+    /// Quanto do arquivo do capítulo (o `.rar`, ou o contêiner de onde ele sai) já desceu. O
+    /// leitor desenha a barra com isto enquanto não tem página nenhuma para mostrar.
+    Progress { id: u64, done: u64, total: u64 },
     /// `index` diz de qual página veio a falha: só a página atual derruba o leitor, vizinha
     /// que falhou é ignorada (a virada tenta de novo).
     Failed { id: u64, index: Option<usize>, error: String },
@@ -7499,30 +3324,83 @@ struct RemoteZip<'a> {
     remote: String,
     len: u64,
     pos: u64,
-    block: Vec<u8>,
+    block: std::sync::Arc<Vec<u8>>,
     block_start: u64,
+    /// Fechar o leitor no meio de uma página não precisa esperar o resto dos blocos descer.
+    cancel: Option<&'a std::sync::atomic::AtomicBool>,
+    /// Onde o bloco do fim fica guardado entre as páginas do capítulo.
+    tail: Option<&'a RemoteTail>,
 }
+
+/// Bloco do fim do arquivo, que é o mesmo em toda página: o zip relê o diretório central cada vez que
+/// abre, e guardá-lo aqui economiza uma requisição por página. Preenchido pela primeira leitura.
+type RemoteTail = std::sync::OnceLock<std::sync::Arc<Vec<u8>>>;
 
 const REMOTE_BLOCK: u64 = 256 * 1024;
 
+/// Início do último bloco do arquivo, onde fica o fim do diretório central.
+fn tail_start(len: u64) -> u64 {
+    len.saturating_sub(1) / REMOTE_BLOCK * REMOTE_BLOCK
+}
+
 impl<'a> RemoteZip<'a> {
-    fn open(client: &'a anitsu::Client, remote: String) -> Result<Self, String> {
+    fn open(
+        client: &'a anitsu::Client,
+        remote: String,
+        cancel: Option<&'a std::sync::atomic::AtomicBool>,
+        tail: Option<&'a RemoteTail>,
+    ) -> Result<Self, String> {
         let probe = client.probe(&remote).map_err(|e| e.to_string())?;
         if !probe.partial || probe.total == 0 {
             return Err("servidor não aceita Range".to_owned());
         }
-        Ok(Self { client, remote, len: probe.total, pos: 0, block: Vec::new(), block_start: 0 })
+        Ok(Self::with_len(client, remote, probe.total, cancel, tail))
+    }
+
+    /// Mesmo leitor com o tamanho já sabido: cada página seguinte economiza um `probe`.
+    fn with_len(
+        client: &'a anitsu::Client,
+        remote: String,
+        len: u64,
+        cancel: Option<&'a std::sync::atomic::AtomicBool>,
+        tail: Option<&'a RemoteTail>,
+    ) -> Self {
+        Self {
+            client,
+            remote,
+            len,
+            pos: 0,
+            block: std::sync::Arc::new(Vec::new()),
+            block_start: 0,
+            cancel,
+            tail,
+        }
     }
 
     /// Busca o bloco que cobre `pos` (e pelo menos `want` bytes), sem passar do fim do arquivo.
     fn fill(&mut self, want: usize) -> std::io::Result<()> {
+        if self.cancel.is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err(std::io::Error::other("leitura cancelada"));
+        }
         let start = self.pos - self.pos % REMOTE_BLOCK;
+        // O bloco do fim é sempre o mesmo: depois da primeira leitura, vem da semente em vez da rede.
+        let tail = start == tail_start(self.len);
+        if tail && let Some(guardado) = self.tail.and_then(|tail| tail.get()) {
+            self.block = std::sync::Arc::clone(guardado);
+            self.block_start = start;
+            return Ok(());
+        }
         let span = REMOTE_BLOCK.max(want as u64);
         let end = (start + span - 1).min(self.len.saturating_sub(1));
-        self.block = self
-            .client
-            .range(&self.remote, start, end)
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        let block = std::sync::Arc::new(
+            self.client
+                .range(&self.remote, start, end)
+                .map_err(|e| std::io::Error::other(e.to_string()))?,
+        );
+        if tail && let Some(semente) = self.tail {
+            let _ = semente.set(std::sync::Arc::clone(&block));
+        }
+        self.block = block;
         self.block_start = start;
         Ok(())
     }
@@ -7561,14 +3439,95 @@ impl std::io::Seek for RemoteZip<'_> {
     }
 }
 
-/// Capítulos do zip remoto, sem baixar o arquivo. `Ok(None)` quando não é contêiner (ou quando o
-/// servidor não aceita `Range`): aí o caminho continua sendo baixar e abrir como sempre.
-fn remote_container(client: &anitsu::Client, remote: &str) -> Option<Vec<String>> {
-    let mut source = RemoteZip::open(client, remote.to_owned()).ok()?;
-    match chapter::contents_from(&mut source) {
-        Ok(chapter::Contents::Chapters(chapters)) => Some(chapters),
-        _ => None,
+/// De onde saem as páginas de um capítulo: do arquivo em cache (o caso de sempre) ou do zip remoto,
+/// uma página por `Range` — é o que evita baixar um `.cbz` de capítulo único inteiro para ver a
+/// primeira página.
+#[derive(Clone)]
+enum ReaderSource {
+    File,
+    /// Zip remoto: cliente da sessão, caminho, tamanho, a sessão, que serve para refazer o cliente
+    /// quando o token vence no meio do capítulo, e o bloco do fim já lido.
+    Remote {
+        client: anitsu::Client,
+        session: Value,
+        remote: String,
+        len: u64,
+        tail: std::sync::Arc<RemoteTail>,
+    },
+}
+
+/// Bytes de uma página, da fonte que o capítulo usa. A página remota custa o trecho dela mais o bloco
+/// que o guarda; o bloco do fim (o do diretório central) vem da semente do capítulo, não da rede.
+fn read_page(
+    source: &ReaderSource,
+    file: &std::path::Path,
+    name: &str,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<u8>, String> {
+    match source {
+        ReaderSource::File => chapter::page(file, name),
+        ReaderSource::Remote { client, session, remote, len, tail } => {
+            let mut zip = RemoteZip::with_len(client, remote.clone(), *len, cancel, Some(tail));
+            match chapter::page_from(&mut zip, name) {
+                // O token vale uma hora: aberto o capítulo, ele pode vencer antes da última página.
+                // Aqui o cliente é refeito pela sessão (que se renova se precisar) e a página é
+                // pedida de novo; sem isto ela ficaria quebrada até reabrir o capítulo.
+                Err(e) if e.contains("HTTP 401") => {
+                    let (_, novo) = session_client(session.clone()).map_err(|e| e.to_string())?;
+                    chapter::page_from(
+                        &mut RemoteZip::with_len(&novo, remote.clone(), *len, cancel, Some(tail)),
+                        name,
+                    )
+                }
+                outro => outro,
+            }
+        }
     }
+}
+
+/// O arquivo remoto é zip? O nome responde quando já é `.cbz`; quando é `.cbr`/`.rar`, o cabeçalho
+/// responde com um pedido de 8 bytes — o acervo tem `.cbr` que é zip por dentro, e baixar 200 MB só
+/// para descobrir isso é o que o caminho `Range` existe para evitar.
+fn remote_is_zip(client: &anitsu::Client, remote: &str, name: &str) -> bool {
+    match chapter::kind_of(name) {
+        chapter::Kind::Zip => true,
+        chapter::Kind::Rar => {
+            client.range(remote, 0, 7).ok().and_then(|head| chapter::kind_of_head(&head))
+                == Some(chapter::Kind::Zip)
+        }
+        chapter::Kind::Image | chapter::Kind::Unsupported => false,
+    }
+}
+
+/// O que um zip remoto entrega sem baixar o arquivo.
+enum RemoteContents {
+    /// As páginas do capítulo, com a página inicial já decodificada e o tamanho do arquivo.
+    Pages { pages: Vec<String>, index: usize, image: image::RgbaImage, len: u64 },
+    /// O arquivo guarda capítulos, não páginas.
+    Chapters(Vec<String>),
+}
+
+/// Abre o zip remoto pelo diretório central e lê só o que é preciso: a lista de páginas (ou de
+/// capítulos) e a página pedida.
+fn open_remote_contents(
+    client: &anitsu::Client,
+    remote: &str,
+    start: usize,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    tail: &RemoteTail,
+) -> Result<RemoteContents, String> {
+    let mut zip = RemoteZip::open(client, remote.to_owned(), cancel, Some(tail))?;
+    let len = zip.len;
+    let pages = match chapter::contents_from(&mut zip)? {
+        chapter::Contents::Pages(pages) => pages,
+        chapter::Contents::Chapters(chapters) => return Ok(RemoteContents::Chapters(chapters)),
+    };
+    let Some(last) = pages.len().checked_sub(1) else {
+        return Err("capítulo sem imagens dentro".to_owned());
+    };
+    let index = start.min(last);
+    let image = chapter::decode(&chapter::page_from(&mut zip, &pages[index])?)?;
+    Ok(RemoteContents::Pages { pages, index, image, len })
 }
 
 /// Teto do cache em `data_dir()/leitor/`. Cada capítulo extraído de um contêiner grava ~10 MB, então
@@ -7611,58 +3570,16 @@ const PAGE_CACHE: usize = 5;
 /// Até quantas páginas de distância a pré-busca vai (`atual ± PREFETCH`).
 const PREFETCH: usize = 2;
 
-/// Retrato do leitor para o desenho: só o que o overlay precisa. O desenho também altera o estado,
-/// então trabalhar por empréstimo imutável do `Reader` não serviria.
-struct ReaderView {
-    title: String,
-    texture: Option<egui::TextureHandle>,
-    cache: std::collections::HashMap<usize, egui::TextureHandle>,
-    ratios: std::collections::HashMap<usize, f32>,
-    counter: String,
-    error: Option<String>,
-    mode: ReaderMode,
-    zoom: f32,
-    pan: egui::Vec2,
-    fit_width: bool,
-    index: usize,
-    pages: usize,
-    scroll: f32,
-    anchor: Option<usize>,
-}
-
-impl ReaderView {
-    fn of(reader: &Reader) -> Self {
-        Self {
-            title: reader.title.clone(),
-            texture: reader.texture.clone(),
-            cache: reader.cache.clone(),
-            ratios: reader.ratios.clone(),
-            counter: if reader.pages.is_empty() {
-                "carregando…".to_owned()
-            } else {
-                format!("{} / {}", reader.index + 1, reader.pages.len())
-            },
-            error: match &reader.status {
-                ReaderStatus::Failed(e) => Some(e.clone()),
-                _ => None,
-            },
-            mode: reader.mode,
-            zoom: reader.zoom,
-            pan: reader.pan,
-            fit_width: reader.fit_width,
-            index: reader.index,
-            pages: reader.pages.len(),
-            scroll: reader.webtoon_scroll,
-            anchor: reader.webtoon_anchor,
-        }
-    }
-}
 
 struct Reader {
     id: u64,
     title: String,
     remote: String,
     file: std::path::PathBuf,
+    /// De onde saem as páginas que ainda não estão decodificadas.
+    source: ReaderSource,
+    /// Arquivo do capítulo descendo: (baixado, total). Só existe enquanto não há páginas.
+    loading: Option<(u64, u64)>,
     pages: Vec<String>,
     index: usize,
     status: ReaderStatus,
@@ -7707,9 +3624,32 @@ fn open_contents(id: u64, file: &std::path::Path, start: usize) -> Result<Reader
             };
             let index = start.min(last);
             let image = chapter::decode(&chapter::page(file, &pages[index])?)?;
-            Ok(ReaderMsg::Opened { id, pages, index, image })
+            Ok(ReaderMsg::Opened { id, pages, index, image, source: ReaderSource::File })
         }
         chapter::Contents::Chapters(chapters) => Ok(ReaderMsg::Chapters { id, chapters }),
+    }
+}
+
+/// O aviso de progresso que a thread de abertura manda para a tela: o canal, o contexto, o `id` da
+/// abertura e a última porcentagem já avisada.
+struct LoadingNote<'a> {
+    tx: &'a std::sync::mpsc::Sender<ReaderMsg>,
+    ctx: &'a egui::Context,
+    id: u64,
+    last: Option<u64>,
+}
+
+impl LoadingNote<'_> {
+    /// Avisa a tela de quanto do arquivo já desceu. Só quando a porcentagem inteira muda: o canal
+    /// não precisa de um recado a cada bloco de 64 KB.
+    fn report(&mut self, done: u64, total: u64) {
+        let pct = if total > 0 { done * 100 / total } else { 0 };
+        if self.last == Some(pct) {
+            return;
+        }
+        self.last = Some(pct);
+        let _ = self.tx.send(ReaderMsg::Progress { id: self.id, done, total });
+        self.ctx.request_repaint();
     }
 }
 
@@ -7723,13 +3663,16 @@ fn apply_reader_msg(
         | ReaderMsg::Chapters { id, .. }
         | ReaderMsg::Page { id, .. }
         | ReaderMsg::NextChapter { id, .. }
-        | ReaderMsg::Failed { id, .. } => *id,
+        | ReaderMsg::Failed { id, .. }
+        | ReaderMsg::Progress { id, .. } => *id,
     };
     if id != reader.id {
         return false;
     }
     match msg {
-        ReaderMsg::Opened { pages, index, image, .. } => {
+        ReaderMsg::Opened { pages, index, image, source, .. } => {
+            reader.source = source;
+            reader.loading = None;
             let texture = load_tex(&format!("cbz-{id}"), &image);
             reader.ratios.insert(index, image.height() as f32 / image.width() as f32);
             if reader.mode.is_webtoon() {
@@ -7784,6 +3727,7 @@ fn apply_reader_msg(
             reader.status = ReaderStatus::Failed(error);
             reader.texture = None;
         }
+        ReaderMsg::Progress { done, total, .. } => reader.loading = Some((done, total)),
         // Tratada por `poll_reader`, que abre o capítulo da versão seguinte.
         ReaderMsg::NextChapter { .. } => {}
     }
@@ -7835,32 +3779,6 @@ fn texture_from(ctx: &egui::Context, name: &str, image: &image::RgbaImage) -> eg
     ctx.load_texture(name, color, egui::TextureOptions::LINEAR)
 }
 
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_owned();
-    }
-    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
-}
-
-/// Corta pelo pixel medido: em fonte proporcional a contagem de caracteres erra e esconde o fim útil.
-fn truncate_w(p: &egui::Painter, s: &str, f: FontId, max_w: f32) -> String {
-    if text_width_p(p, s, f.clone()) <= max_w {
-        return s.to_owned();
-    }
-    let mut out = String::new();
-    for ch in s.chars() {
-        out.push(ch);
-        if text_width_p(p, &out, f.clone()) + text_width_p(p, "…", f.clone()) > max_w {
-            out.pop();
-            break;
-        }
-    }
-    out.push('…');
-    out
-}
-
 fn downloads_dir() -> std::path::PathBuf {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("USERPROFILE")
@@ -7907,103 +3825,6 @@ fn scan_folder(
     Ok((dirs, files))
 }
 
-fn centered(p: &egui::Painter, cx: f32, y: f32, msg: &str) {
-    let w = text_width_p(p, msg, font(16.0, 400));
-    text(p, pos2(cx - w / 2.0, y), msg, font(16.0, 400), MUTED());
-}
-
-/// Cartão de confirmação centrado: `Some(true)` confirmou, `Some(false)` cancelou.
-fn confirm_card(ui: &mut egui::Ui, p: &egui::Painter, full: Rect, title: &str, body: &str, ok: &str) -> Option<bool> {
-    p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
-    let card = Rect::from_center_size(full.center(), vec2(480.0_f32.min(full.width() - 32.0), 208.0));
-    draw_panel(p, card, RADIUS_CARD);
-    text(p, pos2(card.left() + 24.0, card.top() + 22.0), title, font(18.0, 600), FOREGROUND());
-    paragraph(
-        p,
-        pos2(card.left() + 24.0, card.top() + 54.0),
-        card.width() - 48.0,
-        body,
-        font(13.0, 400),
-        MUTED(),
-    );
-    let by = card.bottom() - 24.0 - 36.0;
-    let cancel = Rect::from_min_size(pos2(card.right() - 24.0 - 200.0, by), vec2(96.0, 36.0));
-    let accept = Rect::from_min_size(pos2(card.right() - 24.0 - 96.0, by), vec2(96.0, 36.0));
-    if secondary_button(ui, p, cancel, ui.scope_id().with("conf-no"), "Cancelar", true, "Voltar").clicked() {
-        return Some(false);
-    }
-    if primary_button(ui, p, accept, ui.scope_id().with("conf-yes"), ok, true, ok).clicked() {
-        return Some(true);
-    }
-    None
-}
-
-fn gradient_rect(p: &egui::Painter, r: Rect, radius: u8, from: Color32, to: Color32) {
-    let blend = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
-    let mid = Color32::from_rgba_premultiplied(
-        blend(from.r(), to.r()),
-        blend(from.g(), to.g()),
-        blend(from.b(), to.b()),
-        255,
-    );
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(r.left_top(), from);
-    mesh.colored_vertex(r.right_top(), mid);
-    mesh.colored_vertex(r.right_bottom(), to);
-    mesh.colored_vertex(r.left_bottom(), mid);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(2, 3, 0);
-    let shape = egui::Shape::mesh(mesh);
-    let clip = p.clip_rect();
-    p.with_clip_rect(clip.intersect(r)).add(shape);
-    let _ = radius;
-}
-
-fn text(p: &egui::Painter, pos: Pos2, s: &str, f: FontId, color: Color32) -> f32 {
-    let galley = p.layout_no_wrap(s.to_owned(), f, color);
-    let w = galley.size().x;
-    p.galley(pos, galley, color);
-    w
-}
-
-fn explorer_entry_name(
-    p: &egui::Painter,
-    pos: Pos2,
-    width: f32,
-    entry: &FileInfo,
-    file_font: FontId,
-    color: Color32,
-) {
-    if entry.is_directory {
-        const SIZE: f32 = 17.0;
-        let format = egui::TextFormat {
-            font_id: FontId::new(SIZE, egui::FontFamily::Name("bricolage-800".into())),
-            color,
-            extra_letter_spacing: -0.02 * SIZE,
-            line_height: Some(1.2 * SIZE),
-            ..Default::default()
-        };
-        let mut job = egui::text::LayoutJob::simple_format(entry.name.clone(), format);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
-        p.galley(pos, p.layout_job(job), color);
-    } else {
-        let max_chars = (width / 8.5).max(10.0) as usize;
-        text(p, pos, &truncate(&entry.name, max_chars), file_font, color);
-    }
-}
-
-fn text_width_p(p: &egui::Painter, s: &str, f: FontId) -> f32 {
-    p.layout_no_wrap(s.to_owned(), f, Color32::WHITE).size().x
-}
-
-/// Texto com quebra de linha; devolve a altura ocupada.
-fn paragraph(p: &egui::Painter, pos: Pos2, width: f32, s: &str, f: FontId, color: Color32) -> f32 {
-    let galley = p.layout(s.to_owned(), f, color, width);
-    let h = galley.size().y;
-    p.galley(pos, galley, color);
-    h
-}
-
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         // Mantém o framebuffer da janela 100% opaco desde o glClear (o padrão do eframe usa
@@ -8012,10 +3833,15 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Captura: sem ponteiro. Hover e tooltip dependem de onde o mouse do sistema está, e sem isto
+        // duas capturas da mesma build saem diferentes só porque o mouse mudou de lugar.
+        if self.frames_left.is_some() {
+            ui.ctx().input_mut(|i| i.pointer = egui::PointerState::default());
+        }
         self.poll(ui.ctx());
         self.poll_catalog(ui.ctx());
         self.poll_mangas(ui.ctx());
-        self.poll_covers(ui.ctx());
+        self.catalog.poll_covers(ui.ctx());
         self.poll_queue_end(ui.ctx());
         self.poll_scan(ui.ctx());
         self.flush_play_click(ui.ctx());
@@ -8025,33 +3851,34 @@ impl eframe::App for App {
         let now = ui.input(|i| i.time);
         if now >= self.queue_at {
             let active = self
+                .downloads
                 .jobs
                 .lock()
                 .map(|j| j.iter().any(|job| job.started || job.waiting || (job.pause.load(std::sync::atomic::Ordering::Relaxed) && job.error.is_none())))
                 .unwrap_or(false);
             if active {
-                self.save_queue();
+                self.downloads.save_queue();
                 self.queue_at = now + 2.0;
             }
         }
 
         if matches!(self.phase, Phase::Ready)
-            && !self.mangas_mode
-            && !self.query.trim().is_empty()
-            && self.query != self.last_query
-            && ui.input(|i| i.time) >= self.search_at
+            && !self.catalog.mangas_mode
+            && !self.catalog.query.trim().is_empty()
+            && self.catalog.query != self.catalog.last_query
+            && ui.input(|i| i.time) >= self.catalog.search_at
             && self.rx.is_none()
         {
-            self.last_query = self.query.clone();
+            self.catalog.last_query = self.catalog.query.clone();
             self.run_search(ui.ctx());
         }
 
-        self.theme_transition.update(ui.ctx(), now);
+        self.settings.transition.update(ui.ctx(), now);
         self.canvas(ui);
-        if matches!(self.modal, Some(Modal::Settings)) {
-            self.theme_transition.paint(ui, now);
+        if matches!(self.settings.modal, Some(Modal::Settings)) {
+            self.settings.transition.paint(ui, now);
         } else {
-            self.theme_transition.finish(ui.ctx());
+            self.settings.transition.finish(ui.ctx());
         }
 
         if let Some(left) = self.frames_left.as_mut() {
@@ -8059,6 +3886,21 @@ impl eframe::App for App {
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(if self.demo { 120 } else { 240 });
+            // Posição fixa no vídeo para a captura do player: quarenta quadros antes do disparo, para
+            // a imagem cair no instante pedido sem depender de quanto o mpv andou até ali.
+            if let Ok(secs) = std::env::var("ANIGUI_SHOT_SEEK").map(|v| v.parse::<f64>().unwrap_or(0.0))
+                && *left == shot_at + 40
+                && let Some(jogador) = &self.player.mpv
+                && let Ok(p) = jogador.lock()
+            {
+                p.seek_exact(secs);
+                // Congela no instante: com o vídeo correndo, o quadro da captura anda junto. A
+                // imagem de documentação abre mão do congelamento (`ANIGUI_SHOT_PLAY=1`) para sair
+                // com o player tocando, e não com o botão de play.
+                if std::env::var_os("ANIGUI_SHOT_PLAY").is_none() {
+                    p.set_pause(true);
+                }
+            }
             if *left == shot_at && !self.screenshot_sent {
                 self.screenshot_sent = true;
                 if std::env::var_os("ANIGUI_SCREENSHOT").is_some() {
@@ -8359,11 +4201,8 @@ fn refresh_cmd() -> eframe::Result<()> {
         eprintln!("FALHOU: sem sessão no cofre");
         std::process::exit(1);
     };
-    match auth::refresh(&session) {
+    match refresh_shared(&session) {
         Ok(new) => {
-            if let Ok(text) = serde_json::to_string(&new) {
-                let _ = vault::save(&text);
-            }
             match session_client(new) {
                 Ok((_, client)) => match client.list("") {
                     Ok(l) => println!("REFRESH_OK folders={} files={}", l.files.iter().filter(|f| f.is_directory).count(), l.files.iter().filter(|f| !f.is_directory).count()),
@@ -8472,7 +4311,14 @@ fn dl_cmd(path: String, resume: bool, stop_at: Option<u64>, ranges: u32) -> efra
     let mut result: Result<u64, anitsu::Error>;
     if ranges > 1 {
         let cb: &(dyn Fn(u64, u64) + Send + Sync) = &report;
-        result = client.download_parallel(&path, &dest, ranges, cb, &cancel, &pause);
+        result = client.download_parallel(ParallelSpec {
+            path: &path,
+            dest: &dest,
+            ranges,
+            progress: cb,
+            cancel: &cancel,
+            pause: &pause,
+        });
         if matches!(result, Err(anitsu::Error::RangeIgnored)) {
             anitsu::clear_parallel_parts(&dest);
             result = client.download(&path, &dest, &mut report, &cancel, &pause);
@@ -8656,6 +4502,16 @@ fn main() -> eframe::Result<()> {
                 for entry in entries.iter().take(3) {
                     println!("{}\t{}\t{}\t{:?}", entry.title, entry.year.unwrap_or(0), entry.episodes.unwrap_or(0), entry.folder());
                 }
+                // O que está torto no `mal_id` do catálogo publicado, para corrigir em overrides.json.
+                let (sem, repetidos) = manga::mal_id_issues(&entries);
+                println!("MAL_SEM {}", sem.len());
+                for name in sem {
+                    println!("\t{name}");
+                }
+                println!("MAL_REPETIDO {}", repetidos.len());
+                for (id, nomes) in repetidos {
+                    println!("\t{id}\t{}", nomes.join(" | "));
+                }
             }
             Err(e) => {
                 eprintln!("FALHOU mangás: {e}");
@@ -8692,9 +4548,117 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+/// Onde ficam o explorador e o painel de transferências: lado a lado em janela larga, empilhados
+/// em janela estreita. Cada um com 16 px de margem.
+fn layout_rects(full: Rect) -> (Rect, Rect) {
+    if full.width() < 960.0 {
+        let transfer_h = 200.0_f32.min((full.height() - 48.0) * 0.35).max(140.0);
+        let b = Rect::from_min_max(
+            pos2(full.left() + 16.0, full.top() + 16.0),
+            pos2(full.right() - 16.0, (full.bottom() - 16.0 - transfer_h - 16.0).max(full.top() + 200.0)),
+        );
+        let t = Rect::from_min_max(
+            pos2(full.left() + 16.0, b.bottom() + 16.0),
+            pos2(full.right() - 16.0, full.bottom() - 16.0),
+        );
+        return (b, t);
+    }
+    let transfer_w = if full.width() >= 1120.0 { TRANSFER_PANEL_WIDTH } else { 280.0 };
+    let b = Rect::from_min_max(
+        pos2(full.left() + 16.0, full.top() + 16.0),
+        pos2(full.right() - 16.0 - transfer_w - 16.0, full.bottom() - 16.0),
+    );
+    let t = Rect::from_min_max(
+        pos2(b.right() + 16.0, full.top() + 16.0),
+        pos2(full.right() - 16.0, full.bottom() - 16.0),
+    );
+    (b, t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renovacoes_simultaneas_gastam_um_token_so_e_todas_saem_com_o_novo() {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        let agora = 1_900_000_000i64;
+        let inicial = serde_json::json!({
+            "access_token": "a1", "refresh_token": "r1", "expires_at": agora + 10
+        });
+        let renovado = serde_json::json!({
+            "access_token": "a2", "refresh_token": "r2", "expires_at": agora + 3600
+        });
+        let cofre: Mutex<Option<Value>> = Mutex::new(None);
+        let chamadas = AtomicU32::new(0);
+
+        std::thread::scope(|escopo| {
+            for _ in 0..4 {
+                escopo.spawn(|| {
+                    let fresh = refresh_once(
+                        &inicial,
+                        |atual| {
+                            let guardado = cofre.lock().unwrap().clone()?;
+                            is_fresher(atual, &guardado, agora).then_some(guardado)
+                        },
+                        |_| {
+                            chamadas.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                            *cofre.lock().unwrap() = Some(renovado.clone());
+                            Ok(renovado.clone())
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(fresh["access_token"], "a2", "quem esperou sai com o token novo");
+                });
+            }
+        });
+
+        assert_eq!(chamadas.load(Ordering::SeqCst), 1, "um POST para o mesmo refresh token");
+    }
+
+    #[test]
+    fn o_cofre_so_vale_mais_que_a_sessao_atual_se_for_de_outra_geracao_e_estiver_viva() {
+        let agora = 1_900_000_000i64;
+        let atual = serde_json::json!({
+            "access_token": "a1", "refresh_token": "r1", "expires_at": agora + 10
+        });
+
+        assert!(!is_fresher(&atual, &atual.clone(), agora), "mesmo token não é sessão nova");
+
+        let girado = serde_json::json!({
+            "access_token": "a2", "refresh_token": "r2", "expires_at": agora + 3600
+        });
+        assert!(is_fresher(&atual, &girado, agora), "outra geração e viva vale mais");
+
+        let vencido = serde_json::json!({
+            "access_token": "a2", "refresh_token": "r2", "expires_at": agora - 1
+        });
+        assert!(!is_fresher(&atual, &vencido, agora), "sessão vencida não salva ninguém");
+
+        let sem_token = serde_json::json!({ "refresh_token": "r2" });
+        assert!(!is_fresher(&atual, &sem_token, agora), "cofre sem access_token não serve");
+    }
+
+    #[test]
+    fn conta_sem_acesso_sai_do_loop_em_tres_tentativas() {
+        let sem_acesso = anitsu::Error::Status { status: 403, detail: "sem acesso".to_owned() };
+        assert_eq!(load_step(&sem_acesso, 1), LoadStep::Retry);
+        assert_eq!(load_step(&sem_acesso, 2), LoadStep::Retry);
+        assert_eq!(load_step(&sem_acesso, AUTH_ATTEMPTS), LoadStep::Denied);
+
+        let vencido = anitsu::Error::Status { status: 401, detail: "token".to_owned() };
+        assert_eq!(load_step(&vencido, 1), LoadStep::Retry);
+        assert_eq!(load_step(&vencido, AUTH_ATTEMPTS), LoadStep::Denied);
+
+        // Servidor fora ou rede caída não podem derrubar a sessão do usuário.
+        let fora = anitsu::Error::Status { status: 503, detail: "fora do ar".to_owned() };
+        assert_eq!(load_step(&fora, 1), LoadStep::Fail);
+        assert_eq!(load_step(&fora, AUTH_ATTEMPTS), LoadStep::Fail);
+        assert_eq!(load_step(&anitsu::Error::Cancelled, AUTH_ATTEMPTS), LoadStep::Fail);
+    }
 
     #[test]
     fn aviso_de_estrela_cabe_no_canto_do_explorador() {
@@ -8926,6 +4890,30 @@ mod tests {
         assert_eq!(safe_name("a<b>c:d\"e|f?g*h.mkv"), "a_b_c_d_e_f_g_h.mkv");
         let long = safe_name(&format!("{}.mkv", "a".repeat(400)));
         assert!(long.ends_with(".mkv") && long.chars().count() <= 150, "{long}");
+    }
+
+    #[test]
+    fn janela_estreita_empilha_a_fila_embaixo_do_explorador() {
+        let (browser, transfer) = layout_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 800.0)));
+        assert_eq!((browser.left(), browser.right()), (16.0, 884.0));
+        assert_eq!(transfer.top(), browser.bottom() + 16.0, "a fila entra logo abaixo");
+        assert_eq!(transfer.bottom(), 784.0);
+        assert_eq!((transfer.left(), transfer.right()), (16.0, 884.0));
+    }
+
+    #[test]
+    fn janela_larga_poe_a_fila_a_direita_com_a_largura_do_painel() {
+        let (browser, transfer) = layout_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 800.0)));
+        assert_eq!(transfer.width(), TRANSFER_PANEL_WIDTH);
+        assert_eq!(browser.right(), transfer.left() - 16.0, "16 px entre os dois");
+        assert_eq!(browser.bottom(), 784.0, "lado a lado, os dois vão até embaixo");
+        assert_eq!(transfer.bottom(), 784.0);
+    }
+
+    #[test]
+    fn entre_960_e_1120_a_fila_encolhe_para_280() {
+        let (_, transfer) = layout_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0)));
+        assert_eq!(transfer.width(), 280.0);
     }
 
     #[test]
@@ -9639,7 +5627,7 @@ mod tests {
         // inteiro em vez de listar o contêiner, que é justamente o que o retry evita.
         let (base, _served) = serve_ranges(body, 1);
         let client = anitsu::Client::new(&base, "a=1").unwrap();
-        let mut source = RemoteZip::open(&client, "Mangás/x/Caps.zip".to_owned()).unwrap();
+        let mut source = RemoteZip::open(&client, "Mangás/x/Caps.zip".to_owned(), None, None).unwrap();
         assert_eq!(
             chapter::contents_from(&mut source).unwrap(),
             chapter::Contents::Chapters(vec!["Cap. 1.zip".to_owned()])
@@ -9658,7 +5646,7 @@ mod tests {
             inner.start_file(format!("{cap}.png"), opts).unwrap();
             // Ruído: bytes repetidos o deflate encolheria a quase nada e o teste não valeria.
             let mut noise = vec![0u8; 4096];
-            let mut seed = cap as u32 * 2_654_435_761 + 1;
+            let mut seed = (cap as u32).wrapping_mul(2_654_435_761).wrapping_add(1);
             for byte in noise.iter_mut() {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 *byte = (seed >> 16) as u8;
@@ -9672,7 +5660,8 @@ mod tests {
 
         let (base, served) = serve_ranges(body, 0);
         let client = anitsu::Client::new(&base, "a=1").unwrap();
-        let mut source = RemoteZip::open(&client, "Mangás/Serie/Caps. 1-1000.zip".to_owned()).unwrap();
+        let mut source =
+            RemoteZip::open(&client, "Mangás/Serie/Caps. 1-1000.zip".to_owned(), None, None).unwrap();
         match chapter::contents_from(&mut source).unwrap() {
             chapter::Contents::Chapters(chapters) => {
                 assert_eq!(chapters.len(), 1000);
@@ -9697,6 +5686,197 @@ mod tests {
     }
 
     #[test]
+    fn remote_cbz_single_chapter_reads_the_page_range_by_range() {
+        use std::io::Write as _;
+        // Capítulo único (um `.cbz` com as páginas dentro), grande o bastante para os blocos de
+        // 256 KB não cobrirem o arquivo: 60 páginas de ruído em PNG, que o deflate não encolhe.
+        let page_png = |page: u32| {
+            let mut img = image::RgbaImage::new(100, 100);
+            let mut seed = page.wrapping_mul(2_654_435_761).wrapping_add(1);
+            for pixel in img.pixels_mut() {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *pixel = image::Rgba([(seed >> 24) as u8, (seed >> 16) as u8, (seed >> 8) as u8, 255]);
+            }
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            bytes.into_inner()
+        };
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for page in 1..=60 {
+            zip.start_file(format!("{page}.png"), opts).unwrap();
+            zip.write_all(&page_png(page)).unwrap();
+        }
+        let body = zip.finish().unwrap().into_inner();
+        let total = body.len();
+        assert!(total > 1_000_000, "arquivo pequeno demais para o teste valer: {total}");
+
+        let (base, served) = serve_ranges(body, 0);
+        let client = anitsu::Client::new(&base, "a=1").unwrap();
+
+        // Abertura: a lista de páginas e a página salva, sem baixar o capítulo.
+        let tail = std::sync::Arc::new(RemoteTail::new());
+        let (pages, index, len) =
+            match open_remote_contents(&client, "Mangás/x/Cap 01.cbz", 4, None, &tail).unwrap() {
+                RemoteContents::Pages { pages, index, len, .. } => (pages, index, len),
+                RemoteContents::Chapters(_) => panic!("capítulo único tem páginas, não capítulos"),
+            };
+        assert_eq!(pages.len(), 60);
+        assert_eq!(pages[0], "1.png");
+        assert_eq!(index, 4, "começa na página que ficou salva");
+        assert_eq!(len as usize, total);
+
+        // A virada usa a mesma fonte: a página vem do zip remoto, não de um arquivo em disco.
+        let source = ReaderSource::Remote {
+            client,
+            session: Value::Null,
+            remote: "Mangás/x/Cap 01.cbz".to_owned(),
+            len,
+            tail,
+        };
+        // O bloco do fim veio na abertura e ficou guardado: a página seguinte custa um pedido só.
+        let antes = served.lock().unwrap().len();
+        let bytes = read_page(&source, std::path::Path::new("nao-existe.cbz"), "6.png", None).unwrap();
+        assert_eq!(bytes, page_png(6), "a página que veio por Range é a do zip, byte a byte");
+        assert_eq!(
+            served.lock().unwrap().len(),
+            antes + 1,
+            "a página seguinte não relê o diretório central"
+        );
+
+        // O ponto do exercício: abrir e virar uma página custa uma fração do arquivo.
+        let ranges = served.lock().unwrap().clone();
+        let baixado: usize = ranges.iter().map(|(a, b)| (b - a + 1) as usize).sum();
+        assert!(baixado < total / 2, "baixou {baixado} de {total} bytes em {} pedidos", ranges.len());
+    }
+
+    #[test]
+    fn a_remote_page_with_the_reader_closed_does_not_download() {
+        use std::io::Write as _;
+        // Uma página só, para o teste ser sobre o cancelamento e não sobre o tamanho.
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([7, 7, 7, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("1.png", opts).unwrap();
+        zip.write_all(&png.into_inner()).unwrap();
+        let body = zip.finish().unwrap().into_inner();
+
+        let remote = "Mangás/x/Cap 01.cbz";
+        let (base, served) = serve_ranges(body, 0);
+        let client = anitsu::Client::new(&base, "a=1").unwrap();
+        // O `probe` da abertura já foi feito quando o capítulo abriu; aqui ele só dá o tamanho.
+        let len = client.probe(remote).unwrap().total;
+        let pedidos = served.lock().unwrap().len();
+        let source = ReaderSource::Remote {
+            client,
+            session: Value::Null,
+            remote: remote.to_owned(),
+            len,
+            tail: std::sync::Arc::new(RemoteTail::new()),
+        };
+        // O leitor fechou: a thread da página que estava na fila não pede mais nada.
+        let cancel = std::sync::atomic::AtomicBool::new(true);
+        let erro = read_page(&source, std::path::Path::new("x.cbz"), "1.png", Some(&cancel)).unwrap_err();
+        assert!(erro.contains("cancelada"), "veio: {erro}");
+        assert_eq!(
+            served.lock().unwrap().len(),
+            pedidos,
+            "cancelado não deveria pedir bloco nenhum"
+        );
+    }
+
+    #[test]
+    fn um_cbr_que_e_zip_vai_por_range_sem_baixar_o_arquivo() {
+        use std::io::Write as _;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([9, 9, 9, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("1.png", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(&png.into_inner()).unwrap();
+        let body = zip.finish().unwrap().into_inner();
+
+        let (base, served) = serve_ranges(body, 0);
+        let client = anitsu::Client::new(&base, "a=1").unwrap();
+        // `.cbr` que é zip: quem responde é o cabeçalho, e o preço é um pedido de 8 bytes.
+        assert!(remote_is_zip(&client, "Mangás/x/Cap 01.cbr", "Cap 01.cbr"));
+        assert_eq!(served.lock().unwrap().len(), 1, "só o cabeçalho");
+
+        // `.cbz` já sabe pelo nome e não pergunta nada.
+        assert!(remote_is_zip(&client, "Mangás/x/Cap 02.cbz", "Cap 02.cbz"));
+        assert_eq!(served.lock().unwrap().len(), 1, "nenhum pedido a mais");
+
+        // RAR de verdade: um pedido de cabeçalho e o caminho volta a ser o download.
+        let (base2, served2) = serve_ranges(b"Rar!\x1a\x07\x01\x00nao importa".to_vec(), 0);
+        let client2 = anitsu::Client::new(&base2, "a=1").unwrap();
+        assert!(!remote_is_zip(&client2, "Mangás/x/Cap 03.cbr", "Cap 03.cbr"));
+        assert_eq!(served2.lock().unwrap().len(), 1, "um pedido e desiste");
+    }
+
+    #[test]
+    fn a_barra_do_abrindo_fica_centrada_e_respeita_piso_e_teto() {
+        let body = Rect::from_min_size(pos2(0.0, 46.0), vec2(1000.0, 800.0));
+        let bar = loading_bar_rect(body);
+        assert_eq!(bar.center(), body.center(), "centralizada na área do leitor");
+        assert_eq!(bar.height(), 8.0);
+
+        let estreita = Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 600.0));
+        assert_eq!(loading_bar_rect(estreita).width(), 180.0, "janela estreita encosta no piso");
+        let larga = Rect::from_min_size(pos2(0.0, 0.0), vec2(2000.0, 600.0));
+        assert_eq!(loading_bar_rect(larga).width(), 380.0, "janela larga encosta no teto");
+    }
+
+    #[test]
+    fn o_progresso_do_arquivo_chega_ao_leitor_e_sai_quando_a_pagina_abre() {
+        let mut reader = reader_for_test(1, 0);
+        let aplicado = apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Progress { id: 1, done: 30, total: 100 },
+            |_, _| None,
+        );
+        assert!(aplicado);
+        assert_eq!(reader.loading, Some((30, 100)), "a tela desenha a barra com isto");
+
+        let img = image::RgbaImage::new(2, 2);
+        apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Opened {
+                id: 1,
+                pages: vec!["1.png".into()],
+                index: 0,
+                image: img,
+                source: ReaderSource::File,
+            },
+            |_, _| None,
+        );
+        assert_eq!(reader.loading, None, "com a página na mão, a barra sai de cena");
+    }
+
+    #[test]
+    fn o_progresso_do_arquivo_avisa_uma_vez_por_porcentagem() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = egui::Context::default();
+        let mut note = LoadingNote { tx: &tx, ctx: &ctx, id: 9, last: None };
+        // Três blocos de 64 KB dentro do mesmo 1%: um recado só.
+        for done in [0, 20, 60] {
+            note.report(done, 10_000);
+        }
+        note.report(120, 10_000);
+
+        let mut avisos = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            if let ReaderMsg::Progress { id, done, total } = msg {
+                avisos.push((id, done, total));
+            }
+        }
+        assert_eq!(avisos, [(9, 0, 10_000), (9, 120, 10_000)]);
+    }
+
+    #[test]
     fn reader_cache_separates_same_title_from_different_folders() {
         let a = reader_cache_file("Mangás/Mangá A/Capítulo 01.cbz", "Capítulo 01.cbz");
         let b = reader_cache_file("Mangás/Mangá B/Capítulo 01.cbz", "Capítulo 01.cbz");
@@ -9712,6 +5892,8 @@ mod tests {
             title: "teste".into(),
             remote: "Mangás/teste.cbz".into(),
             file: "teste.cbz".into(),
+            source: ReaderSource::File,
+            loading: None,
             pages: (0..pages).map(|i| format!("{i}.png")).collect(),
             index: 0,
             status: ReaderStatus::Loading,
@@ -9743,7 +5925,7 @@ mod tests {
 
         assert!(apply_reader_msg(
             &mut reader,
-            ReaderMsg::Opened { id: 2, pages: vec!["b1.png".into(), "b2.png".into()], index: 0, image: img.clone() },
+            ReaderMsg::Opened { id: 2, pages: vec!["b1.png".into(), "b2.png".into()], index: 0, image: img.clone(), source: ReaderSource::File },
             |_, _| None,
         ));
         assert!(matches!(reader.status, ReaderStatus::Ready));
@@ -9752,7 +5934,7 @@ mod tests {
         // Respostas atrasadas do capítulo 1 (Opened, Page e Failed) não afetam o capítulo 2.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Opened { id: 1, pages: vec!["a1.png".into()], index: 0, image: img.clone() },
+            ReaderMsg::Opened { id: 1, pages: vec!["a1.png".into()], index: 0, image: img.clone(), source: ReaderSource::File },
             |_, _| None,
         ));
         assert!(!apply_reader_msg(
@@ -9892,5 +6074,149 @@ mod tests {
         assert_eq!(cache.get(1), Some(&"a"));
         assert_eq!(cache.get(2), None);
         assert_eq!(cache.get(3), Some(&"c"));
+    }
+
+    /// `App` sem janela e sem rede: no modo demo, que pula o disco, com as preferências no padrão.
+    fn app_de_teste() -> App {
+        App::base(None, View::Grid, true, settings::Settings::default())
+    }
+
+    /// Entrada de catálogo com o mínimo que a busca local olha.
+    fn entrada_do_catalogo(nome: &str) -> catalog::Entry {
+        catalog::Entry {
+            id: 1,
+            name: nome.to_owned(),
+            path: format!("Animes/{nome}"),
+            title: nome.to_owned(),
+            year: None,
+            score: None,
+            episodes: None,
+            image: String::new(),
+            mal_id: None,
+            source: String::new(),
+        }
+    }
+
+    #[test]
+    fn login_concluido_adota_a_listagem_e_reseta_a_tela() {
+        let ctx = egui::Context::default();
+        let mut app = app_de_teste();
+        app.phase = Phase::Loading;
+        app.explorer.scroll = 120.0;
+        app.explorer.selected.insert("Animes/antigo.mkv".to_owned());
+        app.session.note = Some("nota velha".to_owned());
+        app.session.url = Some("http://login".to_owned());
+
+        app.apply_loaded(
+            &ctx,
+            Loaded {
+                session: serde_json::json!({"user": {"id": "u1"}}),
+                listing: demo_listing(),
+                path: "Animes".to_owned(),
+                avatar: None,
+                discord_name: Some("Bryan_".to_owned()),
+            },
+        );
+
+        assert!(matches!(&app.phase, Phase::Ready), "o login concluído libera a tela");
+        assert_eq!(app.explorer.path, "Animes");
+        assert!(app.explorer.listing.is_some());
+        assert_eq!(app.explorer.scroll, 0.0, "a tela volta ao topo");
+        assert!(app.explorer.selected.is_empty(), "a seleção da sessão anterior não sobrevive");
+        assert!(app.session.note.is_none(), "nota do login anterior sai de cena");
+        assert!(app.session.url.is_none());
+        assert!(app.session.value.is_some());
+        assert_eq!(app.session.discord_name.as_deref(), Some("Bryan_"));
+    }
+
+    #[test]
+    fn token_recusado_sem_cofre_mais_novo_pede_login() {
+        let ctx = egui::Context::default();
+        let mut app = app_de_teste();
+        app.phase = Phase::Ready;
+        app.explorer.listing = Some(demo_listing());
+        app.rx = Some(std::sync::mpsc::channel().1);
+
+        app.apply_session_expired(&ctx, "token vencido".to_owned());
+
+        assert!(app.rx.is_none(), "o canal da carga antiga é descartado");
+        assert!(app.explorer.listing.is_none());
+        assert_eq!(app.session.note.as_deref(), Some("token vencido"));
+        assert!(matches!(&app.phase, Phase::LoggedOut));
+    }
+
+    #[test]
+    fn falha_401_pede_login_e_o_resto_vira_erro_na_tela() {
+        let ctx = egui::Context::default();
+        let mut app = app_de_teste();
+        app.phase = Phase::Ready;
+        app.explorer.listing = Some(demo_listing());
+
+        app.apply_failed(&ctx, "HTTP 401 Unauthorized".to_owned());
+
+        assert!(matches!(&app.phase, Phase::LoggedOut), "401 é token vencido: volta para o login");
+        assert!(app.explorer.listing.is_none());
+
+        let sessao = serde_json::json!({"access_token": "a"});
+        let mut app = app_de_teste();
+        app.phase = Phase::Ready;
+        app.session.value = Some(sessao.clone());
+
+        app.apply_failed(&ctx, "HTTP 500".to_owned());
+
+        match &app.phase {
+            Phase::Error(e) => assert_eq!(e, "HTTP 500"),
+            _ => panic!("500 é falha de carga, não logout"),
+        }
+        assert_eq!(app.session.value, Some(sessao), "só o 401 derruba a sessão");
+    }
+
+    #[test]
+    fn busca_sem_resultado_cai_no_catalogo_local() {
+        let mut app = app_de_teste();
+        app.catalog.query = "naru".to_owned();
+        app.catalog.entries = Some(vec![entrada_do_catalogo("Naruto")]);
+        app.catalog.search_loading = true;
+
+        app.apply_searched(Err("fora do ar".to_owned()));
+
+        assert!(!app.catalog.search_loading, "a busca terminou");
+        assert!(app.rx.is_none());
+        assert_eq!(app.catalog.hits, vec![entrada_do_catalogo("Naruto")], "o catálogo local cobre a consulta");
+        let guardado = app.catalog.search.as_ref().expect("a tela precisa saber que não houve resultado");
+        assert!(guardado.results.is_empty());
+        assert_eq!(guardado.query, "naru");
+    }
+
+    #[test]
+    fn busca_do_servidor_manda_sobre_o_catalogo_local() {
+        let mut app = app_de_teste();
+        app.catalog.query = "naru".to_owned();
+        app.catalog.entries = Some(vec![entrada_do_catalogo("Naruto")]);
+        app.catalog.hits = vec![entrada_do_catalogo("Naruto")];
+        app.catalog.search_loading = true;
+
+        app.apply_searched(Ok(SearchResponse {
+            query: "naru".to_owned(),
+            results: vec![anitsu::SearchResult {
+                name: "Naruto Shippuden".to_owned(),
+                path: "Animes/Naruto Shippuden".to_owned(),
+                kind: "anime".to_owned(),
+            }],
+        }));
+
+        assert!(!app.catalog.search_loading);
+        assert!(app.catalog.hits.is_empty(), "com resposta do servidor a busca local sai de cena");
+        assert_eq!(app.catalog.search.as_ref().map(|s| s.results.len()), Some(1));
+    }
+
+    #[test]
+    fn mensagem_de_outra_abertura_nao_mexe_no_leitor() {
+        let mut reader = reader_for_test(7, 3);
+
+        let mudou = apply_reader_msg(&mut reader, ReaderMsg::Progress { id: 8, done: 5, total: 10 }, |_, _| None);
+
+        assert!(!mudou);
+        assert!(reader.loading.is_none(), "abertura antiga não escreve no leitor de agora");
     }
 }

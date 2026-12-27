@@ -43,6 +43,9 @@ jobs:
       - name: Version
         shell: pwsh
         run: $V = ($env:GITHUB_REF_NAME.TrimStart("v") -split "-")[0]; echo "VERSION=$V" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/dav1d
+        with:
+          vcpkg-triplet: ${{ matrix.arch }}-windows-static-md
       - name: Cross tools ARM64
         if: matrix.arch == 'arm64'
         shell: pwsh
@@ -135,6 +138,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxi-dev libxcursor-dev \
             libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev pkg-config xvfb libfuse2 rpm
+      - uses: ./.github/actions/dav1d
       - name: Build
         run: cargo build --release --manifest-path desktopApp/Cargo.toml
       - name: libmpv do distro
@@ -157,6 +161,7 @@ jobs:
             esac
             cp -n "$dep" "$APPDIR/usr/lib/" 2>/dev/null || true
           done
+          mkdir -p "$APPDIR/usr/share/doc/anigui" && cp THIRD-PARTY.md "$APPDIR/usr/share/doc/anigui/"
           cp packaging/linux/AppRun "$APPDIR/AppRun" && chmod +x "$APPDIR/AppRun"
           cp packaging/linux/anigui.desktop "$APPDIR/anigui.desktop"
           cp packaging/linux/anigui.desktop "$APPDIR/usr/share/applications/"
@@ -184,6 +189,7 @@ jobs:
         run: |
           mkdir -p stage/DEBIAN stage/usr/bin stage/usr/lib/anigui
           mkdir -p stage/usr/share/applications stage/usr/share/icons/hicolor/256x256/apps
+          mkdir -p stage/usr/share/doc/anigui && cp THIRD-PARTY.md stage/usr/share/doc/anigui/
           cp desktopApp/target/release/anigui-desktop stage/usr/lib/anigui/
           cp packaging/linux/anigui stage/usr/bin/anigui
           chmod +x stage/usr/bin/anigui stage/usr/lib/anigui/anigui-desktop
@@ -212,6 +218,7 @@ jobs:
           chmod +x "$STAGE/usr/bin/anigui" "$STAGE/usr/lib/anigui/anigui-desktop"
           cp packaging/linux/anigui.desktop "$STAGE/usr/share/applications/"
           cp desktopApp/assets/anigui.png "$STAGE/usr/share/icons/hicolor/256x256/apps/anigui.png"
+          mkdir -p "$STAGE/usr/share/doc/anigui" && cp THIRD-PARTY.md "$STAGE/usr/share/doc/anigui/"
           mkdir -p rpmbuild
           rpmbuild --define "_topdir $PWD/rpmbuild" --define "stage $STAGE" --define "version $VERSION" --define "anigui_arch ${{ matrix.rpm }}" \
             -bb packaging/linux/anigui.spec
@@ -258,6 +265,7 @@ jobs:
           workspaces: desktopApp
       - name: Version
         run: V=${GITHUB_REF_NAME#v}; echo "VERSION=${V%%-*}" >> $GITHUB_ENV
+      - uses: ./.github/actions/dav1d
       - name: Build
         run: cargo build --release --manifest-path desktopApp/Cargo.toml
       # O mpv arrasta umas 80 dependencias (ffmpeg, llvm, rust, deno...). Sem cache, toda release
@@ -329,10 +337,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades na 0.7.1**
+          **Novidades na 0.7.2**
 
-          - **Aviso do acervo**: card no canto do explorador lembrando que o AniGUI **não conta como acesso ao acervo** e que é preciso abrir o site no navegador com a conta do Discord a cada dois meses para não perder o acesso. O botão **Abrir o acervo** abre o endereço configurado em `client.config.json`, e o intervalo (**1 semana**, **2 semanas** ou **1 mês**) fica em **Configurações > Aviso do acervo**.
-          - O prazo conta pelo relógio do sistema, então vale mesmo com o PC desligado ou o AniGUI fechado no meio. Depois do clique, o aviso só volta no próximo período.
+          **Leitor de mangá**
+          - Capítulos com páginas **AVIF** agora abrem (antes: "Capítulo sem imagens dentro").
+          - Capítulo `.zip`/`.cbz` abre na hora, buscando página por página, sem baixar o arquivo inteiro. O que precisa descer antes mostra barra de progresso.
+          - `.cbr` que é zip por dentro (e `.cbz` que é rar) agora abre, assim como capítulo dentro de contêiner `.rar`.
+          - Série sem página no MyAnimeList ganha o botão do **AniList**.
+
+          **Correções**
+          - O app para de pedir login sem precisar, e conta sem acesso ao acervo volta ao login em vez de ficar presa.
+          - Player embutido não falha mais depois de 1 hora aberto. Player externo e login ficam mais estáveis no Windows e no macOS.
+          - Fila de downloads: pausar e cancelar se comportam como esperado.
+          - Nome, capa e botão do site aparecem em séries com subpastas.
+          - Cancelar nas configurações desfaz a troca de tema, e preferências antigas não são mais zeradas.
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
 

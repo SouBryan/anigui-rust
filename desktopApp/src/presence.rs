@@ -79,6 +79,10 @@ pub struct Presence {
 impl Presence {
     pub fn start() -> Self {
         let generic = Arc::new(AtomicBool::new(false));
+        // Nos testes não há Discord do outro lado: sem thread, o canal só descarta o que chega.
+        if cfg!(test) {
+            return Self { tx: mpsc::channel().0, last: None, generic };
+        }
         let flag = generic.clone();
         let (tx, rx) = mpsc::channel();
         let _ = std::thread::Builder::new().name("discord-rpc".into()).spawn(move || run(rx, flag));
@@ -162,6 +166,11 @@ pub fn resolve_media(
                 }
             }
         }
+        // Pasta de série com subpastas demais para o par acima (`Serie/[2022] Serie/[BD] Serie/ep.mkv`):
+        // o catálogo tem a pasta da série, e ela está acima do arquivo.
+        if let Some(entry) = deepest_ancestor(entries, folder) {
+            return info_from_entry(entry, episode);
+        }
         // Fallback: busca exata pelo nome da pasta ou título limpo sem arriscar falsos positivos.
         let candidates = [
             folder.rsplit('/').next().unwrap_or(""),
@@ -188,6 +197,22 @@ pub fn resolve_media(
         cover: None,
         mal_id: None,
     }
+}
+
+/// Entrada do catálogo cuja pasta está acima do arquivo: `Animes/Letra B/Serie/[2022] Serie/[BD]
+/// Serie/ep.mkv` casa com `Animes/Letra B/Serie`. Exige a barra depois do nome, senão `Naruto`
+/// casaria com `Naruto Shippuden`, e fica com a pasta mais funda quando o catálogo tem as duas.
+fn deepest_ancestor<'a>(entries: &'a [crate::catalog::Entry], folder: &str) -> Option<&'a crate::catalog::Entry> {
+    let bytes = folder.as_bytes();
+    entries
+        .iter()
+        .filter(|entry| {
+            let pasta = entry.folder();
+            pasta.len() < bytes.len()
+                && bytes[..pasta.len()].eq_ignore_ascii_case(pasta.as_bytes())
+                && bytes[pasta.len()] == b'/'
+        })
+        .max_by_key(|entry| entry.folder().len())
 }
 
 fn with_subfolder(subfolder: &str, episode: Option<String>) -> Option<String> {
@@ -540,6 +565,7 @@ mod tests {
             episodes: Some(49),
             image: "https://cdn.myanimelist.net/images/anime/1/1.jpg".into(),
             mal_id: Some(1519),
+            source: String::new(),
         }];
         let info = resolve_media(
             Some("Animes/Letra F/Futari wa Pretty Cure/[Aenianos]_Futari_wa_Pretty_Cure_01_[960x720][290930D1].mkv"),
@@ -571,6 +597,48 @@ mod tests {
         assert_eq!(info.title, "B't X");
         assert_eq!(info.episode.as_deref(), Some("Temporada 1 · Episódio 12"));
         assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/2/2.jpg"));
+    }
+
+    #[test]
+    fn resolves_series_folder_above_two_levels_of_subfolder() {
+        // O caso do Bocchi: a série tem subpasta de ano e, dentro dela, a pasta do lançamento.
+        let catalog = vec![crate::catalog::Entry {
+            id: 3,
+            name: "Bocchi the Rock".into(),
+            path: "Animes/Letra B".into(),
+            title: "Bocchi the Rock!".into(),
+            image: "https://cdn.myanimelist.net/images/anime/3/3.jpg".into(),
+            mal_id: Some(47917),
+            ..Default::default()
+        }];
+        let info = resolve_media(
+            Some("Animes/Letra B/Bocchi the Rock/[2022] Bocchi the Rock!/Bocchi the Rock [BD 1080p x265 OPUS][DUAL][Anipakku]/Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL][Anipakku].mkv"),
+            "Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL][Anipakku].mkv",
+            Some(&catalog),
+        );
+        assert_eq!(info.title, "Bocchi the Rock!");
+        assert_eq!(info.episode.as_deref(), Some("Episódio 01"));
+        assert_eq!(info.mal_id, Some(47917), "sem isto o botão do MyAnimeList não aparece");
+        assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/3/3.jpg"));
+    }
+
+    #[test]
+    fn a_series_whose_name_only_starts_the_same_does_not_steal_the_match() {
+        // `Naruto` não pode casar com `Naruto Shippuden`: a comparação exige a barra depois do nome.
+        let catalog = vec![crate::catalog::Entry {
+            id: 4,
+            name: "Naruto".into(),
+            path: "Animes/Letra N".into(),
+            title: "Naruto".into(),
+            ..Default::default()
+        }];
+        let info = resolve_media(
+            Some("Animes/Letra N/Naruto Shippuden/[Anitsu] Naruto Shippuden - 12.mkv"),
+            "[Anitsu] Naruto Shippuden - 12.mkv",
+            Some(&catalog),
+        );
+        assert!(info.title.starts_with("Naruto Shippuden"), "veio: {}", info.title);
+        assert!(info.mal_id.is_none());
     }
 
     #[test]
@@ -709,5 +777,82 @@ mod tests {
             reading_lines("Vol 01.cbz", Some("Abara"), 0, 0),
             ("Abara".to_owned(), "Vol 01.cbz · Abrindo...".to_owned())
         );
+    }
+    #[test]
+    fn o_nome_do_arquivo_vira_titulo_sem_o_ruido_do_pack() {
+        assert_eq!(
+            strip_brackets_and_ext("[Anipakku] Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL].mkv"),
+            " Bocchi the Rock - 01 "
+        );
+        assert_eq!(
+            clean_media_title("[Anipakku] Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL].mkv"),
+            "Bocchi the Rock - 01"
+        );
+        // Sem extensão conhecida o nome fica inteiro, e o parêntese de dublagem sai.
+        assert_eq!(clean_media_title("Naruto (Dublado)"), "Naruto");
+    }
+
+    #[test]
+    fn token_tecnico_do_pack_nao_entra_no_titulo() {
+        for tech in ["1080p", "x265", "BD", "DUAL", "1920x1080", "10bit"] {
+            assert!(is_tech_token(tech), "{tech} é ruído de release");
+        }
+        for nome in ["Bocchi", "Rock", "01", "Temporada"] {
+            assert!(!is_tech_token(nome), "{nome} faz parte do nome");
+        }
+    }
+
+    #[test]
+    fn numero_de_episodio_sai_com_dois_digitos_ate_dez() {
+        assert_eq!(format_episode_num("1"), "Episódio 01");
+        assert_eq!(format_episode_num("9"), "Episódio 09");
+        assert_eq!(format_episode_num("10"), "Episódio 10");
+        assert_eq!(format_episode_num("104"), "Episódio 104");
+        assert_eq!(format_episode_num("????"), "Episódio 00", "lixo não derruba a formatação");
+    }
+
+    #[test]
+    fn subpasta_entra_antes_do_episodio_com_separador() {
+        assert_eq!(with_subfolder("", Some("Episódio 01".to_owned())).as_deref(), Some("Episódio 01"));
+        assert_eq!(with_subfolder("", None), None);
+        assert_eq!(
+            with_subfolder("Temporada 2", Some("Episódio 01".to_owned())).as_deref(),
+            Some("Temporada 2 · Episódio 01")
+        );
+        assert_eq!(with_subfolder("Extras", None).as_deref(), Some("Extras"));
+    }
+
+    #[test]
+    fn o_cartao_usa_o_titulo_do_catalogo_e_cai_no_nome_da_pasta() {
+        let completo = crate::catalog::Entry {
+            title: "  Futari wa Precure ".into(),
+            name: "Futari wa Pretty Cure".into(),
+            image: " https://cdn/1.jpg ".into(),
+            mal_id: Some(1519),
+            ..Default::default()
+        };
+        let info = info_from_entry(&completo, Some("Episódio 01".to_owned()));
+        assert_eq!(info.title, "Futari wa Precure", "o título do catálogo ganha do nome da pasta");
+        assert_eq!(info.cover.as_deref(), Some("https://cdn/1.jpg"));
+        assert_eq!(info.mal_id, Some(1519));
+
+        let sem_titulo = crate::catalog::Entry {
+            title: "   ".into(),
+            name: "Pasta Sem Catalogo".into(),
+            image: String::new(),
+            ..Default::default()
+        };
+        let info = info_from_entry(&sem_titulo, None);
+        assert_eq!(info.title, "Pasta Sem Catalogo", "sem título, vale o nome da pasta");
+        assert!(info.cover.is_none(), "imagem vazia não vira capa");
+        assert!(info.mal_id.is_none());
+    }
+    #[test]
+    fn texto_do_cartao_respeita_o_minimo_e_o_maximo_do_discord() {
+        // O Discord recusa menos de 2 e mais de 128 caracteres.
+        assert_eq!(clip(""), "  ");
+        assert_eq!(clip("A"), "A  ");
+        assert_eq!(clip("Bocchi"), "Bocchi");
+        assert_eq!(clip(&"x".repeat(200)).chars().count(), 120);
     }
 }

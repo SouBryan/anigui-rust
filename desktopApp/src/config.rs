@@ -84,4 +84,10 @@ mod tests {
             assert!(parsed.host_str().is_some());
         }
     }
+    #[test]
+    fn url_sai_sem_espaco_e_sem_barra_no_fim() {
+        assert_eq!(clean_url("  https://exemplo.tld/  "), "https://exemplo.tld");
+        assert_eq!(clean_url("https://exemplo.tld/base/"), "https://exemplo.tld/base");
+        assert_eq!(clean_url("https://exemplo.tld"), "https://exemplo.tld");
+    }
 }

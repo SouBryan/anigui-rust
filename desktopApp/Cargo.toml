@@ -1,6 +1,6 @@
 [package]
 name = "anigui-desktop"
-version = "0.7.1"
+version = "0.7.2"
 edition = "2024"
 publish = false
 
@@ -15,7 +15,10 @@ eframe = { version = "0.37.0", default-features = false, features = [
     "wayland",
     "x11",
 ] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "avif-native"] }
+# Já vêm com o `avif-native` do `image`; diretas para medir a página AVIF antes de decodificar.
+mp4parse = "0.17"
+dav1d-sys = "0.8"
 egui_glow = "0.37"
 libloading = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }

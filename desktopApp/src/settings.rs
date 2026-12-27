@@ -1,15 +1,27 @@
 //! Preferências não secretas. Ficam ao lado do cofre, em JSON.
+//!
+//! O estado do modal também mora aqui (`SettingsState`): o que está salvo, o rascunho
+//! do formulário, a cópia para o cancelar, o erro do último salvar e a transição
+//! de tema. O desenho das telas fica em `modals.rs`.
 
+use eframe::egui::{self, Pos2};
 use serde::{Deserialize, Serialize};
+
+use crate::Modal;
+use crate::theme;
+use crate::theme_transition;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default = "default_download_dir")]
     pub download_dir: String,
     /// Organização dos downloads: `anime` (uma pasta por anime), `acervo` (todas as subpastas da
     /// nuvem) ou `flat` (episódio solto no destino).
     #[serde(default = "default_download_layout")]
     pub download_layout: String,
+    #[serde(default = "default_threads")]
     pub threads: u32,
+    #[serde(default = "default_concurrency")]
     pub concurrency: u32,
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -65,6 +77,20 @@ fn default_reader_mode() -> String {
     "ltr".to_owned()
 }
 
+/// O destino de download é o que o `Default` também usa: sem ele no JSON, o parse antigo falhava
+/// inteiro e o app voltava a todas as preferências de fábrica.
+fn default_download_dir() -> String {
+    crate::downloads_dir().display().to_string()
+}
+
+fn default_threads() -> u32 {
+    1
+}
+
+fn default_concurrency() -> u32 {
+    2
+}
+
 fn default_discord_presence() -> bool {
     true
 }
@@ -85,13 +111,80 @@ fn default_player() -> String {
     "embedded".to_owned()
 }
 
+
+/// Estado das preferências: o que está salvo, o que o formulário está editando, o modal aberto
+/// (configurações ou sobre) e a transição de tema que o modal dispara na hora.
+pub struct SettingsState {
+    pub current: Settings,
+    /// Cópia do salvo quando o modal abriu: é para ela que o cancelar volta.
+    pub backup: Option<Settings>,
+    pub transition: theme_transition::Transition,
+    pub error: Option<String>,
+    pub modal: Option<Modal>,
+}
+
+impl SettingsState {
+    pub(crate) fn new(current: Settings) -> Self {
+        Self {
+            current,
+            backup: None,
+            transition: Default::default(),
+            error: None,
+            modal: None,
+        }
+    }
+
+    pub(crate) fn save(&mut self, ctx: &egui::Context) {
+        let clamped = self.current.clone().clamped();
+        if let Err(e) = std::fs::create_dir_all(&clamped.download_dir) {
+            self.error = Some(format!("destino inválido: {e}"));
+            return;
+        }
+        match save(&clamped) {
+            Ok(()) => {
+                theme::set_mode(theme::Mode::parse(&clamped.theme));
+                ctx.set_visuals(theme::visuals());
+                self.current = clamped;
+                self.backup = None;
+                self.error = None;
+                self.modal = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Cancelar: volta tudo o que estava salvo, tema incluído, e fecha o modal.
+    pub(crate) fn cancel(&mut self, ctx: &egui::Context) {
+        if let Some(backup) = self.backup.take() {
+            let trocou_tema = backup.theme != self.current.theme;
+            self.current = backup;
+            if trocou_tema {
+                theme::set_mode(theme::Mode::parse(&self.current.theme));
+                ctx.set_visuals(theme::visuals());
+            }
+        }
+        self.error = None;
+        self.modal = None;
+    }
+
+    /// O tema é o único campo que se aplica na hora; os outros continuam rascunho até o salvar.
+    /// Nada é gravado aqui: quem grava é o `save`, então o cancelar desfaz a troca.
+    pub(crate) fn select_theme(&mut self, ctx: &egui::Context, value: &str, origin: Pos2) {
+        if self.current.theme == value {
+            return;
+        }
+        self.current.theme = value.to_owned();
+        self.transition.start(ctx, origin, theme::Mode::parse(value));
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            download_dir: crate::downloads_dir().display().to_string(),
+            download_dir: default_download_dir(),
             download_layout: default_download_layout(),
-            threads: 1,
-            concurrency: 2,
+            threads: default_threads(),
+            concurrency: default_concurrency(),
             theme: default_theme(),
             player: default_player(),
             mpv_path: String::new(),
@@ -217,5 +310,64 @@ mod tests {
         let s = Settings { volume_video: 130, volume_audio: 0, ..Settings::default() }.clamped();
         assert_eq!(s.volume_video, 100);
         assert_eq!(s.volume_audio, 0);
+    }
+    #[test]
+    fn cancelar_o_modal_volta_para_o_que_estava_salvo() {
+        let mut st = SettingsState::new(Settings::default());
+        st.backup = Some(Settings { threads: 8, ..Settings::default() });
+        st.current.threads = 3;
+        st.error = Some("destino inválido".to_owned());
+        st.modal = Some(Modal::Settings);
+        st.cancel(&egui::Context::default());
+        assert_eq!(st.current.threads, 8, "cancelar devolve o que estava salvo");
+        assert!(st.backup.is_none());
+        assert!(st.error.is_none(), "o aviso de erro some junto com o modal");
+        assert!(st.modal.is_none());
+    }
+
+    #[test]
+    fn cancelar_sem_copia_deixa_o_que_esta_na_tela() {
+        let mut st = SettingsState::new(Settings::default());
+        st.current.threads = 3;
+        st.modal = Some(Modal::About);
+        st.cancel(&egui::Context::default());
+        assert!(st.modal.is_none());
+        assert!(st.error.is_none());
+        assert_eq!(st.current.threads, 3, "sem cópia não há para onde voltar");
+    }
+    #[test]
+    fn cancelar_desfaz_a_troca_de_tema() {
+        let ctx = egui::Context::default();
+        let mut st = SettingsState::new(Settings { theme: "dark".to_owned(), ..Settings::default() });
+        st.backup = Some(st.current.clone());
+        st.current.theme = "light".to_owned();
+        st.cancel(&ctx);
+        assert_eq!(st.current.theme, "dark", "o tema aplicado na hora volta no cancelar");
+    }
+    #[test]
+    fn json_antigo_recebe_os_padroes_que_faltam() {
+        let s: Settings = serde_json::from_str(
+            r#"{"download_dir":"D:/AniGUI","threads":2,"concurrency":1}"#,
+        )
+        .unwrap();
+        let padrao = Settings::default();
+        assert_eq!(s.theme, padrao.theme);
+        assert_eq!(s.player, padrao.player);
+        assert_eq!(s.volume_video, 70);
+        assert_eq!(s.volume_audio, 70);
+        assert_eq!(s.reader_mode, "ltr");
+        assert_eq!(s.acervo_notice_period, "fortnight");
+    }
+
+    #[test]
+    fn json_sem_os_tres_campos_antigos_nao_perde_o_resto() {
+        // Sem default, faltar um destes fazia o parse falhar e o app voltava ao de fábrica todo.
+        let s: Settings =
+            serde_json::from_str(r#"{"theme":"twice","volume_video":40,"reader_mode":"rtl"}"#).unwrap();
+        assert_eq!(s.theme, "twice", "o que estava no JSON sobrevive");
+        assert_eq!(s.volume_video, 40);
+        assert_eq!(s.reader_mode, "rtl");
+        assert_eq!(s.download_dir, Settings::default().download_dir);
+        assert_eq!((s.threads, s.concurrency), (1, 2));
     }
 }

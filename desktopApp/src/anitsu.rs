@@ -125,6 +125,7 @@ pub struct Probe {
     pub partial: bool,
 }
 
+#[derive(Clone)]
 pub struct Client {
     http: reqwest::blocking::Client,
     base: String,
@@ -325,152 +326,208 @@ impl Client {
 
     /// Baixa em `ranges` partes paralelas, cada uma em `.part.N`, concatenando no fim.
     /// Retoma pelo tamanho de cada parte; cancelar deixa as partes para a próxima execução.
-    pub fn download_parallel(
-        &self,
-        path: &str,
-        dest: &std::path::Path,
-        ranges: u32,
-        progress: &(dyn Fn(u64, u64) + Send + Sync),
-        cancel: &std::sync::atomic::AtomicBool,
-        pause: &std::sync::atomic::AtomicBool,
-    ) -> Result<u64, Error> {
-        use std::io::{Read, Write};
+    pub fn download_parallel(&self, job: ParallelSpec) -> Result<u64, Error> {
         use std::sync::atomic::{AtomicU64, Ordering};
+
+        let ParallelSpec { path, dest, ranges, progress, cancel, pause } = job;
 
         let total = self.probe(path)?.total;
         if total == 0 {
             return Err(Error::Body("arquivo vazio".to_owned()));
         }
-        let n = ranges.clamp(1, MAX_PARALLEL_PARTS as u32) as u64;
-        let chunk = ((total + n - 1) / n).max(4 * 1024 * 1024);
-        let mut chunks = Vec::new();
-        let mut start = 0u64;
-        while start < total {
-            let end = (start + chunk).min(total) - 1;
-            chunks.push((start, end));
-            start = end + 1;
-        }
-
+        let chunks = chunks_for(total, ranges);
         prepare_parallel_parts(dest, path, total, &chunks)?;
 
-        let done = AtomicU64::new(0);
-        for (i, (s, e)) in chunks.iter().copied().enumerate() {
-            let have = std::fs::metadata(part_path(dest, i)).map(|m| m.len()).unwrap_or(0);
-            done.fetch_add(have.min(e - s + 1), Ordering::Relaxed);
-        }
+        // O progresso começa no que já estava no disco, senão a barra volta para zero ao retomar.
+        let done = AtomicU64::new(bytes_on_disk(dest, &chunks));
         progress(done.load(Ordering::Relaxed), total);
 
-        let url = format!("{}/api/download", self.base);
-        let cookie = self.cookie.clone();
-        std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            for (i, (s, e)) in chunks.iter().copied().enumerate() {
-                let url = &url;
-                let cookie = cookie.as_str();
-                let done = &done;
-                let cancel = &*cancel;
-                let pause = &*pause;
-                handles.push(scope.spawn(move || -> Result<(), Error> {
-                    let part = part_path(dest, i);
-                    let len = e - s + 1;
-                    let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0).min(len);
-                    if have == len {
-                        return Ok(());
-                    }
-                    let from = s + have;
-                    let http = reqwest::blocking::Client::builder()
-                        .timeout(Duration::from_secs(3600))
-                        .user_agent("AniGUI/0.1")
-                        .build()?;
-                    let mut resp = http
-                        .get(url)
-                        .query(&[("path", path)])
-                        .header(reqwest::header::COOKIE, cookie)
-                        .header(reqwest::header::RANGE, format!("bytes={from}-{e}"))
-                        .send()?;
-                    let status = resp.status();
-                    if status.as_u16() == 200 {
-                        return Err(Error::RangeIgnored);
-                    }
-                    if status.as_u16() != 206 {
-                        return Err(status_error(resp));
-                    }
-                    let cr = resp
-                        .headers()
-                        .get(reqwest::header::CONTENT_RANGE)
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(parse_content_range_start)
-                        .ok_or_else(|| Error::Body("206 sem Content-Range".to_owned()))?;
-                    if cr != from {
-                        return Err(Error::Body(format!("range começou em {cr}, esperado {from}")));
-                    }
-                    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&part)?;
-                    let mut buf = [0u8; 64 * 1024];
-                    let mut got = have;
-                    loop {
-                        if cancel.load(Ordering::Relaxed) {
-                            return Err(Error::Cancelled);
-                        }
-                        wait_pause(cancel, pause)?;
-                        let k = resp.read(&mut buf)?;
-                        if k == 0 {
-                            break;
-                        }
-                        file.write_all(&buf[..k])?;
-                        got += k as u64;
-                        done.fetch_add(k as u64, Ordering::Relaxed);
-                        progress(done.load(Ordering::Relaxed), total);
-                    }
-                    file.flush()?;
-                    if got != len {
-                        return Err(Error::Body(format!("parte {i} com {got} de {len} bytes")));
-                    }
-                    Ok(())
-                }));
-            }
-            let mut first: Option<Error> = None;
-            for handle in handles {
-                match handle.join() {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => {
-                        first.get_or_insert(e);
-                    }
-                    Err(_) => {
-                        first.get_or_insert(Error::Body("thread de download falhou".to_owned()));
-                    }
-                }
-            }
-            match first {
-                Some(e) => Err(e),
-                None => Ok(()),
-            }
-        })?;
-
-        let joined = suffix_path(dest, ".part.final");
-        {
-            let mut out = std::fs::File::create(&joined)?;
-            for (i, (s, e)) in chunks.iter().copied().enumerate() {
-                let part = part_path(dest, i);
-                let len = std::fs::metadata(&part)?.len();
-                if len != e - s + 1 {
-                    return Err(Error::Body(format!("parte {i} incompleta")));
-                }
-                let mut input = std::fs::File::open(&part)?;
-                std::io::copy(&mut input, &mut out)?;
-                let _ = std::fs::remove_file(&part);
-            }
-            out.flush()?;
-        }
-        if std::fs::metadata(&joined)?.len() != total {
-            return Err(Error::Body("arquivo concatenado com tamanho errado".to_owned()));
-        }
-        if dest.exists() {
-            std::fs::remove_file(dest)?;
-        }
-        std::fs::rename(&joined, dest)?;
-        let _ = std::fs::remove_file(suffix_path(dest, ".part.meta"));
-        Ok(total)
+        let job = PartsJob {
+            url: &format!("{}/api/download", self.base),
+            cookie: self.cookie.as_str(),
+            path,
+            dest,
+            chunks: &chunks,
+            total,
+            done: &done,
+            progress,
+            cancel,
+            pause,
+        };
+        fetch_parts(&job)?;
+        join_parts(dest, &chunks, total)
     }
+}
+
+/// O pedido de download em partes paralelas: o caminho no servidor, onde gravar, em quantas partes,
+/// quem acompanha o progresso e as duas bandeiras do trabalho.
+pub struct ParallelSpec<'a> {
+    pub path: &'a str,
+    pub dest: &'a std::path::Path,
+    pub ranges: u32,
+    pub progress: &'a (dyn Fn(u64, u64) + Send + Sync),
+    pub cancel: &'a std::sync::atomic::AtomicBool,
+    pub pause: &'a std::sync::atomic::AtomicBool,
+}
+
+/// O que uma parte precisa para baixar: endereço, fatia, o contador do progresso e o que a thread
+/// deve gravar. Montada uma vez e compartilhada entre as threads.
+struct PartsJob<'a> {
+    url: &'a str,
+    cookie: &'a str,
+    path: &'a str,
+    dest: &'a std::path::Path,
+    chunks: &'a [(u64, u64)],
+    total: u64,
+    done: &'a std::sync::atomic::AtomicU64,
+    progress: &'a (dyn Fn(u64, u64) + Send + Sync),
+    cancel: &'a std::sync::atomic::AtomicBool,
+    pause: &'a std::sync::atomic::AtomicBool,
+}
+
+/// Fatias do arquivo, uma por parte: no máximo `MAX_PARALLEL_PARTS`, cada uma com pelo menos 4 MB
+/// e a última cortada no total.
+fn chunks_for(total: u64, ranges: u32) -> Vec<(u64, u64)> {
+    let n = ranges.clamp(1, MAX_PARALLEL_PARTS as u32) as u64;
+    let chunk = ((total + n - 1) / n).max(4 * 1024 * 1024);
+    let mut chunks = Vec::new();
+    let mut start = 0u64;
+    while start < total {
+        let end = (start + chunk).min(total) - 1;
+        chunks.push((start, end));
+        start = end + 1;
+    }
+    chunks
+}
+
+/// Bytes já gravados nas partes de uma execução anterior, para o progresso começar certo.
+fn bytes_on_disk(dest: &std::path::Path, chunks: &[(u64, u64)]) -> u64 {
+    let mut have = 0u64;
+    for (i, &(s, e)) in chunks.iter().enumerate() {
+        let len = std::fs::metadata(part_path(dest, i)).map(|m| m.len()).unwrap_or(0);
+        have += len.min(e - s + 1);
+    }
+    have
+}
+
+/// Baixa todas as fatias em paralelo, uma thread por parte. O primeiro erro é o que volta.
+fn fetch_parts(job: &PartsJob) -> Result<(), Error> {
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for (i, &(s, e)) in job.chunks.iter().enumerate() {
+            handles.push(scope.spawn(move || fetch_part(job, i, s, e)));
+        }
+        let mut first: Option<Error> = None;
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    first.get_or_insert(e);
+                }
+                Err(_) => {
+                    first.get_or_insert(Error::Body("thread de download falhou".to_owned()));
+                }
+            }
+        }
+        match first {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    })
+}
+
+/// Uma parte: retoma do que já está no `.part`, pede o intervalo por Range, grava até fechar e
+/// confere o tamanho. A thread nunca toca no destino final.
+fn fetch_part(job: &PartsJob, index: usize, start: u64, end: u64) -> Result<(), Error> {
+    use std::io::{Read, Write};
+    use std::sync::atomic::Ordering;
+
+    let part = part_path(job.dest, index);
+    let len = end - start + 1;
+    let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0).min(len);
+    if have == len {
+        return Ok(());
+    }
+    let from = start + have;
+    let http = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(3600))
+        .user_agent("AniGUI/0.1")
+        .build()?;
+    let mut resp = http
+        .get(job.url)
+        .query(&[("path", job.path)])
+        .header(reqwest::header::COOKIE, job.cookie)
+        .header(reqwest::header::RANGE, format!("bytes={from}-{end}"))
+        .send()?;
+    let status = resp.status();
+    if status.as_u16() == 200 {
+        return Err(Error::RangeIgnored);
+    }
+    if status.as_u16() != 206 {
+        return Err(status_error(resp));
+    }
+    let cr = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_content_range_start)
+        .ok_or_else(|| Error::Body("206 sem Content-Range".to_owned()))?;
+    if cr != from {
+        return Err(Error::Body(format!("range começou em {cr}, esperado {from}")));
+    }
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&part)?;
+    let mut buf = [0u8; 64 * 1024];
+    let mut got = have;
+    loop {
+        if job.cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        wait_pause(job.cancel, job.pause)?;
+        let k = resp.read(&mut buf)?;
+        if k == 0 {
+            break;
+        }
+        file.write_all(&buf[..k])?;
+        got += k as u64;
+        job.done.fetch_add(k as u64, Ordering::Relaxed);
+        (job.progress)(job.done.load(Ordering::Relaxed), job.total);
+    }
+    file.flush()?;
+    if got != len {
+        return Err(Error::Body(format!("parte {index} com {got} de {len} bytes")));
+    }
+    Ok(())
+}
+
+/// Junta as partes num `.part.final`, confere o tamanho e troca pelo destino. Só aqui o arquivo
+/// final aparece, e as partes somem no caminho.
+fn join_parts(dest: &std::path::Path, chunks: &[(u64, u64)], total: u64) -> Result<u64, Error> {
+    use std::io::Write;
+
+    let joined = suffix_path(dest, ".part.final");
+    {
+        let mut out = std::fs::File::create(&joined)?;
+        for (i, &(s, e)) in chunks.iter().enumerate() {
+            let part = part_path(dest, i);
+            let len = std::fs::metadata(&part)?.len();
+            if len != e - s + 1 {
+                return Err(Error::Body(format!("parte {i} incompleta")));
+            }
+            let mut input = std::fs::File::open(&part)?;
+            std::io::copy(&mut input, &mut out)?;
+            let _ = std::fs::remove_file(&part);
+        }
+        out.flush()?;
+    }
+    if std::fs::metadata(&joined)?.len() != total {
+        return Err(Error::Body("arquivo concatenado com tamanho errado".to_owned()));
+    }
+    if dest.exists() {
+        std::fs::remove_file(dest)?;
+    }
+    std::fs::rename(&joined, dest)?;
+    let _ = std::fs::remove_file(suffix_path(dest, ".part.meta"));
+    Ok(total)
 }
 
 fn suffix_path(dest: &std::path::Path, suffix: &str) -> std::path::PathBuf {
@@ -908,10 +965,11 @@ mod tests {
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let pause = std::sync::atomic::AtomicBool::new(false);
         let last = AtomicU64::new(0);
+        let progress = |d, _| {
+            last.store(d, Ordering::Relaxed);
+        };
         client
-            .download_parallel("x", &dest, 2, &|d, _| {
-                last.store(d, Ordering::Relaxed);
-            }, &cancel, &pause)
+            .download_parallel(ParallelSpec { path: "x", dest: &dest, ranges: 2, progress: &progress, cancel: &cancel, pause: &pause })
             .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         assert_eq!(last.load(Ordering::Relaxed), data.len() as u64);
@@ -959,7 +1017,7 @@ mod tests {
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let pause = std::sync::atomic::AtomicBool::new(false);
         client
-            .download_parallel("x", &dest, 2, &|_, _| {}, &cancel, &pause)
+            .download_parallel(ParallelSpec { path: "x", dest: &dest, ranges: 2, progress: &|_, _| {}, cancel: &cancel, pause: &pause })
             .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         assert!(!suffix_path(&dest, ".part.meta").exists());
@@ -994,7 +1052,7 @@ mod tests {
         let client = Client::new(&base, "a=1").unwrap();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let pause = std::sync::atomic::AtomicBool::new(false);
-        client.download_parallel("x", &dest, 2, &|_, _| {}, &cancel, &pause).unwrap();
+        client.download_parallel(ParallelSpec { path: "x", dest: &dest, ranges: 2, progress: &|_, _| {}, cancel: &cancel, pause: &pause }).unwrap();
 
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         for i in 0..3 {
@@ -1025,7 +1083,7 @@ mod tests {
         let client = Client::new(&base, "a=1").unwrap();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let pause = std::sync::atomic::AtomicBool::new(false);
-        client.download_parallel("x", &dest, 3, &|_, _| {}, &cancel, &pause).unwrap();
+        client.download_parallel(ParallelSpec { path: "x", dest: &dest, ranges: 3, progress: &|_, _| {}, cancel: &cancel, pause: &pause }).unwrap();
 
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         assert!(!suffix_path(&dest, ".part.meta").exists());
@@ -1073,8 +1131,42 @@ mod tests {
         let dest = temp_dest("parallel-ignored");
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let pause = std::sync::atomic::AtomicBool::new(false);
-        let result = client.download_parallel("x", &dest, 2, &|_, _| {}, &cancel, &pause);
+        let result = client.download_parallel(ParallelSpec { path: "x", dest: &dest, ranges: 2, progress: &|_, _| {}, cancel: &cancel, pause: &pause });
         assert!(matches!(result, Err(Error::RangeIgnored)));
         server.join().unwrap();
+    }
+    #[test]
+    fn content_range_start_diz_de_onde_retomar() {
+        assert_eq!(parse_content_range_start("bytes 1024-2047/4096"), Some(1024));
+        assert_eq!(parse_content_range_start("bytes 0-0/1000"), Some(0));
+        // `bytes */1234` é resposta de erro sobre o tamanho: não diz onde retomar.
+        assert_eq!(parse_content_range_start("bytes */1234"), None);
+        assert_eq!(parse_content_range_start("bytes abc-def/1000"), None);
+        assert_eq!(parse_content_range_start("linhas 10-20"), None);
+        assert_eq!(parse_content_range_start(""), None);
+    }
+
+    #[test]
+    fn as_fatias_cobrem_o_arquivo_inteiro_sem_buraco() {
+        let total = 40 * 1024 * 1024;
+        let chunks = chunks_for(total, 4);
+        assert_eq!(chunks.first().unwrap().0, 0, "começa no byte 0");
+        assert_eq!(chunks.last().unwrap().1, total - 1, "termina no último byte");
+        for par in chunks.windows(2) {
+            assert_eq!(par[0].1 + 1, par[1].0, "uma fatia encosta na seguinte");
+        }
+    }
+
+    #[test]
+    fn arquivo_menor_que_o_minimo_vira_uma_parte_so() {
+        // Cada parte pede pelo menos 4 MB, então 2 MB não se divide.
+        assert_eq!(chunks_for(2 * 1024 * 1024, 8), vec![(0, 2 * 1024 * 1024 - 1)]);
+    }
+
+    #[test]
+    fn o_numero_de_partes_para_no_maximo_que_o_servidor_aguenta() {
+        let chunks = chunks_for(100 * 1024 * 1024, 99);
+        assert_eq!(chunks.len(), MAX_PARALLEL_PARTS);
+        assert!(chunks.iter().all(|&(s, e)| e - s + 1 >= 4 * 1024 * 1024), "nenhuma fatia fica abaixo do mínimo");
     }
 }

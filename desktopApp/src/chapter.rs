@@ -18,7 +18,7 @@ pub enum Kind {
     Unsupported,
 }
 
-const IMAGE_EXTS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"];
+const IMAGE_EXTS: [&str; 9] = ["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp", "tif", "tiff"];
 
 /// Nome de entrada que é página: imagem e não a pasta de metadados do macOS.
 fn is_page_name(name: &str) -> bool {
@@ -48,6 +48,33 @@ pub fn is_chapter(name: &str) -> bool {
     kind_of(name) != Kind::Unsupported
 }
 
+/// Tipo pelo cabeçalho do arquivo, que é o que não mente: o acervo tem `.cbr` que é zip. `None`
+/// quando os primeiros bytes não são nem zip nem rar.
+pub fn kind_of_head(head: &[u8]) -> Option<Kind> {
+    if head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06") || head.starts_with(b"PK\x07\x08") {
+        Some(Kind::Zip)
+    } else if head.starts_with(b"Rar!\x1a\x07") {
+        Some(Kind::Rar)
+    } else {
+        None
+    }
+}
+
+/// Como abrir o arquivo de verdade: o cabeçalho manda, e a extensão só decide quando ele não diz
+/// nada (ou quando o nome nem é zip/rar). Sem isso um `.cbr` que é zip morria em "rar inválido".
+pub fn kind_at(path: &Path) -> Kind {
+    let by_name = kind_of(&file_name(path));
+    if !matches!(by_name, Kind::Zip | Kind::Rar) {
+        return by_name;
+    }
+    let mut head = [0u8; 8];
+    let read = std::fs::File::open(path).and_then(|mut file| std::io::Read::read(&mut file, &mut head));
+    match read {
+        Ok(n) => kind_of_head(&head[..n]).unwrap_or(by_name),
+        Err(_) => by_name,
+    }
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned()
 }
@@ -55,7 +82,7 @@ fn file_name(path: &Path) -> String {
 /// Páginas do capítulo, em ordem natural (`2` antes de `10`).
 pub fn pages(path: &Path) -> Result<Vec<String>, String> {
     let name = file_name(path);
-    let mut pages = match kind_of(&name) {
+    let mut pages = match kind_at(path) {
         Kind::Zip => zip_pages(path)?,
         Kind::Rar => rar_pages(path)?,
         Kind::Image => vec![name],
@@ -114,7 +141,7 @@ pub fn extract_from<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str
 
 /// Capítulos guardados dentro do arquivo, em ordem natural. Vazio quando não é contêiner.
 pub fn inner_chapters(path: &Path) -> Result<Vec<String>, String> {
-    let mut names = match kind_of(&file_name(path)) {
+    let mut names = match kind_at(path) {
         Kind::Zip => {
             let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
             zip_entries(&mut file, is_inner_chapter)?
@@ -126,9 +153,15 @@ pub fn inner_chapters(path: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// Bytes de uma página de um zip lido de uma fonte `Read + Seek`: hoje é o arquivo remoto, lido por
+/// `Range`. RAR não entra aqui: sem índice no fim, ele precisaria do fluxo inteiro.
+pub fn page_from<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str) -> Result<Vec<u8>, String> {
+    zip_bytes(source, name)
+}
+
 /// Copia um capítulo guardado no contêiner para `dest`, que passa a ser lido como qualquer outro.
 pub fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
-    match kind_of(&file_name(path)) {
+    match kind_at(path) {
         Kind::Zip => {
             let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
                 .map_err(|e| format!("zip inválido: {e}"))?;
@@ -153,7 +186,7 @@ pub fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
 
 /// Bytes de uma página listada por [`pages`].
 pub fn page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
-    match kind_of(&file_name(path)) {
+    match kind_at(path) {
         Kind::Zip => zip_page(path, name),
         Kind::Rar => rar_page(path, name),
         Kind::Image => std::fs::read(path).map_err(|e| format!("página {name}: {e}")),
@@ -163,9 +196,42 @@ pub fn page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
 
 /// Bytes → image pronta para subir como textura.
 pub fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
-    image::load_from_memory(bytes)
-        .map(|image| image.to_rgba8())
-        .map_err(|e| e.to_string())
+    // Aqui o único formato com caixa `ftyp` é o AVIF. O `image` só reconhece sozinho a marca `avif`,
+    // e há AVIF marcado como `mif1`.
+    let image = if bytes.get(4..8) == Some(b"ftyp".as_slice()) {
+        check_avif_size(bytes, MAX_AVIF_PIXELS)?;
+        image::load_from_memory_with_format(bytes, image::ImageFormat::Avif)
+    } else {
+        image::load_from_memory(bytes)
+    };
+    image.map(|image| image.to_rgba8()).map_err(|e| e.to_string())
+}
+
+/// Os 512 MiB que o `image` já usa como teto de alocação, em pixels RGBA.
+const MAX_AVIF_PIXELS: u64 = 512 * 1024 * 1024 / 4;
+
+/// Recusa o AVIF gigante antes de decodificar: o `image` decodifica o quadro inteiro antes de olhar
+/// os próprios limites. O tamanho vem do cabeçalho do AV1, e não do contêiner, que pode mentir.
+fn check_avif_size(bytes: &[u8], max_pixels: u64) -> Result<(), String> {
+    // Arquivo que não se deixa ler aqui falha no decodificador, com a mensagem dele.
+    let Ok(avif) = mp4parse::read_avif(&mut &bytes[..], mp4parse::ParseStrictness::Normal) else {
+        return Ok(());
+    };
+    for data in [avif.primary_item_coded_data(), avif.alpha_item_coded_data()].into_iter().flatten() {
+        let mut header = std::mem::MaybeUninit::<dav1d_sys::Dav1dSequenceHeader>::uninit();
+        // SAFETY: a dav1d lê só os `data.len()` bytes e preenche o cabeçalho quando devolve 0.
+        let header = unsafe {
+            if dav1d_sys::dav1d_parse_sequence_header(header.as_mut_ptr(), data.as_ptr(), data.len()) != 0 {
+                continue;
+            }
+            header.assume_init()
+        };
+        let (width, height) = (header.max_width as u64, header.max_height as u64);
+        if width * height > max_pixels {
+            return Err(format!("página grande demais: {width}×{height}"));
+        }
+    }
+    Ok(())
 }
 
 fn zip_open<R: std::io::Read + std::io::Seek>(source: R) -> Result<zip::ZipArchive<R>, String> {
@@ -319,6 +385,49 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
     }
 
     #[test]
+    fn o_cabecalho_reconhece_zip_e_rar() {
+        assert_eq!(kind_of_head(b"PK\x03\x04resto"), Some(Kind::Zip), "zip com membro");
+        assert_eq!(kind_of_head(b"PK\x05\x06"), Some(Kind::Zip), "zip vazio");
+        assert_eq!(kind_of_head(b"PK\x07\x08"), Some(Kind::Zip), "zip dividido");
+        assert_eq!(kind_of_head(b"Rar!\x1a\x07\x01\x00"), Some(Kind::Rar), "RAR 5");
+        assert_eq!(kind_of_head(b"Rar!\x1a\x07\x00"), Some(Kind::Rar), "RAR 4");
+        assert_eq!(kind_of_head(b"%PDF-1.7"), None);
+        assert_eq!(kind_of_head(b""), None);
+    }
+
+    #[test]
+    fn o_cabecalho_vence_a_extensao_no_arquivo() {
+        use std::io::Write as _;
+        let dir = temp_dir("cbr-zip");
+        // O caso do relato: `Tokyo Summer of the Dead 01.cbr` é zip por dentro.
+        let cbr = dir.join("Tokyo Summer of the Dead 01.cbr");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&cbr).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("1.png", opts).unwrap();
+        zip.write_all(&tiny_png()).unwrap();
+        zip.finish().unwrap();
+        assert_eq!(kind_of("Tokyo Summer of the Dead 01.cbr"), Kind::Rar, "pelo nome");
+        assert_eq!(kind_at(&cbr), Kind::Zip, "pelo cabeçalho");
+        assert_eq!(pages(&cbr).unwrap(), vec!["1.png".to_owned()]);
+        assert_eq!(decode(&page(&cbr, "1.png").unwrap()).unwrap().dimensions(), (2, 2));
+
+        // E o contrário, que o acervo também tem: `.cbz` com RAR dentro.
+        let cbz = dir.join("volume.cbz");
+        std::fs::write(&cbz, from_hex(RAR5_FIXTURE)).unwrap();
+        assert_eq!(kind_of("volume.cbz"), Kind::Zip, "pelo nome");
+        assert_eq!(kind_at(&cbz), Kind::Rar, "pelo cabeçalho");
+        assert_eq!(pages(&cbz).unwrap().len(), 3);
+
+        // Arquivo que não diz nada fica com o que o nome diz.
+        let falso = dir.join("leia.rar");
+        std::fs::write(&falso, b"nao e arquivo").unwrap();
+        assert_eq!(kind_at(&falso), Kind::Rar);
+        // Arquivo que não abre (não existe): o nome decide, como antes.
+        assert_eq!(kind_at(&dir.join("nao-existe.cbz")), Kind::Zip);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn zip_pages_come_in_natural_order_and_skip_non_images() {
         use std::io::Write as _;
         let dir = temp_dir("cbz");
@@ -428,6 +537,55 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// AVIF 2×2 vermelho, gerado pelo codificador AVIF do crate `image` (ravif).
+    const AVIF_FIXTURE: &str = "\
+000000186674797061766966000000006d6966316d696166000000d26d657461000000000000002168646c7200000000
+0000000070696374000000000000000000000000000000000e7069746d0000000000010000001e696c6f630000000044
+000001000100000001000000f20000002d0000002369696e6600000000000100000015696e6665020000000001000061
+763031000000005669707270000000386970636f00000014697370650000000000000002000000020000000c61763143
+813f0000000000107069786900000000030808080000001669706d610000000000000001000103018203000000356d64
+617412000a073fc0321010d06d322065822f432713fcc00020001000000000000000000626895a8cb93650fe8a36f0";
+
+    #[test]
+    fn pagina_avif_abre_dentro_do_cbz_e_avulsa() {
+        let dir = temp_dir("avif");
+        let avif = from_hex(AVIF_FIXTURE);
+
+        let cbz = dir.join("Capitulo 0.cbz");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&cbz).unwrap());
+        zip.start_file("001.avif", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut zip, &avif).unwrap();
+        zip.finish().unwrap();
+
+        let solta = dir.join("capa.AVIF");
+        std::fs::write(&solta, &avif).unwrap();
+
+        for (path, name) in [(&cbz, "001.avif"), (&solta, "capa.AVIF")] {
+            assert_eq!(pages(path).unwrap(), vec![name.to_owned()]);
+            let image = decode(&page(path, name).unwrap()).unwrap();
+            assert_eq!(image.dimensions(), (2, 2));
+            let [r, g, b, _] = image.get_pixel(0, 0).0;
+            assert!(r > 200 && g < 60 && b < 60, "esperava vermelho, veio {r},{g},{b}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn avif_marcado_como_mif1_tambem_abre() {
+        let mut avif = from_hex(AVIF_FIXTURE);
+        avif[8..12].copy_from_slice(b"mif1");
+        // Com outra marca principal, é na lista de compatíveis que o arquivo se declara AVIF.
+        avif[20..24].copy_from_slice(b"avif");
+        assert_eq!(decode(&avif).unwrap().dimensions(), (2, 2));
+    }
+
+    #[test]
+    fn avif_grande_demais_e_recusado_antes_de_decodificar() {
+        let avif = from_hex(AVIF_FIXTURE);
+        assert!(check_avif_size(&avif, 4).is_ok(), "no limite passa");
+        assert_eq!(check_avif_size(&avif, 3).unwrap_err(), "página grande demais: 2×2");
+    }
+
     #[test]
     fn unsupported_or_empty_archives_fail_with_a_message() {
         let dir = temp_dir("vazio");
@@ -437,5 +595,13 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         assert_eq!(pages(&path).unwrap_err(), "capítulo sem imagens dentro");
         assert!(page(&dir.join("nada.pdf"), "x").unwrap_err().contains("formato não suportado"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn pagina_e_imagem_e_nunca_a_pasta_de_metadados_do_macos() {
+        assert!(is_page_name("001.jpg"));
+        assert!(is_page_name("capa.PNG"), "extensão em maiúscula também é página");
+        assert!(!is_page_name("__MACOSX/001.jpg"), "a pasta de metadados não vira página");
+        assert!(!is_page_name("volume.cbz"), "contêiner de capítulos não é página");
+        assert!(!is_page_name("leia-me.txt"));
     }
 }

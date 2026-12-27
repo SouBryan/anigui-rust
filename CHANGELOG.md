@@ -16,6 +16,85 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 - As Configurações rolam quando a janela é baixa, em vez de os botões cobrirem os últimos campos.
 
+## [0.7.2] — 2026-12-27
+
+### Adicionado
+
+- **Botão do AniList no leitor**: quando a série não tem par no MyAnimeList — oito títulos do catálogo
+  de mangá, como `Senya Ichiya Monogatari` e `Umineko no Naku Koro ni` —, o botão do cabeçalho leva à
+  página do AniList em vez do MAL, com a marca do AniList no lugar do texto, no mesmo tamanho e na
+  mesma cor da pílula `MAL`.
+- **Página por `Range` no leitor**: `.zip`/`.cbz` de capítulo único — zip com as páginas dentro, e não
+  com capítulos dentro — agora entrega as páginas uma a uma, sem baixar o arquivo inteiro. Abrir um
+  `.cbz` de 230 MB cai de 230 MB para uns 2 a 3 MB, e cada página custa o trecho dela mais um bloco de
+  256 KB. `.rar`, contêiner de capítulos e servidor sem `Range` continuam baixando o arquivo.
+- **Barra de progresso ao abrir capítulo**: enquanto o arquivo desce para o cache do leitor, o lugar do
+  "Abrindo mangá…" mostra a mesma barra do download de anime — centrada, cores do tema e `baixado /
+  total` embaixo —, e o texto normal volta quando a primeira página está na tela. Vale para contêiner e
+  para `.rar` de capítulo único.
+
+### Corrigido
+
+- **O app pedia login sem precisar**: um `403` passageiro apagava a sessão salva, duas renovações ao
+  mesmo tempo podiam derrubar uma à outra e uma falha ao gravar o cofre passava calada. Agora só o
+  **Logout** apaga a sessão e as renovações acontecem uma por vez.
+- **Player embutido dava erro depois de 1 hora aberto**: o proxy guardava o cookie do momento em que
+  subiu. Agora, num `401`, a sessão é renovada e o pedido é repetido.
+- **Player externo podia perder a conexão** no Windows e no macOS quando o pedido do MPV/VLC demorava
+  um instante a chegar.
+- **Login podia não concluir** no Windows e no macOS quando o retorno do navegador demorava um
+  instante a chegar.
+- **Conta sem acesso ao acervo ficava presa** na tela de erro. Agora volta ao login com o motivo, e a
+  tela de erro tem o botão **Sair**.
+- **Fila de downloads**: pausar agora vale também para quem espera a vez (a fila restaurada não ficava
+  presa em "Pausar fila"), e cancelar tudo não mexe no que já terminou ou falhou.
+- **Capítulo de dentro de um contêiner `.rar` remoto não abria** ("invalid Zip archive").
+- **Preferências zeradas** quando faltava um campo antigo no `settings.json`.
+- **Player com tarja preta sobrando**: o quadro agora segue o formato do vídeo.
+- **Nome de pasta com a fonte errada** fora do tema TWICE escuro.
+- **Capítulo com páginas AVIF dizia "Capítulo sem imagens dentro"**: o leitor agora abre `.avif`
+  avulso ou dentro de `.zip`/`.cbz`/`.rar`/`.cbr`. A decodificação usa a dav1d, ligada ao executável.
+- **Série em pasta acima de subpastas ficava sem nome, capa e botão do site** (relato do
+  `Bocchi the Rock`, cujo capítulo mora em `Bocchi the Rock/[2022] Bocchi the Rock!/<release>/`): a
+  série só era reconhecida quando o nome da pasta terminava o caminho, então o player e o Rich
+  Presence ficavam com o nome do arquivo. Agora vale a pasta de série mais funda que começa o caminho,
+  sem sequestrar a série cujo nome é prefixo de outra (`Naruto` x `Naruto Shippuden`).
+- **Abrir o app direto no player ou no leitor deixava a série sem os dados do catálogo**: quem clica
+  num episódio e cai no login, ou abre o app já no player, nunca carregava o catálogo, e a série
+  ficava sem o botão do site e o Rich Presence sem a capa. O catálogo de anime passou a carregar antes
+  de retomar o clique pendente, e o de mangá também carrega quando o capítulo é aberto por uma
+  playlist.
+- **Capítulo com a extensão trocada agora abre**: parte do acervo tem `.cbr` que é zip por dentro
+  (`Tokyo Summer of the Dead 01.cbr` é o caso relatado) e o leitor confiava só no nome do arquivo,
+  então esses capítulos morriam em "rar inválido". Agora são os primeiros bytes do arquivo que decidem,
+  localmente e também no caminho remoto — ali com um pedido de 8 bytes, sem baixar o capítulo —, e vale
+  nos dois sentidos (`.cbr` que é zip e `.cbz` que é rar).
+- **Página que falhava ficava presa em "carregando"** até reabrir o capítulo. Agora passar por ela de
+  novo tenta outra vez, tanto na virada quanto na rolagem do modo contínuo.
+- **Token vencido com o capítulo aberto**: a página seguinte falhava até reabrir. Agora o cliente é
+  renovado e a página é pedida de novo.
+- **Fechar o leitor no meio de uma leitura remota** agora cancela o que estava descendo, em vez de
+  deixar a thread terminar sozinha.
+- **Cancelar nas configurações agora desfaz a troca de tema**: o seletor gravava o tema no disco no
+  próprio clique e o **Cancelar** só voltava os outros campos, então sair sem salvar deixava o tema
+  novo, na tela e no arquivo. Agora a troca só aplica na hora, quem grava é o **Salvar**, e o
+  cancelar devolve o modo e as cores do que estava salvo.
+
+### Interno
+
+- **Telas fora do `main.rs`**: a grade do catálogo e a busca foram para `catalog_ui.rs`, o menu da
+  conta para o `header.rs` (onde o chip do perfil já morava), o menu de botão direito para o
+  `explorer.rs` (onde o alvo já morava) e o cartão de login para `connect_ui.rs`. Cada uma devolve
+  uma ação (`CatalogAction`, `ProfileAction`, `CtxAction`, `ConnectAction`) que um `apply_*` do
+  próprio módulo aplica, como as outras telas. No `main.rs` ficou só o quadro, o despacho das
+  mensagens e a interação.
+- **Assinaturas com struct no lugar de parâmetros soltos**: `BarView`, `HeaderSpace`, `RowSpec`,
+  `RowsSpec`, `HeadSpec`, `ButtonSpec`/`CheckSpec`, `PillSpec`, `VolumeSpec`, `MenuSpec`,
+  `ModesSpec`, `CardSpec`, `NameSpec`, `ChipSpec`, `PlaylistSpec`, `TreeSpec`, `BalloonSpec`,
+  `ArcSeg`, `LoadingNote`, `ParallelSpec`, `Relay` e `Loaded` aposentaram as funções de sete
+  parâmetros ou mais. O ganho não é só a contagem: em pares do mesmo tipo, como os dois
+  `&AtomicBool` do download e o par `Socket`/`Cookie`, trocar de lugar compilava calado.
+
 ## [0.7.1] — 2026-12-23
 
 ### Adicionado

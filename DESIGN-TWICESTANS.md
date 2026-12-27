@@ -301,6 +301,8 @@ As medições foram coletadas diretamente no DOM autenticado em execução no Ch
 
 **Referência visual alternativa, não substituição automática do app atual:** enquanto [DESIGN.md](DESIGN.md) descreve o visual escuro neutro/rubi do legado Anitsu Cloud, este documento registra o visual completo do ecossistema `twicestans.moe` para um eventual tema alternativo ou modo visual dedicado no AniGUI desktop.
 
+**Implementado a partir da 0.7.0:** o visual deste documento virou dois temas em **Configurações > Tema**: `TWICE` (claro, esta paleta) e `TWICE escuro` (mesmo layout sobre paleta escura, com as luzes de fundo e brilho no lugar da sombra dura). O mapa das cores está em `desktopApp/src/theme.rs` e o fundo animado em `desktopApp/src/gallery.rs`.
+
 ## Colors
 
 Os nomes preservam as custom properties reais declaradas em `.lab` (`twicestans.moe`) e `:root` (`nuvem.twicestans.moe`), sem `--`:

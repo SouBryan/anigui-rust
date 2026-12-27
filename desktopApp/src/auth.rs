@@ -4,14 +4,18 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
+use eframe::egui;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngCore;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
+
+use crate::Msg;
 
 fn auth_base() -> &'static str {
     crate::config::supabase_url()
@@ -136,6 +140,11 @@ fn wait_for_code(listener: &TcpListener) -> Result<String, Error> {
     while Instant::now() < deadline {
         match listener.accept() {
             Ok((mut stream, _)) => {
+                // No macOS e no Windows a conexão herda o modo não bloqueante da escuta; sem isto o
+                // prazo de leitura abaixo não vale e um retorno que demorasse um instante se perdia.
+                if stream.set_nonblocking(false).is_err() {
+                    continue;
+                }
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut buf = [0u8; 8192];
                 let n = stream.read(&mut buf).unwrap_or(0);
@@ -304,9 +313,94 @@ pub fn session_from_cookie(cookie: &str) -> Option<Value> {
     serde_json::from_slice(&json).ok()
 }
 
+
+/// Sessão do provedor: o JSON que vira o Cookie da nuvem, o perfil que o cabeçalho mostra e a
+/// renovação em segundo plano. As telas (login e o chip do perfil) ficam em `main.rs` e
+/// `header.rs`.
+pub struct SessionState {
+    /// JSON devolvido pelo Supabase: tokens, validade e o perfil.
+    pub value: Option<Value>,
+    /// Renovação em andamento.
+    pub rx: Option<Receiver<Msg>>,
+    /// Antes disso não vale a pena tentar renovar de novo (evita laço quando a rede caiu).
+    pub retry_at: f64,
+    /// Por que a sessão salva caiu, mostrado na tela de login.
+    pub note: Option<String>,
+    /// URL de autorização em andamento, para copiar se o navegador não abrir.
+    pub url: Option<String>,
+    /// Nome do perfil (o `global_name` do Discord, do `/users/@me`).
+    pub discord_name: Option<String>,
+    /// Avatar do perfil, já decodificado.
+    pub avatar: Option<egui::TextureHandle>,
+}
+
+impl Default for SessionState {
+    fn default() -> Self {
+        Self {
+            value: None,
+            rx: None,
+            retry_at: 0.0,
+            note: None,
+            url: None,
+            discord_name: None,
+            avatar: None,
+        }
+    }
+}
+
+impl SessionState {
+    /// Renova a sessão em segundo plano. Quem pega o resultado e põe o Cookie novo no proxy
+    /// do player é o `poll_session` do app.
+    /// Quem decide é o servidor (401 no proxy) e não o relógio local: máquina com a hora
+    /// errada nunca acharia que o token venceu.
+    pub(crate) fn refresh(&mut self, ctx: &egui::Context) {
+        if self.rx.is_some() {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        if now < self.retry_at {
+            return;
+        }
+        let Some(session) = self.value.clone() else { return };
+        self.retry_at = now + 30.0;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.rx = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let msg = match crate::refresh_shared(&session) {
+                Ok(fresh) => Msg::Refreshed(Ok(fresh)),
+                Err(e) => Msg::Refreshed(Err(e.to_string())),
+            };
+            let _ = tx.send(msg);
+            ctx.request_repaint();
+        });
+    }
+
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_espera_o_retorno_do_navegador_que_demora_a_chegar() {
+        use std::io::{Read, Write};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let browser = std::thread::spawn(move || {
+            let mut client = std::net::TcpStream::connect(addr).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            client.write_all(b"GET /auth/callback?code=abc HTTP/1.1\r\n\r\n").unwrap();
+            let mut resp = String::new();
+            client.read_to_string(&mut resp).unwrap();
+            resp
+        });
+
+        assert!(matches!(wait_for_code(&listener).as_deref(), Ok("abc")));
+        assert!(browser.join().unwrap().contains("200 OK"));
+    }
 
     #[test]
     fn pkce_known_vector() {
@@ -373,5 +467,36 @@ mod tests {
     fn rejects_session_without_tokens() {
         assert!(normalize(json!({"user": {}})).is_err());
         assert!(normalize(json!({"access_token": "a", "refresh_token": "r"})).is_ok());
+    }
+    #[test]
+    fn renovar_sem_sessao_nao_abre_renovacao() {
+        let ctx = egui::Context::default();
+        let mut st = SessionState::default();
+        st.refresh(&ctx);
+        assert!(st.rx.is_none(), "sem sessão não há o que renovar");
+        assert_eq!(st.retry_at, 0.0, "e não começa a espera de 30 s");
+    }
+
+    #[test]
+    fn renovar_respeita_a_espera_entre_tentativas() {
+        let ctx = egui::Context::default();
+        let mut st = SessionState { value: Some(json!({"access_token": "a"})), ..Default::default() };
+        st.retry_at = ctx.input(|i| i.time) + 30.0;
+        st.refresh(&ctx);
+        assert!(st.rx.is_none(), "a espera vale mesmo com sessão na mão");
+    }
+
+    #[test]
+    fn renovar_nao_abre_uma_segunda_enquanto_a_primeira_roda() {
+        let ctx = egui::Context::default();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut st = SessionState {
+            value: Some(json!({"access_token": "a"})),
+            rx: Some(rx),
+            ..Default::default()
+        };
+        st.refresh(&ctx);
+        assert!(st.rx.is_some());
+        assert_eq!(st.retry_at, 0.0, "não reinicia a espera por cima de uma renovação em curso");
     }
 }
