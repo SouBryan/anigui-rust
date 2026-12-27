@@ -1937,7 +1937,7 @@ impl App {
             started: presence::now(),
             cancel: cancel.clone(),
         });
-        prune_reader_cache(self.reader.current.as_ref().map(|reader| reader.file.as_path()));
+        prune_reader_cache(&self.reader.protected_files());
         let tx = self.reader.tx.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
@@ -2027,7 +2027,7 @@ impl App {
             started: presence::now(),
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
-        prune_reader_cache(self.reader.current.as_ref().map(|reader| reader.file.as_path()));
+        prune_reader_cache(&self.reader.protected_files());
         let tx = self.reader.tx.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
@@ -2363,8 +2363,9 @@ impl App {
                     ContainerSource::Remote(reader.remote.clone())
                 };
                 let container = Container { source, title: reader.title.clone(), chapters: chapters.clone() };
-                self.reader.close();
+                // Antes do `close()`, que poda o cache: o contêiner precisa estar registrado.
                 self.reader.container = Some(container);
+                self.reader.close();
                 self.explorer.scroll = 0.0;
                 changed = true;
                 continue;
@@ -3541,16 +3542,16 @@ struct CacheEntry {
     used: std::time::SystemTime,
 }
 
-/// Quais arquivos saem para o cache caber no teto: os mais antigos primeiro. O capítulo aberto
-/// (`keep`) e os `.part` de download em andamento nunca saem.
-fn cache_victims(entries: &[CacheEntry], ceiling: u64, keep: &std::path::Path) -> Vec<std::path::PathBuf> {
+/// Quais arquivos saem para o cache caber no teto: os mais antigos primeiro. Os de `keep` (ver
+/// `ReaderState::protected_files`) e os `.part` de download em andamento nunca saem.
+fn cache_victims(entries: &[CacheEntry], ceiling: u64, keep: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
     let mut total: u64 = entries.iter().map(|entry| entry.size).sum();
     if total <= ceiling {
         return Vec::new();
     }
     let mut candidates: Vec<&CacheEntry> = entries
         .iter()
-        .filter(|entry| entry.path != keep && entry.path.extension().map_or(true, |ext| ext != "part"))
+        .filter(|entry| !keep.contains(&entry.path) && entry.path.extension().map_or(true, |ext| ext != "part"))
         .collect();
     candidates.sort_by_key(|entry| entry.used);
     let mut victims = Vec::new();
@@ -3751,8 +3752,8 @@ fn trim_reader_cache(reader: &mut Reader) {
     }
 }
 
-/// Mantém `data_dir()/leitor/` abaixo do teto, deixando em paz o capítulo aberto.
-fn prune_reader_cache(keep: Option<&std::path::Path>) {
+/// Mantém `data_dir()/leitor/` abaixo do teto, deixando em paz os arquivos de `keep`.
+fn prune_reader_cache(keep: &[std::path::PathBuf]) {
     let dir = reader_cache_dir();
     let Ok(read) = std::fs::read_dir(&dir) else { return };
     let mut entries = Vec::new();
@@ -3767,7 +3768,6 @@ fn prune_reader_cache(keep: Option<&std::path::Path>) {
             used: meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH),
         });
     }
-    let keep = keep.unwrap_or(std::path::Path::new(""));
     for path in cache_victims(&entries, READER_CACHE_CEILING, keep) {
         let _ = std::fs::remove_file(path);
     }
@@ -5383,22 +5383,22 @@ mod tests {
 
         // 120 no total com teto 50: saem os dois mais antigos (a e c), sobra o mais novo.
         assert_eq!(
-            cache_victims(&entries, 50, old),
+            cache_victims(&entries, 50, &[old.to_path_buf()]),
             vec![PathBuf::from("/leitor/a.zip"), PathBuf::from("/leitor/c.zip")]
         );
         // O capítulo aberto nunca sai, mesmo sendo o mais antigo.
         assert_eq!(
-            cache_victims(&entries, 50, Path::new("/leitor/a.zip")),
+            cache_victims(&entries, 50, &[PathBuf::from("/leitor/a.zip")]),
             vec![PathBuf::from("/leitor/c.zip"), PathBuf::from("/leitor/b.zip")]
         );
         // Dentro do teto nada sai.
-        assert!(cache_victims(&entries, 500, old).is_empty());
+        assert!(cache_victims(&entries, 500, &[old.to_path_buf()]).is_empty());
         // `.part` é download em andamento: fica, mesmo sendo o mais antigo e o maior.
         let downloading = vec![
             CacheEntry { path: PathBuf::from("/leitor/x.zip.part"), size: 999, used: at(0) },
             CacheEntry { path: PathBuf::from("/leitor/y.zip"), size: 40, used: at(5) },
         ];
-        assert_eq!(cache_victims(&downloading, 10, old), vec![PathBuf::from("/leitor/y.zip")]);
+        assert_eq!(cache_victims(&downloading, 10, &[old.to_path_buf()]), vec![PathBuf::from("/leitor/y.zip")]);
     }
 
     #[test]
