@@ -540,15 +540,15 @@ fn path(d: &str) -> Vec<Vec<Pos2>> {
                     nx += x;
                     ny += y;
                 }
-                cur.extend(arc(
-                    pos2(x, y),
+                cur.extend(arc(ArcSeg {
+                    from: pos2(x, y),
+                    to: pos2(nx, ny),
                     rx,
                     ry,
-                    rot.to_radians(),
+                    phi: rot.to_radians(),
                     large,
                     sweep,
-                    pos2(nx, ny),
-                ));
+                }));
                 x = nx;
                 y = ny;
             }
@@ -561,7 +561,20 @@ fn path(d: &str) -> Vec<Vec<Pos2>> {
     out
 }
 
-fn arc(from: Pos2, rx: f32, ry: f32, phi: f32, large: bool, sweep: bool, to: Pos2) -> Vec<Pos2> {
+/// Um arco de caminho SVG: o ponto de onde ele sai, o ponto aonde chega, os raios do eixo, a
+/// rotação desse eixo e as duas bandeiras que escolhem qual dos quatro arcos é.
+struct ArcSeg {
+    from: Pos2,
+    to: Pos2,
+    rx: f32,
+    ry: f32,
+    phi: f32,
+    large: bool,
+    sweep: bool,
+}
+
+fn arc(seg: ArcSeg) -> Vec<Pos2> {
+    let ArcSeg { from, to, rx, ry, phi, large, sweep } = seg;
     let (mut rx, mut ry) = (rx.abs(), ry.abs());
     if rx == 0.0 || ry == 0.0 {
         return vec![to];
@@ -681,15 +694,24 @@ mod tests {
     #[test]
     fn arco_degenerado_devolve_so_o_destino() {
         let fim = pos2(10.0, 0.0);
-        assert_eq!(arc(pos2(0.0, 0.0), 0.0, 5.0, 0.0, false, true, fim), vec![fim]);
-        assert_eq!(arc(pos2(0.0, 0.0), 5.0, 0.0, 0.0, false, true, fim), vec![fim]);
+        let seg = |rx, ry| ArcSeg { from: pos2(0.0, 0.0), to: fim, rx, ry, phi: 0.0, large: false, sweep: true };
+        assert_eq!(arc(seg(0.0, 5.0)), vec![fim]);
+        assert_eq!(arc(seg(5.0, 0.0)), vec![fim]);
     }
 
     #[test]
     fn arco_valido_sai_do_ponto_inicial_e_chega_no_final() {
         // 24 amostras: o ponto de partida não entra (quem chama já está nele) e o final entra.
         let (inicio, fim) = (pos2(0.0, 0.0), pos2(10.0, 0.0));
-        let pts = arc(inicio, 5.0, 5.0, 0.0, false, true, fim);
+        let pts = arc(ArcSeg {
+            from: inicio,
+            to: fim,
+            rx: 5.0,
+            ry: 5.0,
+            phi: 0.0,
+            large: false,
+            sweep: true,
+        });
         assert_eq!(pts.len(), 24);
         assert!(pts.iter().all(|q| q.x.is_finite() && q.y.is_finite()));
         let primeiro = pts[0];
