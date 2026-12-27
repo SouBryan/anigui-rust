@@ -161,6 +161,7 @@ jobs:
             esac
             cp -n "$dep" "$APPDIR/usr/lib/" 2>/dev/null || true
           done
+          mkdir -p "$APPDIR/usr/share/doc/anigui" && cp THIRD-PARTY.md "$APPDIR/usr/share/doc/anigui/"
           cp packaging/linux/AppRun "$APPDIR/AppRun" && chmod +x "$APPDIR/AppRun"
           cp packaging/linux/anigui.desktop "$APPDIR/anigui.desktop"
           cp packaging/linux/anigui.desktop "$APPDIR/usr/share/applications/"
@@ -188,6 +189,7 @@ jobs:
         run: |
           mkdir -p stage/DEBIAN stage/usr/bin stage/usr/lib/anigui
           mkdir -p stage/usr/share/applications stage/usr/share/icons/hicolor/256x256/apps
+          mkdir -p stage/usr/share/doc/anigui && cp THIRD-PARTY.md stage/usr/share/doc/anigui/
           cp desktopApp/target/release/anigui-desktop stage/usr/lib/anigui/
           cp packaging/linux/anigui stage/usr/bin/anigui
           chmod +x stage/usr/bin/anigui stage/usr/lib/anigui/anigui-desktop
@@ -216,6 +218,7 @@ jobs:
           chmod +x "$STAGE/usr/bin/anigui" "$STAGE/usr/lib/anigui/anigui-desktop"
           cp packaging/linux/anigui.desktop "$STAGE/usr/share/applications/"
           cp desktopApp/assets/anigui.png "$STAGE/usr/share/icons/hicolor/256x256/apps/anigui.png"
+          mkdir -p "$STAGE/usr/share/doc/anigui" && cp THIRD-PARTY.md "$STAGE/usr/share/doc/anigui/"
           mkdir -p rpmbuild
           rpmbuild --define "_topdir $PWD/rpmbuild" --define "stage $STAGE" --define "version $VERSION" --define "anigui_arch ${{ matrix.rpm }}" \
             -bb packaging/linux/anigui.spec

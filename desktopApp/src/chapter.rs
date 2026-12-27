@@ -196,9 +196,42 @@ pub fn page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
 
 /// Bytes → image pronta para subir como textura.
 pub fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
-    image::load_from_memory(bytes)
-        .map(|image| image.to_rgba8())
-        .map_err(|e| e.to_string())
+    // Aqui o único formato com caixa `ftyp` é o AVIF. O `image` só reconhece sozinho a marca `avif`,
+    // e há AVIF marcado como `mif1`.
+    let image = if bytes.get(4..8) == Some(b"ftyp".as_slice()) {
+        check_avif_size(bytes, MAX_AVIF_PIXELS)?;
+        image::load_from_memory_with_format(bytes, image::ImageFormat::Avif)
+    } else {
+        image::load_from_memory(bytes)
+    };
+    image.map(|image| image.to_rgba8()).map_err(|e| e.to_string())
+}
+
+/// Os 512 MiB que o `image` já usa como teto de alocação, em pixels RGBA.
+const MAX_AVIF_PIXELS: u64 = 512 * 1024 * 1024 / 4;
+
+/// Recusa o AVIF gigante antes de decodificar: o `image` decodifica o quadro inteiro antes de olhar
+/// os próprios limites. O tamanho vem do cabeçalho do AV1, e não do contêiner, que pode mentir.
+fn check_avif_size(bytes: &[u8], max_pixels: u64) -> Result<(), String> {
+    // Arquivo que não se deixa ler aqui falha no decodificador, com a mensagem dele.
+    let Ok(avif) = mp4parse::read_avif(&mut &bytes[..], mp4parse::ParseStrictness::Normal) else {
+        return Ok(());
+    };
+    for data in [avif.primary_item_coded_data(), avif.alpha_item_coded_data()].into_iter().flatten() {
+        let mut header = std::mem::MaybeUninit::<dav1d_sys::Dav1dSequenceHeader>::uninit();
+        // SAFETY: a dav1d lê só os `data.len()` bytes e preenche o cabeçalho quando devolve 0.
+        let header = unsafe {
+            if dav1d_sys::dav1d_parse_sequence_header(header.as_mut_ptr(), data.as_ptr(), data.len()) != 0 {
+                continue;
+            }
+            header.assume_init()
+        };
+        let (width, height) = (header.max_width as u64, header.max_height as u64);
+        if width * height > max_pixels {
+            return Err(format!("página grande demais: {width}×{height}"));
+        }
+    }
+    Ok(())
 }
 
 fn zip_open<R: std::io::Read + std::io::Seek>(source: R) -> Result<zip::ZipArchive<R>, String> {
@@ -535,6 +568,22 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
             assert!(r > 200 && g < 60 && b < 60, "esperava vermelho, veio {r},{g},{b}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn avif_marcado_como_mif1_tambem_abre() {
+        let mut avif = from_hex(AVIF_FIXTURE);
+        avif[8..12].copy_from_slice(b"mif1");
+        // Com outra marca principal, é na lista de compatíveis que o arquivo se declara AVIF.
+        avif[20..24].copy_from_slice(b"avif");
+        assert_eq!(decode(&avif).unwrap().dimensions(), (2, 2));
+    }
+
+    #[test]
+    fn avif_grande_demais_e_recusado_antes_de_decodificar() {
+        let avif = from_hex(AVIF_FIXTURE);
+        assert!(check_avif_size(&avif, 4).is_ok(), "no limite passa");
+        assert_eq!(check_avif_size(&avif, 3).unwrap_err(), "página grande demais: 2×2");
     }
 
     #[test]
