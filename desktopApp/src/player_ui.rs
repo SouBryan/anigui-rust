@@ -87,7 +87,7 @@ impl App {
             self.player_top_info(ui, p, video, &err, &mut action);
             self.player_bar_draw(ui, p, &view, &mut action);
             self.player_transport(ui, p, &view, &mut action);
-            self.player_view_buttons(ui, p, bars, fullscreen, &mut action);
+            self.player_view_buttons(ui, p, &view, &mut action);
             if action.close {
                 return action;
             }
@@ -509,14 +509,9 @@ impl App {
 
     /// Transporte à direita: tela cheia, engrenagem das trilhas e fechar. Devolve `true` quando o
     /// player foi fechado e o resto do quadro não deve ser desenhado.
-    fn player_view_buttons(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        bars: PlayerBar,
-        fullscreen: bool,
-        action: &mut PlayerAction,
-    ) {
+    fn player_view_buttons(&self, ui: &mut egui::Ui, p: &egui::Painter, view: &BarView, action: &mut PlayerAction) {
+        let bars = view.bars;
+        let fullscreen = view.frame.fullscreen;
         let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
         let fs_r = box_at(bars.row.right() - CTRL_BOX);
         if player_button(
