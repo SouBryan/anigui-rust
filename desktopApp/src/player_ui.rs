@@ -474,7 +474,14 @@ impl App {
             );
         }
         if now - self.player.volume_hint_at < 1.6 {
-            volume_popup(p, vol_r, vol_panel, video, snap.volume, volume_open);
+            let balao = BalloonSpec {
+                anchor: vol_r,
+                panel: vol_panel,
+                video,
+                volume: snap.volume,
+                open: volume_open,
+            };
+            volume_popup(p, balao);
         }
         for (slot, icon, label, delta) in [
             (3usize, Icon::Back10, "Voltar 10s", -10.0),
@@ -1068,16 +1075,21 @@ pub(crate) fn volume_panel_rect(anchor: Rect) -> Rect {
     Rect::from_min_size(pos2(anchor.center().x - CTRL_BOX / 2.0, anchor.top() - (VOL_PANEL_H + 8.0)), vec2(CTRL_BOX, VOL_PANEL_H))
 }
 
-/// Balão com a porcentagem atual do volume, no desenho da barra (preto translúcido com borda).
-/// Fica acima do controle quando ele está aberto, senão acima do próprio ícone.
-pub(crate) fn volume_popup(
-    p: &egui::Painter,
+/// O balão do volume num quadro: o ícone que ele acompanha, o painel (que decide se ele sobe mais),
+/// o vídeo em que precisa caber, o valor e se o controle está aberto.
+#[derive(Clone, Copy)]
+pub(crate) struct BalloonSpec {
     anchor: Rect,
     panel: Rect,
     video: Rect,
     volume: f64,
-    panel_open: bool,
-) {
+    open: bool,
+}
+
+/// Balão com a porcentagem atual do volume, no desenho da barra (preto translúcido com borda).
+/// Fica acima do controle quando ele está aberto, senão acima do próprio ícone.
+pub(crate) fn volume_popup(p: &egui::Painter, spec: BalloonSpec) {
+    let BalloonSpec { anchor, panel, video, volume, open: panel_open } = spec;
     let label = format!("{:.0}%", volume.clamp(0.0, 100.0));
     let tw = text_width_p(p, &label, font(12.0, 700));
     let size = vec2(tw + 18.0, 22.0);
