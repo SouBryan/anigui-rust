@@ -302,65 +302,64 @@ impl App {
             if !clip.intersects(row) {
                 continue;
             }
-            let resp = ui.interact(row, ui.scope_id().with(("pl-row", i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-            }
-            text(p, pos2(row.left() + 8.0, row.center().y - 8.0), &(i + 1).to_string(), font(12.0, 500), MUTED());
-
-            // Cada linha usa a capa do próprio anime, não a do primeiro item.
-            let row_entry = self
-                .catalog
-                .entries
-                .as_ref()
-                .and_then(|c| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned());
-            if let Some(e) = &row_entry {
-                action.covers.push(e.clone());
-            }
-            let thumb = Rect::from_min_size(pos2(row.left() + 34.0, row.top() + 10.0), vec2(64.0, 36.0));
-            match row_entry.as_ref().and_then(|e| self.catalog.covers.get(e.id)) {
-                Some(tex) => draw_cover(p, tex, thumb),
-                None => {
-                    p.rect_filled(thumb, CornerRadius::same(4), SURFACE());
-                }
-            }
-
-            let series = row_entry
-                .as_ref()
-                .map(|e| e.title.clone())
-                .or_else(|| anime_of(&item.path).and_then(|p| p.rsplit('/').next().map(|s| s.to_owned())))
-                .unwrap_or_default();
-            let title_x = row.left() + PL_TITLE_X;
-            let anime_x = outer.right() - PL_ANIME_X;
-            let title = truncate_w(p, &item.name, font(14.0, 600), anime_x - title_x - 24.0);
-            text(p, pos2(title_x, row.center().y - 9.0), &title, font(14.0, 600), FOREGROUND());
-            text(
-                p,
-                pos2(anime_x, row.center().y - 8.0),
-                &truncate_w(p, &series, font(12.0, 400), outer.right() - 104.0 - anime_x),
-                font(12.0, 400),
-                MUTED(),
-            );
-            let size = format_size(item.size);
-            let size_w = text_width_p(p, &size, font(12.0, 400));
-            text(p, pos2(outer.right() - 40.0 - size_w, row.center().y - 8.0), &size, font(12.0, 400), MUTED());
-
-            let rm = Rect::from_center_size(pos2(outer.right() - 26.0, row.center().y), vec2(28.0, 28.0));
-            // Id próprio: a lixeira da sidebar e o X da linha da playlist aberta convivem no
+            // Id próprio do X: a lixeira da sidebar e o X da linha da playlist aberta convivem no
             // mesmo frame, e id repetido compartilha hover/clique (um clique vira os dois).
-            let rm_resp = ui.interact(rm, ui.scope_id().with(("pl-item-rm", i)), Sense::click()).on_hover_text("Remover da playlist");
-            if resp.hovered() || rm_resp.hovered() {
-                icons::draw(
+            let line = RowLine {
+                rect: row,
+                clip,
+                id: ui.scope_id().with(("pl-row", i)),
+                x_id: ui.scope_id().with(("pl-item-rm", i)),
+                x_tooltip: "Remover da playlist",
+                active: false,
+                outline: false,
+                radius: RADIUS_CONTROL,
+                x_offset: vec2(-40.0, 14.0),
+                x_size: 28.0,
+                x_icon: 12.0,
+            };
+            let hit = line.show(ui, p, || {
+                text(p, pos2(row.left() + 8.0, row.center().y - 8.0), &(i + 1).to_string(), font(12.0, 500), MUTED());
+
+                // Cada linha usa a capa do próprio anime, não a do primeiro item.
+                let row_entry = self
+                    .catalog
+                    .entries
+                    .as_ref()
+                    .and_then(|c| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned());
+                if let Some(e) = &row_entry {
+                    action.covers.push(e.clone());
+                }
+                let thumb = Rect::from_min_size(pos2(row.left() + 34.0, row.top() + 10.0), vec2(64.0, 36.0));
+                match row_entry.as_ref().and_then(|e| self.catalog.covers.get(e.id)) {
+                    Some(tex) => draw_cover(p, tex, thumb),
+                    None => {
+                        p.rect_filled(thumb, CornerRadius::same(4), SURFACE());
+                    }
+                }
+
+                let series = row_entry
+                    .as_ref()
+                    .map(|e| e.title.clone())
+                    .or_else(|| anime_of(&item.path).and_then(|p| p.rsplit('/').next().map(|s| s.to_owned())))
+                    .unwrap_or_default();
+                let title_x = row.left() + PL_TITLE_X;
+                let anime_x = outer.right() - PL_ANIME_X;
+                let title = truncate_w(p, &item.name, font(14.0, 600), anime_x - title_x - 24.0);
+                text(p, pos2(title_x, row.center().y - 9.0), &title, font(14.0, 600), FOREGROUND());
+                text(
                     p,
-                    Rect::from_center_size(rm.center(), vec2(12.0, 12.0)),
-                    Icon::X,
-                    if rm_resp.hovered() { DESTRUCTIVE() } else { MUTED() },
-                    2.0,
+                    pos2(anime_x, row.center().y - 8.0),
+                    &truncate_w(p, &series, font(12.0, 400), outer.right() - 104.0 - anime_x),
+                    font(12.0, 400),
+                    MUTED(),
                 );
-            }
-            if rm_resp.clicked() {
+                let size = format_size(item.size);
+                let size_w = text_width_p(p, &size, font(12.0, 400));
+                text(p, pos2(outer.right() - 40.0 - size_w, row.center().y - 8.0), &size, font(12.0, 400), MUTED());
+            });
+            if hit.x {
                 remove = Some(i);
-            } else if resp.clicked() {
+            } else if hit.row {
                 play = Some(i);
             }
         }

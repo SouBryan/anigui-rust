@@ -195,58 +195,44 @@ impl App {
             let mut open = None;
             let mut remove = None;
             for (i, pl) in self.playlists.store.playlists.iter().enumerate() {
-                let row = Rect::from_min_size(
-                    pos2(pl_rect.left() + SIDEBAR_ROW_INSET, pl_rect.top() + SIDEBAR_HEADER_H + i as f32 * SIDEBAR_ROW_H),
-                    vec2(pl_rect.width() - SIDEBAR_ROW_INSET * 2.0, SIDEBAR_ROW_BOX_H),
-                );
+                let row = sidebar_row_rect(pl_rect, pl_rect.top() + SIDEBAR_HEADER_H, i);
                 if !visible.intersects(row) {
                     continue;
                 }
-                let del_rect = Rect::from_min_size(pos2(row.right() - SIDEBAR_HIT, row.top() + 2.0), vec2(SIDEBAR_HIT, SIDEBAR_HIT));
-                let hit = Rect::from_min_max(row.min, pos2(del_rect.left() - 2.0, row.bottom()));
-                let resp = ui.interact(hit.intersect(visible), ui.scope_id().with(("pl-item", i)), Sense::click());
                 let active = self.playlists.active == Some(pl.id);
-                if active {
-                    p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-                    p.rect_stroke(
-                        row,
-                        CornerRadius::same(RADIUS_CONTROL),
-                        Stroke::new(1.0, PRIMARY_THIRTY()),
-                        StrokeKind::Inside,
-                    );
-                } else if resp.hovered() {
-                    p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                }
-                icons::draw(
-                    p,
-                    Rect::from_center_size(pos2(row.left() + 17.0, row.center().y), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
-                    Icon::List,
-                    if active { PRIMARY() } else { MUTED() },
-                    2.0,
-                );
-                text(
-                    p,
-                    pos2(row.left() + 36.0, row.center().y - 8.0),
-                    &truncate(&pl.name, 20),
-                    font(13.0, if active { 600 } else { 500 }),
-                    if active { FOREGROUND() } else { MUTED() },
-                );
-                // Lixeira no hover da linha: excluir playlist (pede confirmação).
-                let del_resp = ui
-                    .interact(del_rect.intersect(visible), ui.scope_id().with(("pl-rm", i)), Sense::click())
-                    .on_hover_text("Excluir playlist");
-                if resp.hovered() || del_resp.hovered() {
+                let line = RowLine {
+                    rect: row,
+                    clip: visible,
+                    id: ui.scope_id().with(("pl-item", i)),
+                    x_id: ui.scope_id().with(("pl-rm", i)),
+                    x_tooltip: "Excluir playlist",
+                    active,
+                    outline: true,
+                    radius: RADIUS_CONTROL,
+                    x_offset: vec2(-SIDEBAR_HIT, 2.0),
+                    x_size: SIDEBAR_HIT,
+                    x_icon: SIDEBAR_ICON_SM,
+                };
+                let hit = line.show(ui, p, || {
                     icons::draw(
                         p,
-                        Rect::from_center_size(del_rect.center(), vec2(SIDEBAR_ICON_SM, SIDEBAR_ICON_SM)),
-                        Icon::X,
-                        if del_resp.hovered() { DESTRUCTIVE() } else { MUTED() },
+                        Rect::from_center_size(pos2(row.left() + 17.0, row.center().y), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
+                        Icon::List,
+                        if active { PRIMARY() } else { MUTED() },
                         2.0,
                     );
-                }
-                if del_resp.clicked() {
+                    text(
+                        p,
+                        pos2(row.left() + 36.0, row.center().y - 8.0),
+                        &truncate(&pl.name, 20),
+                        font(13.0, if active { 600 } else { 500 }),
+                        if active { FOREGROUND() } else { MUTED() },
+                    );
+                });
+                // O X pede confirmação antes de excluir.
+                if hit.x {
                     remove = Some(pl.id);
-                } else if resp.clicked() {
+                } else if hit.row {
                     open = Some(pl.id);
                 }
             }
@@ -304,52 +290,44 @@ impl App {
                 );
             } else {
                 for (i, fav) in self.favorites.iter().enumerate() {
-                    let row = Rect::from_min_size(
-                        pos2(fav_rect.left() + SIDEBAR_ROW_INSET, fav_hdr.bottom() + 4.0 + i as f32 * SIDEBAR_ROW_H),
-                        vec2(fav_rect.width() - SIDEBAR_ROW_INSET * 2.0, SIDEBAR_ROW_BOX_H),
-                    );
+                    let row = sidebar_row_rect(fav_rect, fav_hdr.bottom() + 4.0, i);
                     if !visible.intersects(row) {
                         continue;
                     }
-                    let rm_rect = Rect::from_min_size(pos2(row.right() - SIDEBAR_HIT, row.top() + 2.0), vec2(SIDEBAR_HIT, SIDEBAR_HIT));
-                    let hit = Rect::from_min_max(row.min, pos2(rm_rect.left() - 2.0, row.bottom()));
-                    let resp = ui.interact(hit.intersect(visible), ui.scope_id().with(("fav-item", i)), Sense::click());
                     let active = fav == &self.explorer.path;
-                    if active {
-                        p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-                    } else if resp.hovered() {
-                        p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-                    }
-                    icons::draw(
-                        p,
-                        Rect::from_min_size(pos2(row.left() + SIDEBAR_ROW_INSET, row.center().y - 7.0), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
-                        Icon::Folder,
-                        if active { PRIMARY() } else { MUTED() },
-                        2.0,
-                    );
-                    let display = fav.rsplit('/').next().unwrap_or(fav);
-                    text(
-                        p,
-                        pos2(row.left() + 28.0, row.center().y - 8.0),
-                        &truncate(display, 20),
-                        font(13.0, 500),
-                        if active { FOREGROUND() } else { FOREGROUND() },
-                    );
-                    let rm_resp = ui
-                        .interact(rm_rect.intersect(visible), ui.scope_id().with(("fav-rm", i)), Sense::click())
-                        .on_hover_text("Remover favorito");
-                    if resp.hovered() || rm_resp.hovered() {
+                    let line = RowLine {
+                        rect: row,
+                        clip: visible,
+                        id: ui.scope_id().with(("fav-item", i)),
+                        x_id: ui.scope_id().with(("fav-rm", i)),
+                        x_tooltip: "Remover favorito",
+                        active,
+                        outline: false,
+                        radius: RADIUS_CONTROL,
+                        x_offset: vec2(-SIDEBAR_HIT, 2.0),
+                        x_size: SIDEBAR_HIT,
+                        x_icon: SIDEBAR_ICON_SM,
+                    };
+                    let hit = line.show(ui, p, || {
                         icons::draw(
                             p,
-                            Rect::from_center_size(rm_rect.center(), vec2(SIDEBAR_ICON_SM, SIDEBAR_ICON_SM)),
-                            Icon::X,
-                            if rm_resp.hovered() { DESTRUCTIVE() } else { MUTED() },
+                            Rect::from_min_size(pos2(row.left() + SIDEBAR_ROW_INSET, row.center().y - 7.0), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
+                            Icon::Folder,
+                            if active { PRIMARY() } else { MUTED() },
                             2.0,
                         );
-                    }
-                    if rm_resp.clicked() {
+                        let display = fav.rsplit('/').next().unwrap_or(fav);
+                        text(
+                            p,
+                            pos2(row.left() + 28.0, row.center().y - 8.0),
+                            &truncate(display, 20),
+                            font(13.0, 500),
+                            FOREGROUND(),
+                        );
+                    });
+                    if hit.x {
                         action.favorite = Some(fav.clone());
-                    } else if resp.clicked() && !active {
+                    } else if hit.row && !active {
                         action.nav = Some(fav.clone());
                     }
                 }
@@ -420,6 +398,15 @@ impl SidebarAction {
         self.toggle_favorites |= other.toggle_favorites;
         self.scroll = other.scroll.or(self.scroll);
     }
+}
+
+/// A caixa clicável da linha `i` de uma seção da barra: recuo lateral dos dois lados, o passo fixo
+/// e, em `first_y`, onde a linha zero começa.
+fn sidebar_row_rect(section: Rect, first_y: f32, i: usize) -> Rect {
+    Rect::from_min_size(
+        pos2(section.left() + SIDEBAR_ROW_INSET, first_y + i as f32 * SIDEBAR_ROW_H),
+        vec2(section.width() - SIDEBAR_ROW_INSET * 2.0, SIDEBAR_ROW_BOX_H),
+    )
 }
 
 /// Uma linha da árvore de diretórios: recuo, rótulo, caminho e se é a pasta aberta.
