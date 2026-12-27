@@ -215,6 +215,11 @@ fn start_multi_proxy_with(
         while !stop_thread.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((socket, _)) => {
+                    // No macOS e no Windows a conexão herda o modo não bloqueante da escuta, e um
+                    // pedido que demorasse um instante derrubava o player.
+                    if socket.set_nonblocking(false).is_err() {
+                        continue;
+                    }
                     let cookie = accept_cookie.clone();
                     let denied = accept_denied.clone();
                     let token = inner_token.clone();
@@ -449,6 +454,19 @@ mod tests {
         assert!(text.contains("206 Partial Content"), "{text}");
         assert!(resp.ends_with(&body[10..20]));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn proxy_espera_o_pedido_que_demora_a_chegar() {
+        // Token errado de propósito: a resposta 403 não precisa de nuvem.
+        let (url, _stream) = start_proxy_with("Ani/File.mkv", "a=1", "http://127.0.0.1:1/x").unwrap();
+        let host = url.trim_start_matches("http://").split('/').next().unwrap();
+        let mut client = TcpStream::connect(host).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        client.write_all(b"GET /errado HTTP/1.1\r\n\r\n").unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("403 Forbidden"), "{resp}");
     }
 
     #[test]
