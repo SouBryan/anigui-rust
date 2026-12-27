@@ -333,3 +333,72 @@ pub(crate) fn paragraph(p: &egui::Painter, pos: Pos2, width: f32, s: &str, f: Fo
     p.galley(pos, galley, color);
     h
 }
+
+/// Uma linha de lista com o X de excluir na direita: o fundo de hover, o fundo marcado da linha
+/// ativa e o glifo do X, que só aparece quando a linha ou ele estão sob o rato. O conteúdo da linha
+/// (ícone, texto, colunas) vai no `content`, desenhado entre o fundo e o X.
+pub(crate) struct RowLine<'a> {
+    pub(crate) rect: Rect,
+    /// Recorte da lista: a parte da linha fora dele não pinta nem recebe clique.
+    pub(crate) clip: Rect,
+    pub(crate) id: egui::Id,
+    pub(crate) x_id: egui::Id,
+    pub(crate) x_tooltip: &'a str,
+    /// Linha aberta ou atual: fundo marcado, no lugar do fundo de hover.
+    pub(crate) active: bool,
+    /// Contorno em volta, além do fundo marcado.
+    pub(crate) outline: bool,
+    pub(crate) radius: u8,
+    /// Alça do X: deslocamento a partir do canto superior direito da linha, lado da alça e lado do
+    /// glifo.
+    pub(crate) x_offset: egui::Vec2,
+    pub(crate) x_size: f32,
+    pub(crate) x_icon: f32,
+}
+
+/// O que os cliques da linha pediram neste quadro.
+pub(crate) struct RowHit {
+    /// Clique na linha, fora do X.
+    pub(crate) row: bool,
+    /// Clique no X.
+    pub(crate) x: bool,
+}
+
+impl RowLine<'_> {
+    pub(crate) fn show(&self, ui: &mut egui::Ui, p: &egui::Painter, content: impl FnOnce()) -> RowHit {
+        let x = Rect::from_min_size(
+            pos2(self.rect.right() + self.x_offset.x, self.rect.top() + self.x_offset.y),
+            vec2(self.x_size, self.x_size),
+        );
+        // O X tem área própria: o clique nele não vale como clique na linha.
+        let hit = Rect::from_min_max(self.rect.min, pos2(x.left() - 2.0, self.rect.bottom()));
+        let resp = ui.interact(hit.intersect(self.clip), self.id, Sense::click());
+        if self.active {
+            p.rect_filled(self.rect, CornerRadius::same(self.radius), PRIMARY_TEN());
+            if self.outline {
+                p.rect_stroke(
+                    self.rect,
+                    CornerRadius::same(self.radius),
+                    Stroke::new(1.0, PRIMARY_THIRTY()),
+                    StrokeKind::Inside,
+                );
+            }
+        } else if resp.hovered() {
+            p.rect_filled(self.rect, CornerRadius::same(self.radius), SECONDARY_HALF());
+        }
+        content();
+        let x_resp = ui
+            .interact(x.intersect(self.clip), self.x_id, Sense::click())
+            .on_hover_text(self.x_tooltip);
+        if resp.hovered() || x_resp.hovered() {
+            icons::draw(
+                p,
+                Rect::from_center_size(x.center(), vec2(self.x_icon, self.x_icon)),
+                Icon::X,
+                if x_resp.hovered() { DESTRUCTIVE() } else { MUTED() },
+                2.0,
+            );
+        }
+        RowHit { row: resp.clicked(), x: x_resp.clicked() }
+    }
+}
