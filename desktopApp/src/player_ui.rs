@@ -465,7 +465,12 @@ impl App {
         player_icon(p, vol_r, if snap.muted { Icon::VolumeX } else { Icon::Volume }, vol_color, 22.0);
         let volume_open = pointer_over || self.player.volume_drag || now - self.player.volume_at < 0.4;
         if volume_open {
-            self.player_volume_ui(ui, p, vol_panel, snap.volume, snap.muted, action);
+            self.player_volume_ui(
+                ui,
+                p,
+                VolumeSpec { panel: vol_panel, volume: snap.volume, muted: snap.muted },
+                action,
+            );
         }
         if now - self.player.volume_hint_at < 1.6 {
             volume_popup(p, vol_r, vol_panel, video, snap.volume, volume_open);
@@ -709,15 +714,8 @@ impl App {
 
     /// Volume no hover do ícone: controle vertical de 100 px sobre o botão, como no player de
     /// referência (o slider horizontal do app sumiu da barra).
-    fn player_volume_ui(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        panel: Rect,
-        volume: f64,
-        muted: bool,
-        action: &mut PlayerAction,
-    ) {
+    fn player_volume_ui(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: VolumeSpec, action: &mut PlayerAction) {
+        let VolumeSpec { panel, volume, muted } = spec;
         p.rect_filled(panel, CornerRadius::same(8), Color32::from_black_alpha(215));
         let resp = ui.interact(panel, ui.scope_id().with("player-volume-slider"), Sense::click_and_drag());
         let now = ui.input(|i| i.time);
@@ -1259,6 +1257,14 @@ struct PlayerFrame<'a> {
 struct BarView<'a> {
     frame: &'a PlayerFrame<'a>,
     bars: PlayerBar,
+}
+
+/// O controle de volume do hover: o painel que aparece acima do ícone e o estado que ele mostra.
+#[derive(Clone, Copy)]
+struct VolumeSpec {
+    panel: Rect,
+    volume: f64,
+    muted: bool,
 }
 
 /// Foto do mpv num quadro: uma leitura só do cadeado, com o recado de erro quando ele não responde.
