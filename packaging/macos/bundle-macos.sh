@@ -15,6 +15,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$FRAMEWORKS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/anigui-desktop"
 chmod +x "$APP/Contents/MacOS/anigui-desktop"
+cp "$ROOT/THIRD-PARTY.md" "$APP/Contents/Resources/"
 sed "s/__VERSION__/$VERSION/g" "$HERE/Info.plist" > "$APP/Contents/Info.plist"
 
 # Ícone .icns a partir do PNG do projeto.

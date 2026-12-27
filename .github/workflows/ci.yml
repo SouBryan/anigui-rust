@@ -1,0 +1,51 @@
+name: ci
+
+# Compila e testa em todas as plataformas do release antes de chegar numa tag.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            triplet: x64-windows-static-md
+          # ARM64 é compilação cruzada: o teste não roda no runner x64, então só compila.
+          - runner: windows-latest
+            triplet: arm64-windows-static-md
+            target: aarch64-pc-windows-msvc
+          - runner: ubuntu-22.04
+          - runner: ubuntu-22.04-arm
+          - runner: macos-15-intel
+          - runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxi-dev libxcursor-dev \
+            libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev pkg-config
+      - uses: ./.github/actions/dav1d
+        with:
+          vcpkg-triplet: ${{ matrix.triplet }}
+      - name: Test
+        if: matrix.target == ''
+        run: cargo test --locked --manifest-path desktopApp/Cargo.toml
+      - name: Build (cruzado)
+        if: matrix.target != ''
+        run: cargo build --locked --release --target ${{ matrix.target }} --manifest-path desktopApp/Cargo.toml
