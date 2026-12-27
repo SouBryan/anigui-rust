@@ -1,7 +1,7 @@
 # Third-party notices
 
-Este arquivo acompanha os pacotes: ele vai dentro do `.zip` portátil do Windows, do `.tar.gz` do
-Linux e do repositório. Ele descreve o que é redistribuído e sob qual licença.
+Este arquivo está no repositório e acompanha os pacotes: `.zip`, `setup.exe` e `.msi` do Windows,
+`.tar.gz`, `.deb`, `.rpm` e AppImage do Linux, e o `.app` do macOS. Ele descreve o que é redistribuído e sob qual licença.
 
 ## libmpv — Windows (LGPL)
 
@@ -76,7 +76,7 @@ Leitor de RAR para o leitor de mangá (`.rar`/`.cbr`), em Rust puro, licença **
 ## dav1d
 
 Decodificador AV1 usado para as páginas AVIF do leitor de mangá, ligado **estaticamente** ao
-executável (https://code.videolan.org/videolan/dav1d), sob **BSD-2-Clause**:
+executável (https://code.videolan.org/videolan/dav1d), versão **1.5.5** nos pacotes, sob **BSD-2-Clause**:
 
 ```
 Copyright © 2018-2025, VideoLAN and dav1d authors
