@@ -78,7 +78,7 @@ impl App {
         let tp = &tree_clip;
         text(tp, pos2(tree_rect.left() + SIDEBAR_SECTION_PAD, tree_rect.top() + SIDEBAR_SECTION_TOP - tree_offset), "DIRETÓRIOS", font(11.0, 600), MUTED());
 
-        let mut action = self.sidebar_tree(ui, tp, tree_rect, tree_offset, &nodes);
+        let mut action = self.sidebar_tree(ui, tp, TreeSpec { rect: tree_rect, offset: tree_offset, nodes: &nodes });
         action.merge(self.sidebar_playlists(ui, p, pl_rect, visible));
         // Os favoritos pintam depois da árvore, então o clique deles é o que vale.
         action.merge(self.sidebar_favorites(ui, p, fav_rect, visible));
@@ -89,14 +89,8 @@ impl App {
 
     /// Árvore de diretórios: uma linha por pasta, com a estrela de favorito e o item ativo marcado.
     /// Os cliques saem como ação para aplicar depois de desenhar.
-    fn sidebar_tree(
-        &self,
-        ui: &mut egui::Ui,
-        tp: &egui::Painter,
-        tree_rect: Rect,
-        tree_offset: f32,
-        nodes: &[TreeRow],
-    ) -> SidebarAction {
+    fn sidebar_tree(&self, ui: &mut egui::Ui, tp: &egui::Painter, spec: TreeSpec) -> SidebarAction {
+        let TreeSpec { rect: tree_rect, offset: tree_offset, nodes } = spec;
         let mut action = SidebarAction::default();
 
         for (i, node) in nodes.iter().enumerate() {
@@ -434,6 +428,14 @@ struct TreeRow {
     label: String,
     path: String,
     active: bool,
+}
+
+/// A árvore de diretórios num quadro: a faixa dela, quanto já rolou e as linhas a desenhar.
+#[derive(Clone, Copy)]
+struct TreeSpec<'a> {
+    rect: Rect,
+    offset: f32,
+    nodes: &'a [TreeRow],
 }
 
 /// Árvore provisória: o núcleo ainda não mantém árvore recursiva em cache, então os nós saem dos
