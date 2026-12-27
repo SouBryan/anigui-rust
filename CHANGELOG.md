@@ -6,6 +6,16 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Organização dos downloads** em **Configurações**: **Pasta do anime** (`Naruto/01.mkv`),
+  **Como no acervo** (todas as subpastas da nuvem) ou **Sem pasta** (padrão, como era antes: episódio solto no
+  destino). Vale para episódio avulso, "Baixar selecionados" e pasta inteira.
+
+### Corrigido
+
+- As Configurações rolam quando a janela é baixa, em vez de os botões cobrirem os últimos campos.
+
 ## [0.7.2] — 2026-12-27
 
 ### Adicionado
