@@ -756,6 +756,120 @@ fn view_toggle_buttons(box_rect: Rect) -> (Rect, Rect) {
     (grid, grid.translate(vec2(36.0, 0.0)))
 }
 
+/// O que o menu da conta pede: abrir as configurações (guardando o que está salvo), abrir o Sobre,
+/// sair, ou só fechar por um clique fora.
+enum ProfileAction {
+    None,
+    Close,
+    Settings,
+    About,
+    Logout,
+}
+
+impl App {
+    /// Menu da conta (Configurações, Sobre, Sair), no estilo do legado.
+    pub(crate) fn profile_menu_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter) {
+        let action = self.profile_menu_draw(ui, p);
+        self.apply_profile(action);
+    }
+
+    fn profile_menu_draw(&mut self, ui: &mut egui::Ui, p: &egui::Painter) -> ProfileAction {
+        let Some(anchor) = self.profile_anchor else { return ProfileAction::None };
+        if !self.profile_menu {
+            return ProfileAction::None;
+        }
+        let items = [
+            (Icon::Settings, "Configurações", false),
+            (Icon::Info, "Sobre", false),
+            (Icon::ArrowLeft, "Logout", true),
+        ];
+        let w = 210.0;
+        let row_h = 42.0;
+        let sep = 1.0;
+        let h = 8.0 + row_h * 2.0 + sep + row_h + 8.0;
+        let x = (anchor.right() - w).max(12.0);
+        let panel = Rect::from_min_size(pos2(x, anchor.bottom() + 6.0), vec2(w, h));
+
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let clicked_any = ui.input(|i| i.pointer.any_click());
+        if clicked_any
+            && pointer
+                .map(|pos| !panel.contains(pos) && !anchor.contains(pos))
+                .unwrap_or(false)
+        {
+            return ProfileAction::Close;
+        }
+
+        p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
+        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
+        p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
+
+        let mut action = None;
+        for (i, (icon, label, danger)) in items.iter().enumerate() {
+            let y = panel.top() + 8.0
+                + match i {
+                    0 => 0.0,
+                    1 => row_h,
+                    _ => row_h * 2.0 + sep,
+                };
+            let row = Rect::from_min_size(pos2(panel.left() + 6.0, y), vec2(w - 12.0, row_h));
+            let resp = ui.interact(row, ui.scope_id().with(("profile-row", i)), Sense::click());
+            if resp.hovered() {
+                p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
+            }
+            let color = if *danger {
+                if resp.hovered() { DESTRUCTIVE() } else { PRIMARY() }
+            } else if *label == "Sobre" && self.settings.modal == Some(Modal::About) {
+                PRIMARY()
+            } else {
+                FOREGROUND()
+            };
+            icons::draw(
+                p,
+                Rect::from_center_size(pos2(row.left() + 20.0, row.center().y), vec2(16.0, 16.0)),
+                *icon,
+                color,
+                2.0,
+            );
+            text(p, pos2(row.left() + 40.0, row.center().y - 9.0), label, font(14.0, 500), color);
+            if resp.clicked() {
+                action = Some(i);
+            }
+            if i == 1 {
+                p.hline(
+                    panel.left() + 12.0..=panel.right() - 12.0,
+                    panel.top() + 8.0 + row_h * 2.0 + sep / 2.0,
+                    Stroke::new(1.0, BORDER_HALF()),
+                );
+            }
+        }
+
+        match action {
+            Some(0) => ProfileAction::Settings,
+            Some(1) => ProfileAction::About,
+            Some(2) => ProfileAction::Logout,
+            _ => ProfileAction::None,
+        }
+    }
+
+    /// Quem age: todo item fecha o menu, e só um deles faz mais que isso.
+    fn apply_profile(&mut self, action: ProfileAction) {
+        if !matches!(action, ProfileAction::None) {
+            self.profile_menu = false;
+        }
+        match action {
+            ProfileAction::None | ProfileAction::Close => {}
+            ProfileAction::Settings => {
+                self.settings.backup = Some(self.settings.current.clone());
+                self.settings.error = None;
+                self.settings.modal = Some(Modal::Settings);
+            }
+            ProfileAction::About => self.settings.modal = Some(Modal::About),
+            ProfileAction::Logout => self.logout(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
