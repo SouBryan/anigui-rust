@@ -113,10 +113,10 @@ impl App {
         action.scroll = Some(scroll);
         let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - scroll), vec2(rect.width(), height));
 
-        let mosaic = self.playlist_cover(ui, p, outer, pl, &mut action);
-        self.playlist_title(ui, p, mosaic, pl, &mut action);
+        let mosaic = self.playlist_cover(ui, p, PlaylistSpec { rect: outer, pl }, &mut action);
+        self.playlist_title(ui, p, PlaylistSpec { rect: mosaic, pl }, &mut action);
         let has_items = !pl.items.is_empty();
-        self.playlist_actions(ui, p, mosaic, has_items, &mut action);
+        self.playlist_actions(ui, p, PlaylistSpec { rect: mosaic, pl }, &mut action);
 
         let head_y = outer.top() + PL_HEADER_H + PL_HEAD_GAP;
         playlist_table_head(p, outer, head_y);
@@ -131,14 +131,8 @@ impl App {
 
     /// Capa: a escolhida pelo usuário, senão a do primeiro episódio que exista no catálogo. Clicar
     /// abre o seletor. Devolve o quadrado da capa.
-    fn playlist_cover(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        outer: Rect,
-        pl: &playlist::Playlist,
-        action: &mut PlaylistAction,
-    ) -> Rect {
+    fn playlist_cover(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: PlaylistSpec, action: &mut PlaylistAction) -> Rect {
+        let PlaylistSpec { rect: outer, pl } = spec;
         let chosen = if pl.cover.is_none() {
             self.catalog.entries.as_ref().and_then(|c| {
                 pl.items.iter().find_map(|item| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned())
@@ -187,14 +181,8 @@ impl App {
     }
 
     /// Rótulo, nome com o lápis (ou o campo de edição no lugar) e a linha de números da playlist.
-    fn playlist_title(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        mosaic: Rect,
-        pl: &playlist::Playlist,
-        action: &mut PlaylistAction,
-    ) {
+    fn playlist_title(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: PlaylistSpec, action: &mut PlaylistAction) {
+        let PlaylistSpec { rect: mosaic, pl } = spec;
         let tx = mosaic.right() + PL_COVER_GAP;
         text(p, pos2(tx, mosaic.top() + 4.0), "PLAYLIST", font(11.0, 700), PRIMARY());
 
@@ -252,14 +240,9 @@ impl App {
     }
 
     /// Reproduzir, aleatório e o atalho para voltar ao acervo e escolher mais episódios.
-    fn playlist_actions(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        mosaic: Rect,
-        has_items: bool,
-        action: &mut PlaylistAction,
-    ) {
+    fn playlist_actions(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: PlaylistSpec, action: &mut PlaylistAction) {
+        let PlaylistSpec { rect: mosaic, pl } = spec;
+        let has_items = !pl.items.is_empty();
         let tx = mosaic.right() + PL_COVER_GAP;
         let by = mosaic.bottom() - 42.0;
         if primary_button(
@@ -715,6 +698,14 @@ fn playlist_height(n: usize) -> f32 {
 /// Retângulo da linha `i`, abaixo da faixa de títulos.
 fn playlist_row_rect(outer: Rect, head_y: f32, i: usize) -> Rect {
     Rect::from_min_size(pos2(outer.left(), head_y + PL_ROWS_TOP + i as f32 * PL_ROW_H), vec2(outer.width(), PL_ROW_H))
+}
+
+/// A playlist aberta e o retângulo em que a peça desenha: a lista inteira para a capa, o quadrado da
+/// capa para o título e para os botões.
+#[derive(Clone, Copy)]
+struct PlaylistSpec<'a> {
+    rect: Rect,
+    pl: &'a playlist::Playlist,
 }
 
 /// As linhas da playlist enquanto se desenham: onde a lista inteira cai, o recorte visível, a
