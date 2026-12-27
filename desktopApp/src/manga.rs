@@ -137,6 +137,12 @@ pub fn volume_gap(entries: &[Entry], folder: &str, chapters: usize) -> Option<(u
     (chapters > 0 && chapters < want).then_some((chapters, want))
 }
 
+/// Id no AniList para o botão do leitor: só a série que veio de lá e não tem par no MAL. O
+/// `Entry::id` de mangá é negativo (ver `parse_page`), então o sinal é desfeito aqui.
+pub fn anilist_id(entry: &Entry) -> Option<i64> {
+    (entry.mal_id.is_none() && entry.source == "anilist").then_some(-entry.id)
+}
+
 /// O que está torto no `mal_id` do catálogo publicado: as séries sem id (o app não mostra o botão do
 /// MyAnimeList) e os ids que aparecem em duas séries (uma delas está com o metadado da outra). É o
 /// relatório do `--mangas`: quem mantém a API corrige em `data/overrides.json`, e não aqui.
@@ -199,6 +205,20 @@ mod tests {
         assert_eq!(entries[0].source, "anilist");
         assert_eq!(entries[1].source, "mal");
         assert_eq!(entries[2].source, "", "campo ausente não vira lixo");
+    }
+
+    #[test]
+    fn o_id_do_anilist_sai_positivo_para_o_link() {
+        let entries = parse_page(&serde_json::json!({
+            "mangas": [
+                { "id": 158536, "name": "Só AniList (2001)", "source": "anilist" },
+                { "id": 2, "name": "Com MAL (2002)", "source": "anilist", "mal_id": 7 },
+                { "id": 3, "name": "Do MAL (2003)", "source": "mal" }
+            ]
+        }));
+        assert_eq!(anilist_id(&entries[0]), Some(158536), "o id do Entry é negativo; o do link não");
+        assert_eq!(anilist_id(&entries[1]), None);
+        assert_eq!(anilist_id(&entries[2]), None);
     }
 
     #[test]
