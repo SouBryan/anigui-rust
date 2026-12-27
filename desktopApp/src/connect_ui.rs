@@ -29,6 +29,11 @@ const RETRY_W: f32 = 160.0;
 const LOGOUT_W: f32 = 110.0;
 const BUTTON_GAP: f32 = 12.0;
 
+/// O cartão de login: centrado na janela, com largura máxima e uma folga nas janelas estreitas.
+fn card_rect(full: Rect) -> Rect {
+    Rect::from_center_size(full.center(), vec2(CARD_W.min(full.width() - CARD_MARGIN), CARD_H))
+}
+
 /// O que o cartão pede: entrar, tentar de novo depois de um erro, ou esquecer a sessão.
 enum ConnectAction {
     None,
@@ -45,7 +50,7 @@ impl App {
 
     fn connect_draw(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) -> ConnectAction {
         p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
-        let card = Rect::from_center_size(full.center(), vec2(CARD_W.min(full.width() - CARD_MARGIN), CARD_H));
+        let card = card_rect(full);
         draw_panel(p, card, RADIUS_CARD);
 
         let tile = Rect::from_min_size(card.min + vec2(CARD_PAD, CARD_PAD), vec2(TILE, TILE));
@@ -154,5 +159,28 @@ impl App {
             ConnectAction::Retry => self.load_start(ctx),
             ConnectAction::Logout => self.logout(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cartao_fica_centrado_com_a_largura_maxima_na_janela_larga() {
+        let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0));
+        let card = card_rect(full);
+        assert_eq!(card.width(), CARD_W);
+        assert_eq!(card.height(), CARD_H);
+        assert_eq!(card.center(), full.center(), "o cartão fica no meio da janela");
+    }
+
+    #[test]
+    fn janela_estreita_guarda_a_folga_do_cartao() {
+        let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 800.0));
+        let card = card_rect(full);
+        assert_eq!(card.width(), 300.0 - CARD_MARGIN, "o cartão cabe com a folga dos dois lados");
+        assert_eq!(card.left(), CARD_MARGIN / 2.0);
+        assert_eq!(card.right(), full.width() - CARD_MARGIN / 2.0);
     }
 }
