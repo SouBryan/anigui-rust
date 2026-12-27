@@ -8,8 +8,8 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ### Adicionado
 
-- **Organização dos downloads** em **Configurações**: **Pasta do anime** (padrão, `Naruto/01.mkv`),
-  **Como no acervo** (todas as subpastas da nuvem) ou **Sem pasta** (como era antes: episódio solto no
+- **Organização dos downloads** em **Configurações**: **Pasta do anime** (`Naruto/01.mkv`),
+  **Como no acervo** (todas as subpastas da nuvem) ou **Sem pasta** (padrão, como era antes: episódio solto no
   destino). Vale para episódio avulso, "Baixar selecionados" e pasta inteira.
 
 ### Corrigido

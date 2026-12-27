@@ -200,9 +200,9 @@ pub enum Layout {
 impl Layout {
     pub fn parse(value: &str) -> Self {
         match value {
+            "anime" => Self::Anime,
             "acervo" => Self::Acervo,
-            "flat" => Self::Flat,
-            _ => Self::Anime,
+            _ => Self::Flat,
         }
     }
 

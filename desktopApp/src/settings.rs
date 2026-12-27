@@ -66,7 +66,7 @@ pub struct Settings {
 }
 
 fn default_download_layout() -> String {
-    "anime".to_owned()
+    "flat".to_owned()
 }
 
 fn default_acervo_notice() -> String {
@@ -274,7 +274,7 @@ mod tests {
     fn old_settings_get_new_defaults() {
         let s: Settings = serde_json::from_str(r#"{"download_dir":"D","threads":2,"concurrency":3}"#).unwrap();
         assert_eq!(s.theme, "dark");
-        assert_eq!(s.download_layout, "anime");
+        assert_eq!(s.download_layout, "flat");
         assert_eq!(s.player, "embedded");
         assert!(!s.catalog);
         assert!(s.discord_presence);
@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn download_layout_keeps_valid_values_only() {
-        for (value, expected) in [("anime", "anime"), ("acervo", "acervo"), ("flat", "flat"), ("xis", "anime")] {
+        for (value, expected) in [("anime", "anime"), ("acervo", "acervo"), ("flat", "flat"), ("xis", "flat")] {
             let s = Settings { download_layout: value.into(), ..Settings::default() }.clamped();
             assert_eq!(s.download_layout, expected);
         }
