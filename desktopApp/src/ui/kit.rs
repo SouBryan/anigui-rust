@@ -1,13 +1,14 @@
 //! Peças de desenho sem estado do App: painel, botões, checkbox, badge, cartão de confirmação
 //! e o texto com medida. Tudo recebe o painter e o retângulo, nada lê o App.
 
-use crate::icons::Icon;
-use crate::theme::{
+use crate::ui::gallery::twice_glow;
+use crate::ui::icons::Icon;
+use crate::ui::theme::{
     BORDER, BORDER_HALF, DESTRUCTIVE, FOREGROUND, MUTED, OVERLAY, PRIMARY, PRIMARY_HALF,
     PRIMARY_HOVER, PRIMARY_TEN, PRIMARY_THIRTY, RADIUS_CARD, RADIUS_CHECKBOX, RADIUS_CONTROL,
     SECONDARY_HALF, SHADOW, SURFACE, SURFACE_ELEVATED, WHITE, font,
 };
-use crate::{icons, theme, twice_glow};
+use crate::ui::{icons, theme};
 use eframe::egui;
 use eframe::egui::{
     Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,

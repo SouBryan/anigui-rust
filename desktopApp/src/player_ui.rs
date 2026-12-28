@@ -1,16 +1,16 @@
 //! Player embutido na interface: overlay com a barra, trilho, volume, menu de áudio e
 //! legendas, e a pílula de "pular abertura". O controle do mpv fica em `player.rs`.
 
-use crate::icons::Icon;
 use crate::media::{SkipKind, skip_chapter_at};
-use crate::theme::{
+use crate::ui::format::mmss;
+use crate::ui::icons;
+use crate::ui::icons::Icon;
+use crate::ui::kit::{ButtonSpec, text, text_width_p, truncate};
+use crate::ui::pills::{PillSpec, player_button, player_num, reader_pill};
+use crate::ui::theme::{
     DESTRUCTIVE, MUTED, OVERLAY, PRIMARY, RADIUS_CARD, SURFACE_ELEVATED, WHITE, font,
 };
-use crate::ui_kit::{ButtonSpec, text, text_width_p, truncate};
-use crate::{
-    App, PillSpec, auth, icons, mal_url, mmss, player, player_button, player_num, reader_pill,
-    settings,
-};
+use crate::{App, auth, mal_url, player, settings};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use std::sync::Arc;

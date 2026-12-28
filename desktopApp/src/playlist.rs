@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Rect};
 use serde::{Deserialize, Serialize};
 
-use crate::{decode_tex, vault};
+use crate::ui::images::decode_tex;
+use crate::vault;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Item {

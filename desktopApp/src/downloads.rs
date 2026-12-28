@@ -363,18 +363,6 @@ pub fn save_favorites_to(path: &std::path::Path, favorites: &[String]) -> Result
     std::fs::rename(&tmp, path).map_err(|e| format!("trocar favoritos: {e}"))
 }
 
-pub fn format_speed(bytes_per_sec: f64) -> String {
-    if !bytes_per_sec.is_finite() || bytes_per_sec <= 0.0 {
-        return "0 KB/s (0.0 Mbps)".to_owned();
-    }
-    let mbps = (bytes_per_sec * 8.0) / 1_000_000.0;
-    if bytes_per_sec >= 1_048_576.0 {
-        format!("{:.1} MB/s ({mbps:.1} Mbps)", bytes_per_sec / 1_048_576.0)
-    } else {
-        format!("{:.0} KB/s ({mbps:.1} Mbps)", bytes_per_sec / 1024.0)
-    }
-}
-
 pub fn new_job(remote: String, name: String, dest: std::path::PathBuf, size: i64) -> Job {
     Job {
         id: next_job_id(),

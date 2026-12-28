@@ -1,17 +1,19 @@
 //! Cabeçalho do explorador: navegação (voltar, avançar, subir, recarregar), busca com
 //! sugestões, abas de catálogo/mangás e o chip do perfil com o menu.
 
-use crate::icons::Icon;
-use crate::theme::{
+use crate::ui::gallery::twice_glow;
+use crate::ui::icons::Icon;
+use crate::ui::kit::{
+    ButtonSpec, draw_focus_ring, gradient_rect, icon_button, text, text_width_p, truncate,
+    truncate_w,
+};
+use crate::ui::theme::{
     APRICOT, BORDER, BORDER_HALF, DESTRUCTIVE, FOREGROUND, INK, MUTED, PRIMARY, PRIMARY_70,
     PRIMARY_TEN, PRIMARY_THIRTY, RADIUS_CONTROL, RADIUS_TABLE, SECONDARY_HALF, SHADOW, SURFACE,
     SURFACE_ELEVATED, WHITE, font, is_twice_dark,
 };
-use crate::ui_kit::{
-    ButtonSpec, draw_focus_ring, gradient_rect, icon_button, text, text_width_p, truncate,
-    truncate_w,
-};
-use crate::{App, Modal, View, display_name, icons, split_hits, theme, twice_glow};
+use crate::ui::{icons, theme};
+use crate::{App, Modal, View, display_name, split_hits};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 impl App {

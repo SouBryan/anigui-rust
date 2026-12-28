@@ -7,7 +7,8 @@
 use eframe::egui::{self, Pos2};
 use serde::{Deserialize, Serialize};
 
-use crate::{Modal, theme, theme_transition};
+use crate::Modal;
+use crate::ui::{theme, transition};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
@@ -115,7 +116,7 @@ pub struct SettingsState {
     pub current: Settings,
     /// Cópia do salvo quando o modal abriu: é para ela que o cancelar volta.
     pub backup: Option<Settings>,
-    pub transition: theme_transition::Transition,
+    pub transition: transition::Transition,
     pub error: Option<String>,
     pub modal: Option<Modal>,
 }

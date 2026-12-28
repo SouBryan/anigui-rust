@@ -341,19 +341,19 @@ pub fn install(ctx: &egui::Context) {
     for (name, bytes) in [
         (
             "inter-400",
-            include_bytes!("../assets/fonts/Inter-400.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/Inter-400.ttf").as_slice(),
         ),
         (
             "inter-500",
-            include_bytes!("../assets/fonts/Inter-500.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/Inter-500.ttf").as_slice(),
         ),
         (
             "inter-600",
-            include_bytes!("../assets/fonts/Inter-600.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/Inter-600.ttf").as_slice(),
         ),
         (
             "inter-700",
-            include_bytes!("../assets/fonts/Inter-700.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/Inter-700.ttf").as_slice(),
         ),
     ] {
         defs.font_data.insert(
@@ -371,19 +371,19 @@ pub fn install(ctx: &egui::Context) {
     for (name, bytes) in [
         (
             "bricolage-800",
-            include_bytes!("../assets/fonts/BricolageGrotesque-800.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/BricolageGrotesque-800.ttf").as_slice(),
         ),
         (
             "karla-400",
-            include_bytes!("../assets/fonts/Karla-400.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/Karla-400.ttf").as_slice(),
         ),
         (
             "karla-500",
-            include_bytes!("../assets/fonts/Karla-500.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/Karla-500.ttf").as_slice(),
         ),
         (
             "karla-700",
-            include_bytes!("../assets/fonts/Karla-700.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/Karla-700.ttf").as_slice(),
         ),
     ] {
         defs.font_data

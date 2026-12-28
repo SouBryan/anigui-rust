@@ -1,13 +1,15 @@
 //! Catálogo e busca: a grade de capas das telas de catálogo e de mangá, e o resultado da busca
 //! (volta às pastas, grade do catálogo local ou linhas do servidor). O estado mora em `catalog.rs`.
 
-use crate::icons::Icon;
-use crate::theme::{
+use crate::ui::icons;
+use crate::ui::icons::Icon;
+use crate::ui::images::draw_cover;
+use crate::ui::kit::{ButtonSpec, centered, secondary_button, text, text_width_p, truncate};
+use crate::ui::theme::{
     BORDER_HALF, FOREGROUND, MUTED, PRIMARY, PRIMARY_THIRTY, RADIUS_CARD, RADIUS_CONTROL,
     SECONDARY_HALF, SURFACE, SURFACE_ELEVATED, WARNING, font,
 };
-use crate::ui_kit::{ButtonSpec, centered, secondary_button, text, text_width_p, truncate};
-use crate::{App, catalog, draw_cover, icons, settings, split_hits};
+use crate::{App, catalog, settings, split_hits};
 use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 /// Largura e altura do "Voltar às pastas", na direita da linha de cima da busca.

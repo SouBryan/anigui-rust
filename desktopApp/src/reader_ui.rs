@@ -3,13 +3,14 @@
 //! Estado, carregamento e navegação continuam em `main.rs`; aqui fica só o desenho e a
 //! leitura da entrada do usuário.
 
-use crate::icons::Icon;
-use crate::media::format_size;
-use crate::theme::{BORDER, FOREGROUND, MUTED, PRIMARY, font};
-use crate::ui_kit::{ButtonSpec, icon_button, text, text_width_p};
+use crate::ui::format::format_size;
+use crate::ui::icons::Icon;
+use crate::ui::kit::{ButtonSpec, icon_button, text, text_width_p};
+use crate::ui::pills::{PillSpec, reader_pill, reader_pill_anilist};
+use crate::ui::theme::{BORDER, FOREGROUND, MUTED, PRIMARY, font};
 use crate::{
-    App, PillSpec, Reader, ReaderMode, ReaderNav, ReaderStatus, anilist_url, auth, mal_url,
-    reader_half_nav, reader_pill, reader_pill_anilist, transfer,
+    App, Reader, ReaderMode, ReaderNav, ReaderStatus, anilist_url, auth, mal_url, reader_half_nav,
+    transfer,
 };
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};

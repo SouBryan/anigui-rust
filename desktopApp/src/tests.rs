@@ -1,14 +1,15 @@
 use super::*;
 use crate::downloads::{
-    CoverCache, QueueItem, clear_done_jobs, dedup_loaded_queue, format_speed, load_favorites_from,
-    new_job, save_favorites_to,
+    CoverCache, QueueItem, clear_done_jobs, dedup_loaded_queue, load_favorites_from, new_job,
+    save_favorites_to,
 };
-use crate::media::{SkipKind, format_date, is_video, safe_name, skip_chapter_at, skip_kind};
+use crate::media::{SkipKind, is_video, safe_name, skip_chapter_at, skip_kind};
 use crate::player_ui::{
     VOLUME_HOLD, VOLUME_TAP, VolumeKeys, player_bar_geom, sub_pos_for, volume_after,
     volume_panel_rect,
 };
 use crate::reader_ui::{clamp_pan, loading_bar_rect, webtoon_layout, webtoon_page_at};
+use crate::ui::format::format_speed;
 
 #[test]
 fn renovacoes_simultaneas_gastam_um_token_so_e_todas_saem_com_o_novo() {
@@ -360,15 +361,6 @@ fn grid_columns_follow_measured_breakpoints() {
 fn joins_remote_paths_without_double_slash() {
     assert_eq!(join_path("", "Animes"), "Animes");
     assert_eq!(join_path("Animes", "Naruto"), "Animes/Naruto");
-}
-
-#[test]
-fn formats_dates_and_sizes() {
-    assert_eq!(format_date("2026-09-15T20:35:28.302036"), "Sep 15, 2026");
-    assert_eq!(format_date("lixo"), "lixo");
-    assert_eq!(format_size(512), "512 B");
-    assert_eq!(format_size(52_921_308), "50 MB");
-    assert_eq!(format_size(1_048_576), "1.0 MB");
 }
 
 #[test]

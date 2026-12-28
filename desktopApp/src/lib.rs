@@ -7,18 +7,22 @@ use crate::downloads::{
 };
 use crate::history::{History, Spot};
 use crate::media::{
-    Layout, chapter_note, ext_of, format_size, is_audio, is_downloadable, is_media, join_path,
-    local_rel, natural_cmp, reader_cache_dir, reader_cache_file,
+    Layout, chapter_note, ext_of, is_audio, is_downloadable, is_media, join_path, local_rel,
+    natural_cmp, reader_cache_dir, reader_cache_file,
 };
 use crate::reader::ReaderState;
-use crate::theme::{
-    BACKGROUND, BORDER_HALF, DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, PRIMARY_HALF, RADIUS_CARD,
-    RADIUS_TABLE, SECONDARY_HALF, TRANSFER_PANEL_WIDTH, WHITE, font, install,
-};
-use crate::ui_kit::{
+use crate::ui::format::format_size;
+use crate::ui::gallery::paint_twice_background;
+use crate::ui::images::{decode_avatar, texture_from};
+use crate::ui::kit::{
     ButtonSpec, centered, confirm_card, draw_badge, draw_panel, notice_button, primary_button,
     secondary_button, text, text_width_p, truncate, truncate_w,
 };
+use crate::ui::theme::{
+    BACKGROUND, BORDER_HALF, DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, RADIUS_CARD, RADIUS_TABLE,
+    SECONDARY_HALF, TRANSFER_PANEL_WIDTH, WHITE, font, install,
+};
+use crate::ui::{icons, theme};
 mod anitsu;
 mod auth;
 mod cache;
@@ -30,10 +34,8 @@ mod connect_ui;
 mod downloads;
 mod explorer;
 mod external;
-mod gallery;
 mod header;
 mod history;
-mod icons;
 mod manga;
 mod media;
 mod modals;
@@ -47,20 +49,18 @@ mod reader;
 mod reader_ui;
 mod settings;
 mod sidebar;
-mod theme;
-mod theme_transition;
 mod transfer;
-mod ui_kit;
+mod ui;
 mod vault;
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
+use crate::ui::icons::Icon;
 use auth::SessionState;
 use catalog::CatalogState;
-use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, pos2, vec2};
+use eframe::egui::{self, CornerRadius, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use explorer::ExplorerState;
-use icons::Icon;
 use player::PlayerState;
 use playlist::PlaylistsState;
 use serde_json::Value;
@@ -3063,169 +3063,6 @@ impl App {
     }
 }
 
-/// Etiqueta do cabeçalho do leitor (modo, encaixe, zoom) e a do AniList: mesmo fundo redondo, com o
-/// texto ou a marca por cima.
-#[derive(Clone, Copy)]
-struct PillSpec<'a> {
-    rect: Rect,
-    id: egui::Id,
-    /// Ligada (o modo em uso) pinta o fundo com o acento e o texto forte; desligada fica em cinza.
-    active: bool,
-    tooltip: &'a str,
-}
-
-/// Etiqueta clicável do cabeçalho do leitor, com o texto por cima do fundo.
-fn reader_pill(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    spec: PillSpec,
-    label: &str,
-) -> egui::Response {
-    let PillSpec {
-        rect,
-        id,
-        active,
-        tooltip,
-    } = spec;
-    let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
-    let bg = if active {
-        PRIMARY_HALF()
-    } else if resp.hovered() {
-        Color32::from_rgb(28, 28, 36)
-    } else {
-        Color32::from_rgb(20, 20, 26)
-    };
-    p.rect_filled(rect, CornerRadius::same(6), bg);
-    let w = text_width_p(p, label, font(11.5, 600));
-    let color = if active { FOREGROUND() } else { MUTED() };
-    text(
-        p,
-        pos2(rect.center().x - w / 2.0, rect.center().y - 7.0),
-        label,
-        font(11.5, 600),
-        color,
-    );
-    resp
-}
-
-/// Pílula com a marca do AniList no lugar do texto: mesmo fundo, mesmo tamanho e mesma cor da do
-/// MAL, para as duas se lerem como o mesmo botão.
-fn reader_pill_anilist(ui: &mut egui::Ui, p: &egui::Painter, spec: PillSpec) -> egui::Response {
-    let PillSpec {
-        rect, id, tooltip, ..
-    } = spec;
-    let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
-    let bg = if resp.hovered() {
-        Color32::from_rgb(28, 28, 36)
-    } else {
-        Color32::from_rgb(20, 20, 26)
-    };
-    p.rect_filled(rect, CornerRadius::same(6), bg);
-    let marca = Rect::from_center_size(rect.center(), vec2(15.0, 15.0));
-    icons::draw_anilist(p, ui.ctx(), marca, MUTED());
-    resp
-}
-
-/// Botão do player: 44x44, ícone branco e realce redondo de 10% no hover.
-fn player_button(
-    ui: &mut egui::Ui,
-    p: &egui::Painter,
-    spec: ButtonSpec,
-    icon: Icon,
-    size: f32,
-) -> egui::Response {
-    let ButtonSpec {
-        rect,
-        id,
-        enabled,
-        tooltip,
-    } = spec;
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
-    if enabled && resp.hovered() {
-        p.circle_filled(rect.center(), 20.0, Color32::from_white_alpha(26));
-    }
-    let color = if !enabled {
-        Color32::from_white_alpha(70)
-    } else if resp.hovered() {
-        WHITE()
-    } else {
-        Color32::from_white_alpha(235)
-    };
-    icons::draw(
-        p,
-        Rect::from_center_size(rect.center(), vec2(size, size)),
-        icon,
-        color,
-        2.0,
-    );
-    resp
-}
-
-/// Número dentro do ícone circular (o "10" de voltar/avançar).
-fn player_num(p: &egui::Painter, rect: Rect, label: &str) {
-    let tw = text_width_p(p, label, font(7.0, 700));
-    text(
-        p,
-        pos2(rect.center().x - tw / 2.0, rect.center().y - 4.5),
-        label,
-        font(7.0, 700),
-        WHITE(),
-    );
-}
-
-fn twice_glow(p: &egui::Painter, rect: Rect, radius: CornerRadius, color: Color32, blur: u8) {
-    let shadow = egui::epaint::Shadow {
-        blur,
-        color: color.gamma_multiply(0.6),
-        ..Default::default()
-    };
-    p.add(shadow.as_shape(rect, radius));
-}
-
-fn paint_twice_background(p: &egui::Painter, rect: Rect) {
-    let clipped = p.with_clip_rect(p.clip_rect().intersect(rect));
-    clipped.rect_filled(rect, CornerRadius::ZERO, BACKGROUND());
-    if theme::is_twice_dark() {
-        // Os dois gradientes radiais da galeria, com transparência a 70% do raio.
-        for (x, y, w, h, color, alpha) in [
-            (0.5, -0.06, 0.70, 0.45, PRIMARY(), 0x33),
-            (1.0, 0.40, 0.50, 0.35, theme::APRICOT, 0x0f),
-        ] {
-            let mut mesh = egui::Mesh::default();
-            let center = rect.min + vec2(x * rect.width(), y * rect.height());
-            mesh.colored_vertex(center, color.gamma_multiply(alpha as f32 / 255.0));
-            for i in 0..64 {
-                let angle = std::f32::consts::TAU * i as f32 / 64.0;
-                let radius = vec2(
-                    w * rect.width() * angle.cos(),
-                    h * rect.height() * angle.sin(),
-                );
-                mesh.colored_vertex(center + radius * 0.7, Color32::TRANSPARENT);
-                mesh.add_triangle(0, i + 1, (i + 1) % 64 + 1);
-            }
-            clipped.add(mesh);
-        }
-        gallery::lights(&clipped, rect);
-        return;
-    }
-    let dot = Color32::from_rgba_unmultiplied(0xff, 0x5f, 0xa2, 56);
-    let step = 22.0;
-    let mut y = rect.top() + 11.0;
-    while y < rect.bottom() {
-        let mut x = rect.left() + 11.0;
-        while x < rect.right() {
-            clipped.circle_filled(pos2(x, y), 1.2, dot);
-            x += step;
-        }
-        y += step;
-    }
-}
-
 /// Texto e medidas do aviso de estrela: card estreito no canto de cima do explorador.
 const STAR_NOTICE_URL: &str = "https://github.com/SouBryan/anigui-rust";
 const STAR_NOTICE_TITLE: &str = "Deixe uma estrela no GitHub";
@@ -3533,11 +3370,6 @@ fn remote_url(path: &str) -> String {
         url::Url::parse(&format!("{}/api/download", config::nuvem_url())).expect("URL da config");
     url.query_pairs_mut().append_pair("path", path);
     url.to_string()
-}
-
-fn mmss(seconds: f64) -> String {
-    let s = seconds.max(0.0) as u64;
-    format!("{:02}:{:02}", s / 60, s % 60)
 }
 
 /// Pasta do episódio: `Animes/B/Naruto/01.mkv` -> `Animes/B/Naruto`.
@@ -4363,12 +4195,6 @@ fn prune_reader_cache(keep: &[std::path::PathBuf]) {
     }
 }
 
-fn texture_from(ctx: &egui::Context, name: &str, image: &image::RgbaImage) -> egui::TextureHandle {
-    let size = [image.width() as usize, image.height() as usize];
-    let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-    ctx.load_texture(name, color, egui::TextureOptions::LINEAR)
-}
-
 fn downloads_dir() -> std::path::PathBuf {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("USERPROFILE")
@@ -4664,42 +4490,6 @@ fn fetch_avatar(session: &Value) -> Option<Vec<u8>> {
     (bytes.len() <= 2_000_000).then_some(bytes)
 }
 
-fn decode_cover(ctx: &egui::Context, bytes: &[u8], key: i64) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(bytes).ok()?;
-    let img = img.thumbnail(300, 420).to_rgba8();
-    let (w, h) = (img.width().max(1), img.height().max(1));
-    let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
-    Some(ctx.load_texture(format!("cover-{key}"), color, egui::TextureOptions::LINEAR))
-}
-
-fn decode_tex(ctx: &egui::Context, bytes: &[u8], name: &str) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(bytes)
-        .ok()?
-        .thumbnail(360, 540)
-        .to_rgba8();
-    let (w, h) = (img.width().max(1), img.height().max(1));
-    let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
-    Some(ctx.load_texture(name.to_owned(), color, egui::TextureOptions::LINEAR))
-}
-
-/// Desenha preenchendo o retângulo sem esticar: corta o excesso da imagem (cover).
-fn draw_cover(p: &egui::Painter, tex: &egui::TextureHandle, rect: Rect) {
-    let size = tex.size_vec2();
-    if size.x <= 0.0 || size.y <= 0.0 {
-        return;
-    }
-    let target = rect.width() / rect.height();
-    let source = size.x / size.y;
-    let uv = if source > target {
-        let w = target / source;
-        Rect::from_min_max(pos2((1.0 - w) / 2.0, 0.0), pos2((1.0 + w) / 2.0, 1.0))
-    } else {
-        let h = source / target;
-        Rect::from_min_max(pos2(0.0, (1.0 - h) / 2.0), pos2(1.0, (1.0 + h) / 2.0))
-    };
-    p.image(tex.id(), rect, uv, WHITE());
-}
-
 /// `OPENFILENAMEW` do Win32, campo por campo (152 bytes em x64).
 #[cfg(target_os = "windows")]
 #[repr(C)]
@@ -4820,25 +4610,6 @@ fn pick_image() -> Option<std::path::PathBuf> {
     };
     let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     (!path.is_empty()).then(|| std::path::PathBuf::from(path))
-}
-
-fn decode_avatar(ctx: &egui::Context, bytes: &[u8]) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(bytes).ok()?;
-    let img = img
-        .resize_exact(64, 64, image::imageops::FilterType::Lanczos3)
-        .to_rgba8();
-    let mut pixels = img.into_raw();
-    for y in 0..64u32 {
-        for x in 0..64u32 {
-            let dx = x as f32 - 31.5;
-            let dy = y as f32 - 31.5;
-            if dx * dx + dy * dy > 31.5 * 31.5 {
-                pixels[((y * 64 + x) * 4 + 3) as usize] = 0;
-            }
-        }
-    }
-    let color = egui::ColorImage::from_rgba_unmultiplied([64, 64], &pixels);
-    Some(ctx.load_texture("avatar", color, egui::TextureOptions::LINEAR))
 }
 
 fn refresh_cmd() -> eframe::Result<()> {

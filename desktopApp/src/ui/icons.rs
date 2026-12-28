@@ -336,7 +336,7 @@ fn stroke_path(p: &Painter, d: &str, scale: f32, rect: Rect, st: Stroke) {
             continue;
         }
         // Em ícones pequenos, amostras próximas de uma curva não são pontos isolados.
-        if crate::theme::is_twice_dark() && pts.len() > 2 {
+        if crate::ui::theme::is_twice_dark() && pts.len() > 2 {
             let mut curve = pts;
             curve.dedup_by(|a, b| a.distance(*b) < 0.35);
             if curve.len() >= 2 {

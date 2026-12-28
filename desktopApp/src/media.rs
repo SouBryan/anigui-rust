@@ -294,43 +294,5 @@ pub fn safe_name(name: &str) -> String {
     out
 }
 
-pub fn format_date(s: &str) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let date = s.get(0..10).unwrap_or(s);
-    let parts: Vec<&str> = date.split('-').collect();
-    if parts.len() == 3 {
-        if let (Ok(y), Ok(m), Ok(d)) = (
-            parts[0].parse::<i32>(),
-            parts[1].parse::<usize>(),
-            parts[2].parse::<u32>(),
-        ) {
-            if (1..=12).contains(&m) {
-                return format!("{} {}, {}", MONTHS[m - 1], d, y);
-            }
-        }
-    }
-    s.to_owned()
-}
-
-pub fn format_size(bytes: i64) -> String {
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let units = ["KB", "MB", "GB", "TB"];
-    let mut v = bytes as f64 / 1024.0;
-    let mut i = 0;
-    while v >= 1024.0 && i + 1 < units.len() {
-        v /= 1024.0;
-        i += 1;
-    }
-    if v >= 10.0 {
-        format!("{v:.0} {}", units[i])
-    } else {
-        format!("{v:.1} {}", units[i])
-    }
-}
-
 #[cfg(test)]
 mod tests;

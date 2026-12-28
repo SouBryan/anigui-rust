@@ -3,8 +3,8 @@ use std::sync::{Arc, mpsc};
 
 use eframe::egui::{self, Color32, Pos2, TextureHandle, pos2};
 
-use crate::theme;
-use crate::theme::Mode;
+use crate::ui::theme;
+use crate::ui::theme::Mode;
 
 #[derive(Default)]
 pub struct Transition {
