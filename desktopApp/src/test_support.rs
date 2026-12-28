@@ -2,6 +2,7 @@
 
 use crate::catalog::entry::Entry;
 use crate::library::explorer::View;
+use crate::playlist::model::Item;
 use crate::{App, catalog, playlist, settings};
 /// `App` sem janela e sem rede: no modo demo, que pula o disco, com as preferências no padrão.
 pub(crate) fn app_de_teste() -> App {
@@ -128,4 +129,12 @@ pub(crate) fn pagina_de_mangas() -> serde_json::Value {
             }
         ]
     })
+}
+
+pub(crate) fn item_de_playlist(path: &str) -> Item {
+    Item {
+        path: path.to_owned(),
+        name: path.rsplit('/').next().unwrap().to_owned(),
+        size: 1,
+    }
 }

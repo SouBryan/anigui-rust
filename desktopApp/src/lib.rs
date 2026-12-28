@@ -16,8 +16,7 @@ use crate::library::files::{
     natural_cmp, reader_cache_dir, reader_cache_file,
 };
 use crate::library::history::{History, Spot};
-use crate::platform::image_picker::pick_image;
-use crate::platform::{browser, json_cache, paths};
+use crate::platform::{browser, json_cache};
 use crate::reader::ReaderState;
 use crate::session::client::{load_saved, refresh_shared, session_client};
 use crate::session::{auth, vault};
@@ -43,7 +42,6 @@ mod platform;
 mod player;
 mod player_ui;
 mod playlist;
-mod playlist_ui;
 mod presence;
 mod progress;
 mod reader;
@@ -60,7 +58,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::catalog::state::CatalogState;
 use crate::player::PlayerState;
-use crate::playlist::PlaylistsState;
+use crate::playlist::state::PlaylistsState;
 use crate::session::state::SessionState;
 use crate::settings::SettingsState;
 use crate::ui::icons::Icon;
@@ -483,44 +481,6 @@ impl App {
         });
     }
 
-    fn set_cover(&mut self, id: u64, spec: Option<String>) {
-        if let Some(pl) = self.playlists.store.get_mut(id) {
-            pl.cover = spec;
-        }
-        self.playlists.custom = None;
-        self.playlists.save();
-    }
-
-    /// Copia uma imagem escolhida no disco para `covers/playlist-<id>.png` (reencodada, tamanho de capa).
-    fn pick_cover_file(&mut self, id: u64) {
-        let Some(path) = pick_image() else { return };
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) => {
-                self.playlists.cover_error = Some(format!("não abriu a imagem: {e}"));
-                return;
-            }
-        };
-        let img = match image::load_from_memory(&bytes) {
-            Ok(i) => i,
-            Err(_) => {
-                self.playlists.cover_error =
-                    Some("formato não suportado, use PNG ou JPG".to_owned());
-                return;
-            }
-        };
-        let dir = paths::data_dir().join("covers");
-        let _ = std::fs::create_dir_all(&dir);
-        let name = format!("playlist-{id}.png");
-        if let Err(e) = img.thumbnail(720, 1080).save(dir.join(&name)) {
-            self.playlists.cover_error = Some(format!("gravar capa: {e}"));
-            return;
-        }
-        self.playlists.cover_error = None;
-        self.set_cover(id, Some(format!("file:{name}")));
-        self.playlists.cover_picker = false;
-    }
-
     fn toggle_catalog(&mut self, ctx: &egui::Context) {
         self.catalog.catalog_mode = !self.catalog.catalog_mode;
         self.settings.current.catalog = self.catalog.catalog_mode;
@@ -782,36 +742,6 @@ impl App {
                 self.playlists.save();
             }
         }
-    }
-
-    fn open_playlist(&mut self, ctx: &egui::Context, id: u64) {
-        let spot = Spot::Playlist(id);
-        self.explorer.history.push(spot.clone());
-        self.show_spot(ctx, spot);
-    }
-
-    /// Destino dos botões de adicionar: playlist escolhida, a única existente ou o menu.
-    fn add_to_playlist(&mut self, items: Vec<playlist::Item>) {
-        if items.is_empty() {
-            return;
-        }
-        if self
-            .playlists
-            .target
-            .and_then(|id| self.playlists.store.get(id))
-            .is_none()
-            && self.playlists.store.playlists.len() == 1
-        {
-            self.playlists.target = Some(self.playlists.store.playlists[0].id);
-        }
-        if let Some(id) = self.playlists.target {
-            if self.playlists.store.add(id, items) > 0 {
-                self.playlists.save();
-            }
-            return;
-        }
-        self.playlists.pending = items;
-        self.playlists.picker = true;
     }
 
     fn play_playlist(&mut self, ctx: &egui::Context, id: u64, start: usize, shuffle: bool) {
