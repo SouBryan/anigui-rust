@@ -19,6 +19,43 @@ use crate::ui::theme::{
 use crate::ui::{icons, theme};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+/// Aba do cabeçalho (Mangás, Catálogo): acesa quando a tela dela está aberta. Devolve o clique.
+fn mode_tab(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id: &str,
+    label: &str,
+    tooltip: &str,
+    active: bool,
+) -> bool {
+    let resp = ui
+        .interact(rect, ui.scope_id().with(id), Sense::click())
+        .on_hover_text(tooltip);
+    let radius = CornerRadius::same(RADIUS_CONTROL);
+    if active {
+        p.rect_filled(rect, radius, PRIMARY_TEN());
+        p.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, PRIMARY_THIRTY()),
+            StrokeKind::Inside,
+        );
+    } else if resp.hovered() {
+        p.rect_filled(rect, radius, SECONDARY_HALF());
+    }
+    draw_focus_ring(p, rect, RADIUS_CONTROL, resp.has_focus());
+    let w = text_width_p(p, label, font(12.0, 600));
+    text(
+        p,
+        pos2(rect.center().x - w / 2.0, rect.center().y - 8.0),
+        label,
+        font(12.0, 600),
+        if active { PRIMARY() } else { FOREGROUND() },
+    );
+    resp.clicked()
+}
+
 impl App {
     pub(crate) fn browser_header(
         &mut self,
@@ -257,94 +294,39 @@ impl App {
         let can_back = self.explorer.history.can_back();
         let can_fwd = self.explorer.history.can_forward();
         let can_up = !self.explorer.path.is_empty();
+        let can_refresh = !self.demo && self.session.value.is_some();
 
-        let back_r = Rect::from_min_size(
-            pos2(x, cy - HEADER_CTRL_H / 2.0),
-            vec2(HEADER_CTRL_H, HEADER_CTRL_H),
-        );
-        if icon_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: back_r,
-                id: ui.scope_id().with("nav-back"),
-                enabled: can_back,
-                tooltip: "Voltar",
-            },
-            Icon::ArrowLeft,
-            FOREGROUND(),
-        )
-        .clicked()
-        {
-            action.back = true;
-        }
-        x += NAV_STEP;
-
-        let fwd_r = Rect::from_min_size(
-            pos2(x, cy - HEADER_CTRL_H / 2.0),
-            vec2(HEADER_CTRL_H, HEADER_CTRL_H),
-        );
-        if icon_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: fwd_r,
-                id: ui.scope_id().with("nav-fwd"),
-                enabled: can_fwd,
-                tooltip: "Avançar",
-            },
-            Icon::ArrowRight,
-            FOREGROUND(),
-        )
-        .clicked()
-        {
-            action.forward = true;
-        }
-        x += NAV_STEP;
-
-        let up_r = Rect::from_min_size(
-            pos2(x, cy - HEADER_CTRL_H / 2.0),
-            vec2(HEADER_CTRL_H, HEADER_CTRL_H),
-        );
-        if icon_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: up_r,
-                id: ui.scope_id().with("nav-up"),
-                enabled: can_up,
-                tooltip: "Subir um nível",
-            },
-            Icon::ArrowUp,
-            FOREGROUND(),
-        )
-        .clicked()
-        {
-            action.up = true;
-        }
-        x += NAV_STEP;
-
-        let ref_r = Rect::from_min_size(
-            pos2(x, cy - HEADER_CTRL_H / 2.0),
-            vec2(HEADER_CTRL_H, HEADER_CTRL_H),
-        );
-        if icon_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: ref_r,
-                id: ui.scope_id().with("nav-refresh"),
-                enabled: !self.demo && self.session.value.is_some(),
-                tooltip: "Atualizar",
-            },
+        let mut button = |id: &str, icon: Icon, enabled: bool, tooltip: &str, step: f32| {
+            let rect = Rect::from_min_size(
+                pos2(x, cy - HEADER_CTRL_H / 2.0),
+                vec2(HEADER_CTRL_H, HEADER_CTRL_H),
+            );
+            x += step;
+            let id = ui.scope_id().with(id);
+            icon_button(
+                ui,
+                p,
+                ButtonSpec {
+                    rect,
+                    id,
+                    enabled,
+                    tooltip,
+                },
+                icon,
+                FOREGROUND(),
+            )
+            .clicked()
+        };
+        action.back |= button("nav-back", Icon::ArrowLeft, can_back, "Voltar", NAV_STEP);
+        action.forward |= button("nav-fwd", Icon::ArrowRight, can_fwd, "Avançar", NAV_STEP);
+        action.up |= button("nav-up", Icon::ArrowUp, can_up, "Subir um nível", NAV_STEP);
+        action.refresh |= button(
+            "nav-refresh",
             Icon::RefreshCw,
-            FOREGROUND(),
-        )
-        .clicked()
-        {
-            action.refresh = true;
-        }
-        x += 44.0;
+            can_refresh,
+            "Atualizar",
+            44.0,
+        );
 
         x
     }
@@ -362,93 +344,51 @@ impl App {
         let mut rx = right;
         // Mangás: catálogo de mangá, servido pela API própria.
         rx -= 84.0;
-        let mag_btn = Rect::from_min_size(
-            pos2(rx, cy - HEADER_CTRL_H / 2.0),
-            vec2(80.0, HEADER_CTRL_H),
-        );
-        let mag_resp = ui
-            .interact(mag_btn, ui.scope_id().with("btn-mangas"), Sense::click())
-            .on_hover_text("Catálogo de mangá");
-        if self.catalog.mangas_mode {
-            p.rect_filled(mag_btn, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-            p.rect_stroke(
-                mag_btn,
-                CornerRadius::same(RADIUS_CONTROL),
-                Stroke::new(1.0, PRIMARY_THIRTY()),
-                StrokeKind::Inside,
-            );
-        } else if mag_resp.hovered() {
-            p.rect_filled(
-                mag_btn,
-                CornerRadius::same(RADIUS_CONTROL),
-                SECONDARY_HALF(),
-            );
-        }
-        draw_focus_ring(p, mag_btn, RADIUS_CONTROL, mag_resp.has_focus());
-        let mlabel = "Mangás";
-        let mw = text_width_p(p, mlabel, font(12.0, 600));
-        text(
+        action.toggle_mangas |= mode_tab(
+            ui,
             p,
-            pos2(mag_btn.center().x - mw / 2.0, cy - 8.0),
-            mlabel,
-            font(12.0, 600),
-            if self.catalog.mangas_mode {
-                PRIMARY()
-            } else {
-                FOREGROUND()
-            },
+            Rect::from_min_size(
+                pos2(rx, cy - HEADER_CTRL_H / 2.0),
+                vec2(80.0, HEADER_CTRL_H),
+            ),
+            "btn-mangas",
+            "Mangás",
+            "Catálogo de mangá",
+            self.catalog.mangas_mode,
         );
-        if mag_resp.clicked() {
-            action.toggle_mangas = true;
-        }
         rx -= 8.0;
 
         // Catálogo: troca a navegação por pastas pela visão de catálogo.
         rx -= 96.0;
-        let cat_btn = Rect::from_min_size(
-            pos2(rx, cy - HEADER_CTRL_H / 2.0),
-            vec2(92.0, HEADER_CTRL_H),
-        );
-        let cat_resp = ui
-            .interact(cat_btn, ui.scope_id().with("btn-catalog"), Sense::click())
-            .on_hover_text("Modo catálogo");
-        if self.catalog.catalog_mode {
-            p.rect_filled(cat_btn, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-            p.rect_stroke(
-                cat_btn,
-                CornerRadius::same(RADIUS_CONTROL),
-                Stroke::new(1.0, PRIMARY_THIRTY()),
-                StrokeKind::Inside,
-            );
-        } else if cat_resp.hovered() {
-            p.rect_filled(
-                cat_btn,
-                CornerRadius::same(RADIUS_CONTROL),
-                SECONDARY_HALF(),
-            );
-        }
-        draw_focus_ring(p, cat_btn, RADIUS_CONTROL, cat_resp.has_focus());
-        let clabel = "Catálogo";
-        let cw = text_width_p(p, clabel, font(12.0, 600));
-        text(
+        action.toggle_catalog |= mode_tab(
+            ui,
             p,
-            pos2(cat_btn.center().x - cw / 2.0, cy - 8.0),
-            clabel,
-            font(12.0, 600),
-            if self.catalog.catalog_mode {
-                PRIMARY()
-            } else {
-                FOREGROUND()
-            },
+            Rect::from_min_size(
+                pos2(rx, cy - HEADER_CTRL_H / 2.0),
+                vec2(92.0, HEADER_CTRL_H),
+            ),
+            "btn-catalog",
+            "Catálogo",
+            "Modo catálogo",
+            self.catalog.catalog_mode,
         );
-        if cat_resp.clicked() {
-            action.toggle_catalog = true;
-        }
         rx -= HEADER_GAP;
 
-        // Toggle grade / lista (32x32 dentro de container 76x40).
         rx -= 76.0;
-        let toggle_box = Rect::from_min_size(pos2(rx, cy - 20.0), vec2(76.0, 40.0));
+        self.header_view_toggle(ui, p, pos2(rx, cy - 20.0), neon, action);
+        rx - HEADER_GAP
+    }
+
+    /// Os dois botões de grade e lista (32x32 dentro de um contêiner de 76x40).
+    fn header_view_toggle(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        corner: egui::Pos2,
+        neon: bool,
+        action: &mut HeaderAction,
+    ) {
+        let toggle_box = Rect::from_min_size(corner, vec2(76.0, 40.0));
         let twice = theme::is_twice();
         let box_rad = if twice { 20 } else { RADIUS_CONTROL };
         let btn_rad = if twice { 16 } else { RADIUS_CONTROL };
@@ -526,9 +466,6 @@ impl App {
                 2.0,
             );
         }
-        rx -= HEADER_GAP;
-
-        rx
     }
 }
 

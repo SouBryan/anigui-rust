@@ -141,6 +141,27 @@ impl App {
         p.rect_filled(full, CornerRadius::ZERO, Color32::from_rgb(9, 9, 12));
 
         let bar = Rect::from_min_size(full.min, vec2(full.width(), 46.0));
+        self.reader_bar(ui, p, bar, &view, &mut action);
+
+        let body = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
+        if view.mode.is_webtoon() {
+            self.reader_webtoon(ui, p, body, &view, &mut action);
+        } else {
+            self.reader_paged(ui, p, body, &view, &mut action);
+        }
+
+        action
+    }
+
+    /// Barra de cima: título, contador e os controles de leitura.
+    fn reader_bar(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        bar: Rect,
+        view: &ReaderView,
+        action: &mut ReaderAction,
+    ) {
         p.rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(14, 14, 18));
         text(
             p,
@@ -276,12 +297,6 @@ impl App {
             false
         };
 
-        let body = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
-        if view.mode.is_webtoon() {
-            self.reader_webtoon(ui, p, body, &view, &mut action);
-        } else {
-            self.reader_paged(ui, p, body, &view, &mut action);
-        }
         if mal_clicked {
             action.open_mal = mal_id.is_some();
             action.open_anilist = mal_id.is_none();
@@ -298,8 +313,6 @@ impl App {
         if close_clicked {
             action.close = true;
         }
-
-        action
     }
 
     /// Uma página por vez: encaixa na janela (ou na largura), arrasta quando passa da tela e vira

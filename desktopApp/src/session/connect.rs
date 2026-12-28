@@ -12,7 +12,7 @@ use crate::ui::theme::{
     font,
 };
 use eframe::egui;
-use eframe::egui::{CornerRadius, Rect, pos2, vec2};
+use eframe::egui::{Color32, CornerRadius, Rect, pos2, vec2};
 /// Largura máxima do cartão, a folga que ele guarda da janela estreita e a altura fixa.
 const CARD_W: f32 = 440.0;
 const CARD_MARGIN: f32 = 32.0;
@@ -55,13 +55,79 @@ enum ConnectAction {
     Logout,
 }
 
+/// Título do estado e o recado embaixo dele.
+fn card_note(p: &egui::Painter, card: Rect, title: &str, note: &str, color: Color32) {
+    text(
+        p,
+        pos2(card.left() + CARD_PAD, card.top() + STATE_TITLE_Y),
+        title,
+        font(20.0, 600),
+        FOREGROUND(),
+    );
+    text(
+        p,
+        pos2(card.left() + CARD_PAD, card.top() + STATE_NOTE_Y),
+        note,
+        font(14.0, 400),
+        color,
+    );
+}
+
+/// Botão no pé do cartão, a partir de `left`.
+fn card_button(card: Rect, left: f32, width: f32) -> Rect {
+    Rect::from_min_size(pos2(left, card.bottom() - BUTTON_Y), vec2(width, BUTTON_H))
+}
+
+/// Falha ao conectar: tentar de novo ou esquecer a sessão.
+fn connect_error(ui: &mut egui::Ui, p: &egui::Painter, card: Rect, error: &str) -> ConnectAction {
+    card_note(
+        p,
+        card,
+        "Falha na conexão",
+        &truncate(error, 48),
+        DESTRUCTIVE(),
+    );
+    let retry = card_button(card, card.left() + CARD_PAD, RETRY_W);
+    if primary_button(
+        ui,
+        p,
+        ButtonSpec {
+            rect: retry,
+            id: ui.scope_id().with("retry"),
+            enabled: true,
+            tooltip: "Reconectar",
+        },
+        "Tentar de novo",
+    )
+    .clicked()
+    {
+        return ConnectAction::Retry;
+    }
+    if secondary_button(
+        ui,
+        p,
+        ButtonSpec {
+            rect: card_button(card, retry.right() + BUTTON_GAP, LOGOUT_W),
+            id: ui.scope_id().with("error-logout"),
+            enabled: true,
+            tooltip: "Esquecer a sessão e entrar com outra conta",
+        },
+        "Sair",
+    )
+    .clicked()
+    {
+        return ConnectAction::Logout;
+    }
+    ConnectAction::None
+}
+
 impl App {
     pub(crate) fn connect_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
         let action = self.connect_draw(ui, p, full);
         self.apply_connect(ui.ctx(), action);
     }
 
-    fn connect_draw(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) -> ConnectAction {
+    fn connect_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) -> ConnectAction {
         p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
         let card = card_rect(full);
         draw_panel(p, card, RADIUS_CARD);
@@ -93,171 +159,93 @@ impl App {
 
         match &self.phase {
             Phase::Loading => {
-                text(
+                card_note(
                     p,
-                    pos2(card.left() + CARD_PAD, card.top() + STATE_TITLE_Y),
+                    card,
                     "Conectando ao acervo",
-                    font(20.0, 600),
-                    FOREGROUND(),
-                );
-                text(
-                    p,
-                    pos2(card.left() + CARD_PAD, card.top() + STATE_NOTE_Y),
                     "Carregando sessão salva e listagem inicial…",
-                    font(14.0, 400),
                     MUTED(),
                 );
+                ConnectAction::None
             }
             Phase::LoggingIn => {
-                text(
-                    p,
-                    pos2(card.left() + CARD_PAD, card.top() + STATE_TITLE_Y),
-                    "Aguardando autorização",
-                    font(20.0, 600),
-                    FOREGROUND(),
-                );
-                text(
-                    p,
-                    pos2(card.left() + CARD_PAD, card.top() + STATE_NOTE_Y),
-                    "Conclua o login com Discord no navegador.",
-                    font(14.0, 400),
-                    MUTED(),
-                );
-                // Navegador que não abre não pode travar o login: o link fica aqui para copiar.
-                if let Some(url) = self.session.url.clone() {
-                    text(
-                        p,
-                        pos2(card.left() + CARD_PAD, card.top() + LINK_Y),
-                        &truncate(&url, 52),
-                        font(11.0, 400),
-                        MUTED(),
-                    );
-                    let btn = Rect::from_min_size(
-                        pos2(card.left() + CARD_PAD, card.bottom() - BUTTON_Y),
-                        vec2(COPY_W, BUTTON_H),
-                    );
-                    if primary_button(
-                        ui,
-                        p,
-                        ButtonSpec {
-                            rect: btn,
-                            id: ui.scope_id().with("copy-login"),
-                            enabled: true,
-                            tooltip: "Copiar o link de login",
-                        },
-                        "Copiar link",
-                    )
-                    .clicked()
-                    {
-                        ui.ctx().copy_text(url);
-                    }
-                }
+                self.connect_waiting(ui, p, card);
+                ConnectAction::None
             }
-            Phase::LoggedOut => {
-                let note = self.session.note.clone();
-                text(
-                    p,
-                    pos2(card.left() + CARD_PAD, card.top() + STATE_TITLE_Y),
-                    "Entre para acessar o acervo",
-                    font(20.0, 600),
-                    FOREGROUND(),
-                );
-                match &note {
-                    Some(n) => {
-                        text(
-                            p,
-                            pos2(card.left() + CARD_PAD, card.top() + STATE_NOTE_Y),
-                            &truncate(n, 52),
-                            font(14.0, 400),
-                            DESTRUCTIVE(),
-                        );
-                    }
-                    None => {
-                        text(
-                            p,
-                            pos2(card.left() + CARD_PAD, card.top() + STATE_NOTE_Y),
-                            "O login abre no navegador do sistema via Discord.",
-                            font(14.0, 400),
-                            MUTED(),
-                        );
-                    }
-                }
-                let btn = Rect::from_min_size(
-                    pos2(card.left() + CARD_PAD, card.bottom() - BUTTON_Y),
-                    vec2(LOGIN_W, BUTTON_H),
-                );
-                if primary_button(
-                    ui,
-                    p,
-                    ButtonSpec {
-                        rect: btn,
-                        id: ui.scope_id().with("login"),
-                        enabled: true,
-                        tooltip: "Abrir login no navegador",
-                    },
-                    "Entrar com Discord",
-                )
-                .clicked()
-                {
-                    return ConnectAction::Login;
-                }
+            Phase::LoggedOut => self.connect_logged_out(ui, p, card),
+            Phase::Error(e) => connect_error(ui, p, card, e),
+            Phase::Ready => ConnectAction::None,
+        }
+    }
+
+    /// Esperando o login no navegador.
+    fn connect_waiting(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect) {
+        card_note(
+            p,
+            card,
+            "Aguardando autorização",
+            "Conclua o login com Discord no navegador.",
+            MUTED(),
+        );
+        // Navegador que não abre não pode travar o login: o link fica aqui para copiar.
+        if let Some(url) = &self.session.url {
+            text(
+                p,
+                pos2(card.left() + CARD_PAD, card.top() + LINK_Y),
+                &truncate(url, 52),
+                font(11.0, 400),
+                MUTED(),
+            );
+            if primary_button(
+                ui,
+                p,
+                ButtonSpec {
+                    rect: card_button(card, card.left() + CARD_PAD, COPY_W),
+                    id: ui.scope_id().with("copy-login"),
+                    enabled: true,
+                    tooltip: "Copiar o link de login",
+                },
+                "Copiar link",
+            )
+            .clicked()
+            {
+                ui.ctx().copy_text(url.clone());
             }
-            Phase::Error(e) => {
-                let err = e.clone();
-                text(
-                    p,
-                    pos2(card.left() + CARD_PAD, card.top() + STATE_TITLE_Y),
-                    "Falha na conexão",
-                    font(20.0, 600),
-                    FOREGROUND(),
-                );
-                text(
-                    p,
-                    pos2(card.left() + CARD_PAD, card.top() + STATE_NOTE_Y),
-                    &truncate(&err, 48),
-                    font(14.0, 400),
-                    DESTRUCTIVE(),
-                );
-                let btn = Rect::from_min_size(
-                    pos2(card.left() + CARD_PAD, card.bottom() - BUTTON_Y),
-                    vec2(RETRY_W, BUTTON_H),
-                );
-                if primary_button(
-                    ui,
-                    p,
-                    ButtonSpec {
-                        rect: btn,
-                        id: ui.scope_id().with("retry"),
-                        enabled: true,
-                        tooltip: "Reconectar",
-                    },
-                    "Tentar de novo",
-                )
-                .clicked()
-                {
-                    return ConnectAction::Retry;
-                }
-                let out = Rect::from_min_size(
-                    pos2(btn.right() + BUTTON_GAP, card.bottom() - BUTTON_Y),
-                    vec2(LOGOUT_W, BUTTON_H),
-                );
-                if secondary_button(
-                    ui,
-                    p,
-                    ButtonSpec {
-                        rect: out,
-                        id: ui.scope_id().with("error-logout"),
-                        enabled: true,
-                        tooltip: "Esquecer a sessão e entrar com outra conta",
-                    },
-                    "Sair",
-                )
-                .clicked()
-                {
-                    return ConnectAction::Logout;
-                }
-            }
-            Phase::Ready => {}
+        }
+    }
+
+    /// Sem sessão: o convite, ou o motivo de a anterior não valer mais, e o botão de entrar.
+    fn connect_logged_out(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+    ) -> ConnectAction {
+        let title = "Entre para acessar o acervo";
+        match &self.session.note {
+            Some(note) => card_note(p, card, title, &truncate(note, 52), DESTRUCTIVE()),
+            None => card_note(
+                p,
+                card,
+                title,
+                "O login abre no navegador do sistema via Discord.",
+                MUTED(),
+            ),
+        }
+        if primary_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: card_button(card, card.left() + CARD_PAD, LOGIN_W),
+                id: ui.scope_id().with("login"),
+                enabled: true,
+                tooltip: "Abrir login no navegador",
+            },
+            "Entrar com Discord",
+        )
+        .clicked()
+        {
+            return ConnectAction::Login;
         }
         ConnectAction::None
     }

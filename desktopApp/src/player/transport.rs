@@ -49,63 +49,18 @@ impl App {
         self.player_timeline(ui, p, view, action);
     }
 
-    /// Transporte à esquerda: play/pausa, próximo episódio, volume com o painel e os 10 segundos.
-    pub(crate) fn player_transport(
+    /// O ícone de volume, o controle que abre sobre ele e o balão com o valor.
+    fn player_volume(
         &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,
+        vol_r: Rect,
         view: &BarView,
         action: &mut PlayerAction,
     ) {
-        let bars = view.bars;
-        let player = view.frame.player;
         let video = view.frame.video;
         let now = view.frame.now;
         let snap = &view.frame.snapshot;
-        let live = player.lock().is_ok();
-        let box_at =
-            |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
-
-        let play_r = box_at(bars.row.left());
-        if player_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: play_r,
-                id: ui.scope_id().with("player-play"),
-                enabled: live,
-                tooltip: if snap.paused {
-                    "Reproduzir (espaço)"
-                } else {
-                    "Pausar (espaço)"
-                },
-            },
-            if snap.paused { Icon::Play } else { Icon::Pause },
-            20.0,
-        )
-        .clicked()
-        {
-            action.toggle_pause = true;
-        }
-        let next_r = box_at(bars.row.left() + CTRL_BOX);
-        let has_next = self.queue_pos + 1 < self.queue.len();
-        if player_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: next_r,
-                id: ui.scope_id().with("player-next"),
-                enabled: has_next,
-                tooltip: "Próximo episódio",
-            },
-            Icon::Next,
-            22.0,
-        )
-        .clicked()
-        {
-            action.queue_step = Some(1 as isize);
-        }
-        let vol_r = box_at(bars.row.left() + CTRL_BOX * 2.0);
         let vol_panel = volume_panel_rect(vol_r);
         // Aberto enquanto o mouse estiver no ícone **ou no próprio controle**: antes ele fechava
         // no meio do caminho, porque o ícone deixa de estar em hover quando o mouse sobe.
@@ -158,6 +113,69 @@ impl App {
             };
             volume_popup(p, balao);
         }
+    }
+
+    /// Transporte à esquerda: play/pausa, próximo episódio, volume com o painel e os 10 segundos.
+    pub(crate) fn player_transport(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        view: &BarView,
+        action: &mut PlayerAction,
+    ) {
+        let bars = view.bars;
+        let player = view.frame.player;
+        let snap = &view.frame.snapshot;
+        let live = player.lock().is_ok();
+        let box_at =
+            |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
+
+        let play_r = box_at(bars.row.left());
+        if player_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: play_r,
+                id: ui.scope_id().with("player-play"),
+                enabled: live,
+                tooltip: if snap.paused {
+                    "Reproduzir (espaço)"
+                } else {
+                    "Pausar (espaço)"
+                },
+            },
+            if snap.paused { Icon::Play } else { Icon::Pause },
+            20.0,
+        )
+        .clicked()
+        {
+            action.toggle_pause = true;
+        }
+        let next_r = box_at(bars.row.left() + CTRL_BOX);
+        let has_next = self.queue_pos + 1 < self.queue.len();
+        if player_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: next_r,
+                id: ui.scope_id().with("player-next"),
+                enabled: has_next,
+                tooltip: "Próximo episódio",
+            },
+            Icon::Next,
+            22.0,
+        )
+        .clicked()
+        {
+            action.queue_step = Some(1);
+        }
+        self.player_volume(
+            ui,
+            p,
+            box_at(bars.row.left() + CTRL_BOX * 2.0),
+            view,
+            action,
+        );
         for (slot, icon, label, delta) in [
             (3usize, Icon::Back10, "Voltar 10s", -10.0),
             (4, Icon::Fwd10, "Avançar 10s", 10.0),

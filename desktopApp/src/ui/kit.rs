@@ -6,7 +6,7 @@ use crate::ui::icons::Icon;
 use crate::ui::theme::{
     BORDER, BORDER_HALF, DESTRUCTIVE, FOREGROUND, MUTED, OVERLAY, PRIMARY, PRIMARY_HALF,
     PRIMARY_HOVER, PRIMARY_TEN, PRIMARY_THIRTY, RADIUS_CARD, RADIUS_CHECKBOX, RADIUS_CONTROL,
-    SECONDARY_HALF, SHADOW, SURFACE, SURFACE_ELEVATED, WHITE, font,
+    RADIUS_TABLE, SECONDARY_HALF, SHADOW, SURFACE, SURFACE_ELEVATED, WHITE, font,
 };
 use crate::ui::{icons, theme};
 use eframe::egui;
@@ -63,6 +63,27 @@ pub(crate) fn draw_panel(p: &egui::Painter, rect: Rect, radius: u8) {
             StrokeKind::Inside,
         );
     }
+}
+
+/// Fundo, sombra e contorno de um menu suspenso.
+pub(crate) fn draw_popup(p: &egui::Painter, panel: Rect) {
+    let radius = CornerRadius::same(RADIUS_TABLE);
+    p.rect_filled(panel.translate(vec2(0.0, 4.0)), radius, SHADOW());
+    p.rect_filled(panel, radius, SURFACE());
+    p.rect_stroke(
+        panel,
+        radius,
+        Stroke::new(1.0, BORDER()),
+        StrokeKind::Inside,
+    );
+}
+
+/// Clique fora do menu e do botão que o abriu, que é o que fecha um menu suspenso.
+pub(crate) fn clicked_outside(ui: &egui::Ui, panel: Rect, anchor: Rect) -> bool {
+    ui.input(|i| i.pointer.any_click())
+        && ui
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|pos| !panel.contains(pos) && !anchor.contains(pos))
 }
 
 pub(crate) fn draw_focus_ring(p: &egui::Painter, rect: Rect, radius: u8, has_focus: bool) {

@@ -2,16 +2,18 @@
 
 use crate::app::App;
 use crate::catalog;
+use crate::playlist::model::Playlist;
 use crate::ui::icons;
 use crate::ui::icons::Icon;
 use crate::ui::images::draw_cover;
-use crate::ui::kit::{ButtonSpec, secondary_button, text, truncate, truncate_w};
+use crate::ui::kit::{
+    ButtonSpec, clicked_outside, draw_popup, secondary_button, text, truncate, truncate_w,
+};
 use crate::ui::theme::{
-    BORDER, DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, RADIUS_TABLE, SECONDARY_HALF, SHADOW, SURFACE,
-    SURFACE_ELEVATED, font,
+    DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, SECONDARY_HALF, SURFACE_ELEVATED, font,
 };
 use eframe::egui;
-use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};
 /// Passo das linhas do seletor de capa e o recuo lateral dele.
 const COVER_ROW_H: f32 = 44.0;
 
@@ -19,6 +21,28 @@ const COVER_PAD: f32 = 8.0;
 
 /// Recuo lateral das linhas do seletor de playlists.
 const PICK_PAD: f32 = 6.0;
+
+/// Largura do seletor de capa.
+const COVER_PANEL_W: f32 = 300.0;
+
+/// Até quatro animes da playlist com capa no catálogo, na ordem em que aparecem nela.
+fn cover_options(pl: &Playlist, catalog: &[catalog::Entry]) -> Vec<catalog::Entry> {
+    let mut picks: Vec<catalog::Entry> = Vec::new();
+    for item in &pl.items {
+        let found = catalog
+            .iter()
+            .find(|e| !e.image.is_empty() && item.path.starts_with(&e.folder()));
+        if let Some(e) = found {
+            if !picks.iter().any(|q| q.id == e.id) {
+                picks.push(e.clone());
+            }
+            if picks.len() == 4 {
+                break;
+            }
+        }
+    }
+    picks
+}
 
 /// O que o seletor de capa pede.
 #[derive(Default)]
@@ -44,6 +68,37 @@ struct PickerAction {
     target: Option<u64>,
     /// A linha "Nova playlist": cria uma e adiciona nela.
     create_new: bool,
+}
+
+/// Uma linha do seletor de playlists. `accent` pinta ícone e texto; sem ele, as cores de sempre.
+fn pick_row(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    row: Rect,
+    id: egui::Id,
+    icon: Icon,
+    label: &str,
+    accent: Option<Color32>,
+) -> bool {
+    let resp = ui.interact(row, id, Sense::click());
+    if resp.hovered() {
+        p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
+    }
+    icons::draw(
+        p,
+        Rect::from_center_size(pos2(row.left() + 16.0, row.center().y), vec2(13.0, 13.0)),
+        icon,
+        accent.unwrap_or(MUTED()),
+        2.0,
+    );
+    text(
+        p,
+        pos2(row.left() + 32.0, row.center().y - 8.0),
+        label,
+        font(13.0, 500),
+        accent.unwrap_or(FOREGROUND()),
+    );
+    resp.clicked()
 }
 
 impl App {
@@ -89,26 +144,11 @@ impl App {
             return action;
         };
 
-        let mut picks: Vec<catalog::Entry> = Vec::new();
-        if let Some(cat) = &self.catalog.anime.entries {
-            for item in &pl.items {
-                if let Some(e) = cat
-                    .iter()
-                    .find(|e| !e.image.is_empty() && item.path.starts_with(&e.folder()))
-                {
-                    if !picks.iter().any(|q| q.id == e.id) {
-                        picks.push(e.clone());
-                    }
-                    if picks.len() == 4 {
-                        break;
-                    }
-                }
-            }
-        }
+        let picks = cover_options(pl, self.catalog.anime.entries.as_deref().unwrap_or(&[]));
         action.covers.extend(picks.iter().cloned());
 
         let custom = pl.cover.is_some();
-        let w = 300.0;
+        let w = COVER_PANEL_W;
         let h = 30.0
             + picks.len() as f32 * COVER_ROW_H
             + 8.0
@@ -119,28 +159,12 @@ impl App {
         let x = (anchor.right() + 12.0).min(max_x - w).max(anchor.left());
         let panel = Rect::from_min_size(pos2(x, anchor.top()), vec2(w, h));
 
-        let pointer = ui.input(|i| i.pointer.interact_pos());
-        if ui.input(|i| i.pointer.any_click())
-            && pointer
-                .map(|q| !panel.contains(q) && !anchor.contains(q))
-                .unwrap_or(false)
-        {
+        if clicked_outside(ui, panel, anchor) {
             action.close = true;
             return action;
         }
 
-        p.rect_filled(
-            panel.translate(vec2(0.0, 4.0)),
-            CornerRadius::same(RADIUS_TABLE),
-            SHADOW(),
-        );
-        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(
-            panel,
-            CornerRadius::same(RADIUS_TABLE),
-            Stroke::new(1.0, BORDER()),
-            StrokeKind::Inside,
-        );
+        draw_popup(p, panel);
         text(
             p,
             pos2(panel.left() + 12.0, panel.top() + 10.0),
@@ -156,33 +180,9 @@ impl App {
                 pos2(panel.left() + COVER_PAD, y),
                 vec2(w - COVER_PAD * 2.0, 40.0),
             );
-            let resp = ui.interact(
-                row,
-                ui.scope_id().with(("pl-cover-pick", e.id)),
-                Sense::click(),
-            );
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
-            }
-            let thumb =
-                Rect::from_min_size(pos2(row.left() + 4.0, row.top() + 4.0), vec2(28.0, 32.0));
-            match self.catalog.covers.get(e.id) {
-                Some(tex) => draw_cover(p, tex, thumb),
-                None => {
-                    p.rect_filled(thumb, CornerRadius::same(4), SURFACE_ELEVATED());
-                }
-            }
             let spec = format!("anime:{}", e.id);
             let selected = pl.cover.as_deref() == Some(spec.as_str());
-            let label = truncate_w(p, &e.title, font(12.0, 500), w - 92.0);
-            text(
-                p,
-                pos2(thumb.right() + 8.0, row.center().y - 8.0),
-                &label,
-                font(12.0, 500),
-                if selected { PRIMARY() } else { FOREGROUND() },
-            );
-            if resp.clicked() {
+            if self.cover_option(ui, p, row, e, selected) {
                 set = Some(Some(spec));
             }
             y += COVER_ROW_H;
@@ -249,6 +249,41 @@ impl App {
         action
     }
 
+    /// Uma linha do seletor de capa: miniatura e título. Devolve o clique.
+    fn cover_option(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        row: Rect,
+        e: &catalog::Entry,
+        selected: bool,
+    ) -> bool {
+        let resp = ui.interact(
+            row,
+            ui.scope_id().with(("pl-cover-pick", e.id)),
+            Sense::click(),
+        );
+        if resp.hovered() {
+            p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
+        }
+        let thumb = Rect::from_min_size(pos2(row.left() + 4.0, row.top() + 4.0), vec2(28.0, 32.0));
+        match self.catalog.covers.get(e.id) {
+            Some(tex) => draw_cover(p, tex, thumb),
+            None => {
+                p.rect_filled(thumb, CornerRadius::same(4), SURFACE_ELEVATED());
+            }
+        }
+        let label = truncate_w(p, &e.title, font(12.0, 500), COVER_PANEL_W - 92.0);
+        text(
+            p,
+            pos2(thumb.right() + 8.0, row.center().y - 8.0),
+            &label,
+            font(12.0, 500),
+            if selected { PRIMARY() } else { FOREGROUND() },
+        );
+        resp.clicked()
+    }
+
     pub(crate) fn playlist_picker_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter) {
         let action = self.picker_draw(ui, p);
         self.apply_playlist_picker(action);
@@ -295,29 +330,13 @@ impl App {
         let x = (anchor.right() - w).max(12.0);
         let panel = Rect::from_min_size(pos2(x, anchor.top() - 6.0 - h), vec2(w, h));
 
-        let pointer = ui.input(|i| i.pointer.interact_pos());
-        if ui.input(|i| i.pointer.any_click())
-            && pointer
-                .map(|pos| !panel.contains(pos) && !anchor.contains(pos))
-                .unwrap_or(false)
-        {
+        if clicked_outside(ui, panel, anchor) {
             action.close = true;
             action.drop_pending = true;
             return action;
         }
 
-        p.rect_filled(
-            panel.translate(vec2(0.0, 4.0)),
-            CornerRadius::same(RADIUS_TABLE),
-            SHADOW(),
-        );
-        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(
-            panel,
-            CornerRadius::same(RADIUS_TABLE),
-            Stroke::new(1.0, BORDER()),
-            StrokeKind::Inside,
-        );
+        draw_popup(p, panel);
 
         let mut chosen = None;
         for (i, pl) in self.playlists.store.playlists.iter().take(6).enumerate() {
@@ -328,25 +347,9 @@ impl App {
                 ),
                 vec2(w - PICK_PAD * 2.0, row_h),
             );
-            let resp = ui.interact(row, ui.scope_id().with(("pl-pick", i)), Sense::click());
-            if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
-            }
-            icons::draw(
-                p,
-                Rect::from_center_size(pos2(row.left() + 16.0, row.center().y), vec2(13.0, 13.0)),
-                Icon::List,
-                MUTED(),
-                2.0,
-            );
-            text(
-                p,
-                pos2(row.left() + 32.0, row.center().y - 8.0),
-                &truncate(&pl.name, 28),
-                font(13.0, 500),
-                FOREGROUND(),
-            );
-            if resp.clicked() {
+            let id = ui.scope_id().with(("pl-pick", i));
+            let clicked = pick_row(ui, p, row, id, Icon::List, &truncate(&pl.name, 28), None);
+            if clicked {
                 chosen = Some(pl.id);
             }
         }
@@ -358,31 +361,20 @@ impl App {
             ),
             vec2(w - PICK_PAD * 2.0, row_h),
         );
-        let new_resp = ui.interact(new_row, ui.scope_id().with("pl-pick-new"), Sense::click());
-        if new_resp.hovered() {
-            p.rect_filled(new_row, CornerRadius::same(6), SECONDARY_HALF());
-        }
-        icons::draw(
+        let id = ui.scope_id().with("pl-pick-new");
+        let create = pick_row(
+            ui,
             p,
-            Rect::from_center_size(
-                pos2(new_row.left() + 16.0, new_row.center().y),
-                vec2(13.0, 13.0),
-            ),
+            new_row,
+            id,
             Icon::Plus,
-            PRIMARY(),
-            2.0,
-        );
-        text(
-            p,
-            pos2(new_row.left() + 32.0, new_row.center().y - 8.0),
             "Nova playlist",
-            font(13.0, 500),
-            PRIMARY(),
+            Some(PRIMARY()),
         );
 
-        if chosen.is_some() || new_resp.clicked() {
+        if chosen.is_some() || create {
             action.target = chosen;
-            action.create_new = new_resp.clicked();
+            action.create_new = create;
         }
         action
     }

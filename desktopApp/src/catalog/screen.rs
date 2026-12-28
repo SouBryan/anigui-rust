@@ -4,45 +4,65 @@ use crate::app::App;
 use crate::catalog;
 use crate::catalog::entry;
 use crate::catalog::manga::filter_mangas;
+use crate::catalog::state::CatalogLoad;
 use crate::ui::kit::{ButtonSpec, centered, secondary_button, text, text_width_p, truncate};
 use crate::ui::theme::{FOREGROUND, PRIMARY, SECONDARY_HALF, WHITE, font};
 use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, pos2, vec2};
+/// Textos do aviso de carga de um catálogo.
+struct NoticeText {
+    loading: &'static str,
+    unavailable: &'static str,
+    retry_id: &'static str,
+    retry_tooltip: &'static str,
+}
+
+/// O progresso ou o erro de um catálogo que ainda não chegou. `None` quando não há aviso a mostrar;
+/// `Some(true)` quando pediram para tentar de novo.
+fn load_notice(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    load: &CatalogLoad,
+    words: NoticeText,
+) -> Option<bool> {
+    let center = rect.center();
+    if let Some((done, total)) = load.progress {
+        let msg = format!("{} {done}/{total}", words.loading);
+        centered(p, center.x, center.y - 10.0, &msg);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+        return Some(false);
+    }
+    let err = load.error.as_ref()?;
+    let msg = format!("{}: {}", words.unavailable, truncate(err, 60));
+    centered(p, center.x, center.y - 30.0, &msg);
+    let spec = ButtonSpec {
+        rect: Rect::from_center_size(pos2(center.x, center.y + 16.0), vec2(150.0, 36.0)),
+        id: ui.scope_id().with(words.retry_id),
+        enabled: true,
+        tooltip: words.retry_tooltip,
+    };
+    Some(secondary_button(ui, p, spec, "Tentar de novo").clicked())
+}
+
 impl App {
     pub(crate) fn catalog_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        if let Some((done, total)) = self.catalog.anime.progress {
+        let shown = load_notice(
+            ui,
+            p,
+            rect,
+            &self.catalog.anime,
+            NoticeText {
+                loading: "Carregando catálogo…",
+                unavailable: "Catálogo indisponível",
+                retry_id: "catalog-retry",
+                retry_tooltip: "Recarregar catálogo",
+            },
+        );
+        if let Some(retry) = shown {
             self.explorer.content_h = 0.0;
-            centered(
-                p,
-                rect.center().x,
-                rect.center().y - 10.0,
-                &format!("Carregando catálogo… {done}/{total}"),
-            );
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(250));
-            return;
-        }
-        if let Some(err) = &self.catalog.anime.error {
-            self.explorer.content_h = 0.0;
-            let msg = format!("Catálogo indisponível: {}", truncate(err, 60));
-            centered(p, rect.center().x, rect.center().y - 30.0, &msg);
-            let btn = Rect::from_center_size(
-                pos2(rect.center().x, rect.center().y + 16.0),
-                vec2(150.0, 36.0),
-            );
-            if secondary_button(
-                ui,
-                p,
-                ButtonSpec {
-                    rect: btn,
-                    id: ui.scope_id().with("catalog-retry"),
-                    enabled: true,
-                    tooltip: "Recarregar catálogo",
-                },
-                "Tentar de novo",
-            )
-            .clicked()
-            {
+            if retry {
                 self.catalog.anime.error = None;
                 self.catalog.load_catalog(ui.ctx());
             }
@@ -128,39 +148,21 @@ impl App {
     /// Catálogo de mangá: mesma grade do catálogo de anime, lendo a API própria. A contagem na
     /// tarja é de volumes, não de episódios.
     pub(crate) fn mangas_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        if let Some((done, total)) = self.catalog.mangas.progress {
+        let shown = load_notice(
+            ui,
+            p,
+            rect,
+            &self.catalog.mangas,
+            NoticeText {
+                loading: "Carregando mangás…",
+                unavailable: "Catálogo de mangá indisponível",
+                retry_id: "mangas-retry",
+                retry_tooltip: "Recarregar catálogo de mangá",
+            },
+        );
+        if let Some(retry) = shown {
             self.explorer.content_h = 0.0;
-            centered(
-                p,
-                rect.center().x,
-                rect.center().y - 10.0,
-                &format!("Carregando mangás… {done}/{total}"),
-            );
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(250));
-            return;
-        }
-        if let Some(err) = &self.catalog.mangas.error {
-            self.explorer.content_h = 0.0;
-            let msg = format!("Catálogo de mangá indisponível: {}", truncate(err, 60));
-            centered(p, rect.center().x, rect.center().y - 30.0, &msg);
-            let btn = Rect::from_center_size(
-                pos2(rect.center().x, rect.center().y + 16.0),
-                vec2(150.0, 36.0),
-            );
-            if secondary_button(
-                ui,
-                p,
-                ButtonSpec {
-                    rect: btn,
-                    id: ui.scope_id().with("mangas-retry"),
-                    enabled: true,
-                    tooltip: "Recarregar catálogo de mangá",
-                },
-                "Tentar de novo",
-            )
-            .clicked()
-            {
+            if retry {
                 self.catalog.mangas.error = None;
                 self.catalog.load_mangas(ui.ctx());
             }

@@ -6,10 +6,12 @@ use crate::session::profile::display_name;
 use crate::settings::state::Modal;
 use crate::ui::icons;
 use crate::ui::icons::Icon;
-use crate::ui::kit::{draw_focus_ring, text, text_width_p, truncate_w};
+use crate::ui::kit::{
+    clicked_outside, draw_focus_ring, draw_popup, text, text_width_p, truncate_w,
+};
 use crate::ui::theme::{
-    BORDER, BORDER_HALF, DESTRUCTIVE, FOREGROUND, PRIMARY, RADIUS_TABLE, SECONDARY_HALF, SHADOW,
-    SURFACE, SURFACE_ELEVATED, WHITE, font,
+    BORDER, BORDER_HALF, DESTRUCTIVE, FOREGROUND, PRIMARY, SECONDARY_HALF, SURFACE_ELEVATED, WHITE,
+    font,
 };
 use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -142,28 +144,11 @@ impl App {
         let x = (anchor.right() - w).max(12.0);
         let panel = Rect::from_min_size(pos2(x, anchor.bottom() + 6.0), vec2(w, h));
 
-        let pointer = ui.input(|i| i.pointer.interact_pos());
-        let clicked_any = ui.input(|i| i.pointer.any_click());
-        if clicked_any
-            && pointer
-                .map(|pos| !panel.contains(pos) && !anchor.contains(pos))
-                .unwrap_or(false)
-        {
+        if clicked_outside(ui, panel, anchor) {
             return ProfileAction::Close;
         }
 
-        p.rect_filled(
-            panel.translate(vec2(0.0, 4.0)),
-            CornerRadius::same(RADIUS_TABLE),
-            SHADOW(),
-        );
-        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(
-            panel,
-            CornerRadius::same(RADIUS_TABLE),
-            Stroke::new(1.0, BORDER()),
-            StrokeKind::Inside,
-        );
+        draw_popup(p, panel);
 
         let mut action = None;
         for (i, (icon, label, danger)) in items.iter().enumerate() {

@@ -172,42 +172,9 @@ impl Player {
     }
 
     pub fn render(&mut self, gl: &glow::Context, info: egui::PaintCallbackInfo) {
-        if self.render_ctx.is_null() {
-            let mut init = OpenglInit {
-                get_proc_address: Some(proc_address),
-                get_proc_address_ctx: gl as *const glow::Context as *mut c_void,
-            };
-            let mut params = [
-                RenderParam {
-                    kind: PARAM_API_TYPE,
-                    data: b"opengl\0".as_ptr() as *mut c_void,
-                },
-                RenderParam {
-                    kind: PARAM_OPENGL_INIT,
-                    data: (&mut init as *mut OpenglInit) as *mut c_void,
-                },
-                RenderParam {
-                    kind: 0,
-                    data: std::ptr::null_mut(),
-                },
-            ];
-            let mut rc: RenderCtx = std::ptr::null_mut();
-            let code =
-                unsafe { (self.api.render_create)(&mut rc, self.handle, params.as_mut_ptr()) };
-            if code != 0 || rc.is_null() {
-                self.error = Some(format!("render_context_create falhou ({code})"));
-                return;
-            }
-            self.render_ctx = rc;
-            unsafe {
-                (self.api.render_set_update)(
-                    rc,
-                    Some(update_repaint),
-                    (&*self.repaint as *const RepaintSignal) as *mut c_void,
-                );
-            }
+        if self.render_ctx.is_null() && !self.start_render(gl) {
+            return;
         }
-
         if !self.started {
             self.started = true;
             self.command(&["loadfile", &self.url, "replace"]);
@@ -215,8 +182,59 @@ impl Player {
         }
 
         let px = info.viewport_in_pixels();
-        let (w, h) = (px.width_px.max(1), px.height_px.max(1));
+        let size = (px.width_px.max(1), px.height_px.max(1));
+        let Some(target_recreated) = self.prepare_surface(gl, size) else {
+            return;
+        };
+        let (Some(target), Some(quad)) = (&self.target, &self.quad) else {
+            return;
+        };
+        if take_frame_dirty(&self.repaint.dirty, target_recreated) {
+            unsafe { self.draw_frame(gl, target) };
+        }
+        unsafe { blit(gl, &info, target, quad) };
+    }
 
+    /// Liga o render do mpv ao OpenGL da janela, uma vez só. `false` = falhou, com o motivo em `error`.
+    fn start_render(&mut self, gl: &glow::Context) -> bool {
+        let mut init = OpenglInit {
+            get_proc_address: Some(proc_address),
+            get_proc_address_ctx: gl as *const glow::Context as *mut c_void,
+        };
+        let mut params = [
+            RenderParam {
+                kind: PARAM_API_TYPE,
+                data: b"opengl\0".as_ptr() as *mut c_void,
+            },
+            RenderParam {
+                kind: PARAM_OPENGL_INIT,
+                data: (&mut init as *mut OpenglInit) as *mut c_void,
+            },
+            RenderParam {
+                kind: 0,
+                data: std::ptr::null_mut(),
+            },
+        ];
+        let mut rc: RenderCtx = std::ptr::null_mut();
+        let code = unsafe { (self.api.render_create)(&mut rc, self.handle, params.as_mut_ptr()) };
+        if code != 0 || rc.is_null() {
+            self.error = Some(format!("render_context_create falhou ({code})"));
+            return false;
+        }
+        self.render_ctx = rc;
+        unsafe {
+            (self.api.render_set_update)(
+                rc,
+                Some(update_repaint),
+                (&*self.repaint as *const RepaintSignal) as *mut c_void,
+            );
+        }
+        true
+    }
+
+    /// Garante a textura do vídeo no tamanho `(w, h)` e o quad que a desenha. Devolve se a textura é
+    /// nova, ou `None` quando a placa recusou, com o motivo em `error`.
+    fn prepare_surface(&mut self, gl: &glow::Context, (w, h): (i32, i32)) -> Option<bool> {
         let mut target_recreated = false;
         if self.target.as_ref().map(|t| (t.w, t.h)) != Some((w, h)) {
             if let Some(old) = self.target.take() {
@@ -232,7 +250,7 @@ impl Player {
                 }
                 None => {
                     self.error = Some("falha ao criar FBO do player".to_owned());
-                    return;
+                    return None;
                 }
             }
         }
@@ -242,82 +260,55 @@ impl Player {
                 Some(q) => self.quad = Some(q),
                 None => {
                     self.error = Some("falha ao criar shader do player".to_owned());
-                    return;
+                    return None;
                 }
             }
         }
+        Some(target_recreated)
+    }
 
-        let target = self.target.as_ref().unwrap();
-        let quad = self.quad.as_ref().unwrap();
-        let should_render = take_frame_dirty(&self.repaint.dirty, target_recreated);
-
+    /// Pede ao mpv o quadro atual dentro da textura.
+    ///
+    /// # Safety
+    /// `gl` tem que ser o contexto corrente e `render_ctx` já ter sido criado nele.
+    unsafe fn draw_frame(&self, gl: &glow::Context, target: &Target) {
+        let (w, h) = (target.w, target.h);
         unsafe {
-            if should_render {
-                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target.fbo));
-                gl.viewport(0, 0, w, h);
-                gl.disable(glow::SCISSOR_TEST);
-                gl.disable(glow::BLEND);
-                gl.color_mask(true, true, true, true);
-                gl.clear_color(0.0, 0.0, 0.0, 1.0);
-                gl.clear(glow::COLOR_BUFFER_BIT);
-
-                let mut fbo = OpenglFbo {
-                    fbo: target.fbo.0.get() as c_int,
-                    w,
-                    h,
-                    internal_format: glow::RGBA8 as c_int,
-                };
-                let flip: c_int = 0;
-                let block: c_int = 0;
-                let mut params = [
-                    RenderParam {
-                        kind: PARAM_OPENGL_FBO,
-                        data: (&mut fbo as *mut OpenglFbo) as *mut c_void,
-                    },
-                    RenderParam {
-                        kind: PARAM_FLIP_Y,
-                        data: (&flip as *const c_int) as *mut c_void,
-                    },
-                    RenderParam {
-                        kind: PARAM_BLOCK_FOR_TARGET,
-                        data: (&block as *const c_int) as *mut c_void,
-                    },
-                    RenderParam {
-                        kind: 0,
-                        data: std::ptr::null_mut(),
-                    },
-                ];
-                (self.api.render)(self.render_ctx, params.as_mut_ptr());
-            }
-
-            let clip = info.clip_rect_in_pixels();
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            gl.viewport(px.left_px, px.from_bottom_px, px.width_px, px.height_px);
-            gl.enable(glow::SCISSOR_TEST);
-            gl.scissor(
-                clip.left_px,
-                clip.from_bottom_px,
-                clip.width_px,
-                clip.height_px,
-            );
-            gl.disable(glow::DEPTH_TEST);
-            gl.disable(glow::STENCIL_TEST);
-            gl.disable(glow::CULL_FACE);
-            gl.color_mask(true, true, true, true);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target.fbo));
+            gl.viewport(0, 0, w, h);
+            gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::BLEND);
+            gl.color_mask(true, true, true, true);
+            gl.clear_color(0.0, 0.0, 0.0, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT);
 
-            gl.use_program(Some(quad.program));
-            gl.bind_vertex_array(Some(quad.vao));
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(target.tex));
-            if let Some(loc) = quad.tex_uniform {
-                gl.uniform_1_i32(Some(&loc), 0);
-            }
-            gl.draw_arrays(glow::TRIANGLE_FAN, 0, 4);
-            gl.bind_vertex_array(None);
-            gl.use_program(None);
-            gl.bind_texture(glow::TEXTURE_2D, None);
-            gl.enable(glow::BLEND);
+            let mut fbo = OpenglFbo {
+                fbo: target.fbo.0.get() as c_int,
+                w,
+                h,
+                internal_format: glow::RGBA8 as c_int,
+            };
+            let flip: c_int = 0;
+            let block: c_int = 0;
+            let mut params = [
+                RenderParam {
+                    kind: PARAM_OPENGL_FBO,
+                    data: (&mut fbo as *mut OpenglFbo) as *mut c_void,
+                },
+                RenderParam {
+                    kind: PARAM_FLIP_Y,
+                    data: (&flip as *const c_int) as *mut c_void,
+                },
+                RenderParam {
+                    kind: PARAM_BLOCK_FOR_TARGET,
+                    data: (&block as *const c_int) as *mut c_void,
+                },
+                RenderParam {
+                    kind: 0,
+                    data: std::ptr::null_mut(),
+                },
+            ];
+            (self.api.render)(self.render_ctx, params.as_mut_ptr());
         }
     }
 
@@ -534,6 +525,44 @@ impl Player {
     pub fn stop(&self) {
         self.command(&["stop"]);
         self.mark_dirty();
+    }
+}
+
+/// Desenha a textura do vídeo na área do player.
+///
+/// # Safety
+/// `gl` tem que ser o contexto corrente, o mesmo que criou `target` e `quad`.
+unsafe fn blit(gl: &glow::Context, info: &egui::PaintCallbackInfo, target: &Target, quad: &Quad) {
+    let px = info.viewport_in_pixels();
+    unsafe {
+        let clip = info.clip_rect_in_pixels();
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        gl.viewport(px.left_px, px.from_bottom_px, px.width_px, px.height_px);
+        gl.enable(glow::SCISSOR_TEST);
+        gl.scissor(
+            clip.left_px,
+            clip.from_bottom_px,
+            clip.width_px,
+            clip.height_px,
+        );
+        gl.disable(glow::DEPTH_TEST);
+        gl.disable(glow::STENCIL_TEST);
+        gl.disable(glow::CULL_FACE);
+        gl.color_mask(true, true, true, true);
+        gl.disable(glow::BLEND);
+
+        gl.use_program(Some(quad.program));
+        gl.bind_vertex_array(Some(quad.vao));
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(target.tex));
+        if let Some(loc) = quad.tex_uniform {
+            gl.uniform_1_i32(Some(&loc), 0);
+        }
+        gl.draw_arrays(glow::TRIANGLE_FAN, 0, 4);
+        gl.bind_vertex_array(None);
+        gl.use_program(None);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        gl.enable(glow::BLEND);
     }
 }
 

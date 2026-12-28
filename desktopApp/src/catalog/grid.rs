@@ -95,6 +95,50 @@ enum CatalogAction {
     Back,
 }
 
+/// Resultado da busca na nuvem: a etiqueta do tipo, o nome e o caminho.
+/// A etiqueta sai em `p`, sem o recorte da lista que `cp` tem.
+fn search_row(
+    p: &egui::Painter,
+    cp: &egui::Painter,
+    row: Rect,
+    kind: &str,
+    name: &str,
+    path: &str,
+    matched: bool,
+) {
+    let kw = text_width_p(cp, kind, font(10.0, 700));
+    let badge = Rect::from_min_size(
+        pos2(
+            row.left() + SEARCH_ROW_PAD,
+            row.center().y - SEARCH_BADGE_H / 2.0,
+        ),
+        vec2(kw + SEARCH_BADGE_PAD * 2.0, SEARCH_BADGE_H),
+    );
+    p.rect_filled(badge, CornerRadius::same(5), SURFACE_ELEVATED());
+    text(
+        cp,
+        pos2(badge.left() + SEARCH_BADGE_PAD, badge.center().y - 7.0),
+        kind,
+        font(10.0, 700),
+        if matched { PRIMARY() } else { MUTED() },
+    );
+    let text_x = badge.right() + SEARCH_TEXT_GAP;
+    text(
+        cp,
+        pos2(text_x, row.top() + 4.0),
+        name,
+        font(14.0, 600),
+        if matched { FOREGROUND() } else { MUTED() },
+    );
+    text(
+        cp,
+        pos2(text_x, row.top() + 22.0),
+        path,
+        font(11.0, 400),
+        MUTED(),
+    );
+}
+
 impl App {
     /// Grade de capas do catálogo e das telas de mangá.
     pub(crate) fn catalog_grid(
@@ -235,37 +279,7 @@ impl App {
             if resp.hovered() {
                 p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
             }
-            let kw = text_width_p(cp, kind, font(10.0, 700));
-            let badge = Rect::from_min_size(
-                pos2(
-                    row.left() + SEARCH_ROW_PAD,
-                    row.center().y - SEARCH_BADGE_H / 2.0,
-                ),
-                vec2(kw + SEARCH_BADGE_PAD * 2.0, SEARCH_BADGE_H),
-            );
-            p.rect_filled(badge, CornerRadius::same(5), SURFACE_ELEVATED());
-            text(
-                cp,
-                pos2(badge.left() + SEARCH_BADGE_PAD, badge.center().y - 7.0),
-                kind,
-                font(10.0, 700),
-                if *matched { PRIMARY() } else { MUTED() },
-            );
-            let text_x = badge.right() + SEARCH_TEXT_GAP;
-            text(
-                cp,
-                pos2(text_x, row.top() + 4.0),
-                name,
-                font(14.0, 600),
-                if *matched { FOREGROUND() } else { MUTED() },
-            );
-            text(
-                cp,
-                pos2(text_x, row.top() + 22.0),
-                path,
-                font(11.0, 400),
-                MUTED(),
-            );
+            search_row(p, cp, row, kind, name, path, *matched);
             if resp.clicked() {
                 navigate = Some(path.clone());
             }
@@ -300,7 +314,6 @@ impl App {
             card_h,
             content_h,
         } = grid_metrics(clip.width(), entries.len());
-        let cover_h = card_w * CARD_COVER_RATIO;
 
         self.explorer.content_h = content_h;
         let max_scroll = (content_h - clip.height()).max(0.0);
@@ -330,94 +343,7 @@ impl App {
                 ui.scope_id().with(("catalog-card", entry.id, i)),
                 Sense::click(),
             );
-            let hovered = resp.hovered();
-            cp.rect_filled(
-                card,
-                CornerRadius::same(RADIUS_CARD),
-                if hovered { SECONDARY_HALF() } else { SURFACE() },
-            );
-            cp.rect_stroke(
-                card,
-                CornerRadius::same(RADIUS_CARD),
-                Stroke::new(
-                    1.0,
-                    if hovered {
-                        PRIMARY_THIRTY()
-                    } else {
-                        BORDER_HALF()
-                    },
-                ),
-                StrokeKind::Inside,
-            );
-            let cover = Rect::from_min_size(card.min, vec2(card_w, cover_h));
-            match self.catalog.covers.get(entry.id) {
-                Some(tex) => draw_cover(cp, tex, cover),
-                None => {
-                    cp.rect_filled(
-                        cover,
-                        CornerRadius {
-                            nw: RADIUS_CARD,
-                            ne: RADIUS_CARD,
-                            sw: 0,
-                            se: 0,
-                        },
-                        SURFACE_ELEVATED(),
-                    );
-                    icons::draw(
-                        cp,
-                        Rect::from_center_size(cover.center(), vec2(CARD_ICON, CARD_ICON)),
-                        Icon::Folder,
-                        MUTED(),
-                        2.0,
-                    );
-                }
-            }
-            let inner_w = card_w - CARD_PAD * 2.0;
-            let max_chars = (inner_w / CARD_CHAR_W).max(8.0) as usize;
-            text(
-                cp,
-                pos2(card.left() + CARD_PAD, card.top() + cover_h + CARD_TITLE_Y),
-                &truncate(&entry.title, max_chars),
-                font(13.0, 600),
-                FOREGROUND(),
-            );
-            let mut meta = Vec::new();
-            if let Some(year) = entry.year {
-                meta.push(year.to_string());
-            }
-            if let Some(eps) = entry.episodes {
-                meta.push(format!("{eps} {unit}"));
-            }
-            let meta = meta.join(" • ");
-            text(
-                cp,
-                pos2(card.left() + CARD_PAD, card.top() + cover_h + CARD_META_Y),
-                &truncate(&meta, max_chars + 4),
-                font(11.0, 400),
-                MUTED(),
-            );
-            if let Some(score) = entry.score {
-                let score = format!("{score:.2}");
-                let sw = text_width_p(cp, &score, font(11.0, 500));
-                let sx = card.right() - CARD_PAD - sw;
-                icons::draw(
-                    cp,
-                    Rect::from_min_size(
-                        pos2(sx - CARD_STAR_GAP, card.top() + cover_h + CARD_STAR_Y),
-                        vec2(CARD_STAR, CARD_STAR),
-                    ),
-                    Icon::Star,
-                    WARNING(),
-                    1.6,
-                );
-                text(
-                    cp,
-                    pos2(sx, card.top() + cover_h + CARD_META_Y),
-                    &score,
-                    font(11.0, 500),
-                    MUTED(),
-                );
-            }
+            self.catalog_card(cp, card, entry, unit, resp.hovered());
             if resp.clicked() {
                 navigate = Some(entry.folder());
             }
@@ -425,6 +351,106 @@ impl App {
         match navigate {
             Some(target) => CatalogAction::Open(target),
             None => CatalogAction::None,
+        }
+    }
+
+    /// Cartão da grade: capa, título, ano e contagem, nota.
+    fn catalog_card(
+        &self,
+        cp: &egui::Painter,
+        card: Rect,
+        entry: &catalog::Entry,
+        unit: &str,
+        hovered: bool,
+    ) {
+        let card_w = card.width();
+        let cover_h = card_w * CARD_COVER_RATIO;
+        cp.rect_filled(
+            card,
+            CornerRadius::same(RADIUS_CARD),
+            if hovered { SECONDARY_HALF() } else { SURFACE() },
+        );
+        cp.rect_stroke(
+            card,
+            CornerRadius::same(RADIUS_CARD),
+            Stroke::new(
+                1.0,
+                if hovered {
+                    PRIMARY_THIRTY()
+                } else {
+                    BORDER_HALF()
+                },
+            ),
+            StrokeKind::Inside,
+        );
+        let cover = Rect::from_min_size(card.min, vec2(card_w, cover_h));
+        match self.catalog.covers.get(entry.id) {
+            Some(tex) => draw_cover(cp, tex, cover),
+            None => {
+                cp.rect_filled(
+                    cover,
+                    CornerRadius {
+                        nw: RADIUS_CARD,
+                        ne: RADIUS_CARD,
+                        sw: 0,
+                        se: 0,
+                    },
+                    SURFACE_ELEVATED(),
+                );
+                icons::draw(
+                    cp,
+                    Rect::from_center_size(cover.center(), vec2(CARD_ICON, CARD_ICON)),
+                    Icon::Folder,
+                    MUTED(),
+                    2.0,
+                );
+            }
+        }
+        let inner_w = card_w - CARD_PAD * 2.0;
+        let max_chars = (inner_w / CARD_CHAR_W).max(8.0) as usize;
+        text(
+            cp,
+            pos2(card.left() + CARD_PAD, card.top() + cover_h + CARD_TITLE_Y),
+            &truncate(&entry.title, max_chars),
+            font(13.0, 600),
+            FOREGROUND(),
+        );
+        let mut meta = Vec::new();
+        if let Some(year) = entry.year {
+            meta.push(year.to_string());
+        }
+        if let Some(eps) = entry.episodes {
+            meta.push(format!("{eps} {unit}"));
+        }
+        let meta = meta.join(" • ");
+        text(
+            cp,
+            pos2(card.left() + CARD_PAD, card.top() + cover_h + CARD_META_Y),
+            &truncate(&meta, max_chars + 4),
+            font(11.0, 400),
+            MUTED(),
+        );
+        if let Some(score) = entry.score {
+            let score = format!("{score:.2}");
+            let sw = text_width_p(cp, &score, font(11.0, 500));
+            let sx = card.right() - CARD_PAD - sw;
+            icons::draw(
+                cp,
+                Rect::from_min_size(
+                    pos2(sx - CARD_STAR_GAP, card.top() + cover_h + CARD_STAR_Y),
+                    vec2(CARD_STAR, CARD_STAR),
+                ),
+                Icon::Star,
+                WARNING(),
+                1.6,
+            );
+            text(
+                cp,
+                pos2(sx, card.top() + cover_h + CARD_META_Y),
+                &score,
+                font(11.0, 500),
+                MUTED(),
+            );
         }
     }
 

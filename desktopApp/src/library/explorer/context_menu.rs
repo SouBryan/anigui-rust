@@ -3,12 +3,10 @@
 use crate::app::App;
 use crate::ui::icons;
 use crate::ui::icons::Icon;
-use crate::ui::kit::text;
-use crate::ui::theme::{
-    BORDER, FOREGROUND, MUTED, RADIUS_TABLE, SECONDARY_HALF, SHADOW, SURFACE, font,
-};
+use crate::ui::kit::{draw_popup, text};
+use crate::ui::theme::{FOREGROUND, MUTED, SECONDARY_HALF, font};
 use eframe::egui;
-use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{CornerRadius, Rect, Sense, pos2, vec2};
 
 /// O que o menu de botão direito pede: fechar sem escolha ou a linha escolhida, com o alvo que já
 /// estava aberto quando ele apareceu.
@@ -76,18 +74,7 @@ impl App {
         {
             return CtxAction::Close;
         }
-        p.rect_filled(
-            panel.translate(vec2(0.0, 4.0)),
-            CornerRadius::same(RADIUS_TABLE),
-            SHADOW(),
-        );
-        p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(
-            panel,
-            CornerRadius::same(RADIUS_TABLE),
-            Stroke::new(1.0, BORDER()),
-            StrokeKind::Inside,
-        );
+        draw_popup(p, panel);
         let mut pick = None;
         for (i, (label, icon)) in rows.iter().enumerate() {
             let row = Rect::from_min_size(
