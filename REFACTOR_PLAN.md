@@ -1,6 +1,6 @@
 # Refactor plan: `desktopApp/src`
 
-Status: **approved.** Organized by feature, as agreed after the first version (which used four global layers). Work happens on branch `refactor/modulos`.
+Status: **done** (results in section 10). Organized by feature, as agreed after the first version (which used four global layers). Work happens on branch `refactor/modulos`.
 
 Line numbers refer to commit `305234a`.
 
@@ -186,7 +186,7 @@ The 77 tests in `main.rs` move next to the code they cover. Tests that need a wh
 
 ## 7. Bugs and doubts found
 
-None of these will be fixed during the refactor. "Confirmed" means I ran a small reproduction outside the project; "by reading" means I followed the code but did not reproduce it.
+None of these were fixed during the refactor, except 13. File and line references are to the old layout. "Confirmed" means I ran a small reproduction outside the project; "by reading" means I followed the code but did not reproduce it.
 
 | # | Problem | Evidence |
 |---|---|---|
@@ -202,7 +202,7 @@ None of these will be fixed during the refactor. "Confirmed" means I ran a small
 | 10 | **Closing the reader doesn't cancel a RAR container download**, because its cancel flag is local and never set (`reader_open_inner`). | By reading |
 | 11 | **An HTTP error page can be saved as a cover**, because the status isn't checked (`catalog.rs:262`). That cover stays broken until the file is deleted. | By reading |
 | 12 | **Cancelling settings right after picking a theme can leave the new theme on screen**, within about 0.15 s: `finish()` applies the pending theme after the cancel. | By reading |
-| 13 | **`parses_content_range` never runs**: it has no `#[test]` (`anitsu.rs:810`). | By reading |
+| 13 | **`parses_content_range` never ran**: it had no `#[test]` (`anitsu.rs:810`). **Fixed in this refactor.** | By reading |
 | 14 | **`parses_range_header` can't fail**: it asserts in a thread nobody checks (`external.rs`). | By reading |
 
 Smaller notes: `settings.json`, `queue.json` and the catalog cache are not written atomically, unlike playlists and progress. The folder prompt says "Só os vídeos", but audio and manga are downloaded too.
@@ -240,3 +240,31 @@ One commit per step; "several" means one commit per item. Every commit must buil
 3. Screens are compared with `--demo` screenshots before and after.
 4. The bugs wait for separate work, except the missing `#[test]` (13), which only affects tests.
 5. Commit messages and code comments stay in Portuguese.
+
+## 10. Results
+
+| Check | Before | After |
+|---|---|---|
+| Build | 0 warnings | 0 warnings |
+| Tests | 267 passed | 286 unit + 2 command-line, all passed; every original test name is still there |
+| Clippy (all targets) | 66 warnings | 0 |
+| `cargo fmt --check` | fails in 32 files | passes |
+| Windows and macOS | not checked | `cargo check --all-targets` passes; not linked or run |
+| Largest production file | `main.rs`, 4,577 lines | `settings/form.rs`, 697 lines |
+
+14 `--demo` screenshots match the original binary. The dark TWICE list and playlist differ by up to 3/255 in color, and they already did between two runs of the original.
+
+**Deviations**
+
+- The global job counter (`NEXT_JOB_ID`) stays. An id must not be reused while an old thread still holds it, and moving the counter would mean changing the shared queue type without fixing a problem.
+- 19 functions still have 100 lines or more, up to 161. They are linear drawing code (two are icon tables), and rustfmt's default style makes them longer.
+- `start_job` has no test of its own. The part with logic, falling back when the server ignores `Range`, moved to `Client::download_ranges` and is tested.
+- Two `#[allow]` remain, each explained in the code: theme colors named like constants, and two fields that serde needs to tell API error formats apart.
+
+**What the user can notice**
+
+- A crash in a background thread that holds a lock no longer takes the window down.
+- A media address containing a NUL character shows "endereço do vídeo inválido" instead of crashing.
+- `--net-check` prints an error instead of panicking if the HTTP client can't be created.
+
+**Not exercised:** real login, playback, manga reading, downloads against the real server, and Discord.
