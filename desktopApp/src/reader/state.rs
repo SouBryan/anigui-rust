@@ -1,11 +1,13 @@
 //! O capítulo aberto e o que o leitor sabe dele.
 
 use crate::cloud;
+use crate::platform::clock;
 use crate::reader::cache::prune_reader_cache;
 use crate::reader::messages::ReaderMsg;
 use crate::reader::modes::ReaderMode;
 use crate::reader::progress;
 use crate::reader::remote_zip::RemoteTail;
+use crate::settings::model::Settings;
 use eframe::egui::{self};
 use serde_json::Value;
 use std::sync::Arc;
@@ -143,6 +145,46 @@ pub(crate) struct Reader {
     /// Quando o capítulo abriu (epoch): é o "há quanto tempo" do Rich Presence.
     pub(crate) started: i64,
     pub(crate) cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// O que muda de uma abertura de capítulo para outra.
+pub(crate) struct Opening {
+    pub(crate) id: u64,
+    pub(crate) title: String,
+    pub(crate) remote: String,
+    pub(crate) file: std::path::PathBuf,
+    pub(crate) cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Reader {
+    /// Capítulo recém-aberto, ainda sem páginas, no modo e no encaixe das preferências.
+    pub(crate) fn opening(opening: Opening, prefs: &Settings) -> Self {
+        Self {
+            id: opening.id,
+            title: opening.title,
+            remote: opening.remote,
+            file: opening.file,
+            source: ReaderSource::File,
+            loading: None,
+            pages: Vec::new(),
+            index: 0,
+            status: ReaderStatus::Loading,
+            texture: None,
+            cache: std::collections::HashMap::new(),
+            pending: std::collections::HashSet::new(),
+            failed: std::collections::HashSet::new(),
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+            fit_width: prefs.reader_fit_width,
+            mode: ReaderMode::of(prefs),
+            webtoon_scroll: 0.0,
+            webtoon_step: 0.0,
+            webtoon_anchor: None,
+            ratios: std::collections::HashMap::new(),
+            started: clock::now(),
+            cancel: opening.cancel,
+        }
+    }
 }
 
 pub(crate) enum ReaderStatus {

@@ -5,3 +5,4 @@ pub(crate) mod clock;
 pub(crate) mod image_picker;
 pub(crate) mod json_cache;
 pub(crate) mod paths;
+pub(crate) mod sync;

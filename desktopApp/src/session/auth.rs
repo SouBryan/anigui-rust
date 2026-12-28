@@ -1,10 +1,11 @@
 //! OAuth PKCE do Anitsu via Supabase (Discord), com callback fixo em `127.0.0.1:3000`.
 //! Sessão é um JSON do Supabase; o Cookie da nuvem é esse JSON em base64url, fatiado.
 
+use crate::platform::clock::now;
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -29,7 +30,6 @@ pub enum Error {
     Denied(String),
     Net(String),
     Shape(String),
-    Browser(String),
 }
 
 impl fmt::Display for Error {
@@ -40,7 +40,6 @@ impl fmt::Display for Error {
             Error::Denied(e) => write!(f, "login recusado: {e}"),
             Error::Net(e) => write!(f, "falha de rede: {e}"),
             Error::Shape(e) => write!(f, "resposta de sessão inesperada: {e}"),
-            Error::Browser(e) => write!(f, "não foi possível abrir o navegador: {e}"),
         }
     }
 }
@@ -52,13 +51,6 @@ impl Error {
     pub fn is_auth(&self) -> bool {
         matches!(self, Error::Denied(_))
     }
-}
-
-pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 pub fn pkce_pair() -> (String, String) {

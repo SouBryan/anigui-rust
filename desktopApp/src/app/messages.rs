@@ -2,6 +2,7 @@
 
 use crate::app::{App, Phase};
 use crate::cloud::types::{DirectoryListing, SearchResponse};
+use crate::platform::sync::lock;
 use crate::reader::state::ContainerSource;
 use crate::session::client::Failure;
 use eframe::egui::{self};
@@ -73,7 +74,7 @@ impl App {
         self.update_presence();
         // Erro do mpv (link quebrado, TLS, codec) vira aviso: senão o player fica em 00:00 mudo.
         if let Some(player) = self.player.mpv.as_ref() {
-            let mut guard = player.lock().unwrap();
+            let mut guard = lock(player);
             guard.poll_logs();
             let err = guard.take_mpv_error();
             drop(guard);

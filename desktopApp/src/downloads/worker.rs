@@ -1,12 +1,12 @@
 //! Execução dos downloads em threads, com limite de simultâneos.
 
 use crate::app::App;
-use crate::cloud;
 use crate::cloud::download::ParallelSpec;
 use crate::downloads::queue::{
     JobError, apply_job_progress, enqueue_download, find_job_mut, finish_job,
 };
 use crate::library::files::Layout;
+use crate::platform::sync::lock;
 use crate::session::client::session_client;
 use eframe::egui;
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,16 +15,16 @@ pub type Gate = Arc<(Mutex<usize>, Condvar)>;
 
 pub fn acquire(gate: &Gate, max: usize) {
     let (count, cv) = &**gate;
-    let mut active = count.lock().unwrap();
+    let mut active = lock(count);
     while *active >= max.max(1) {
-        active = cv.wait(active).unwrap();
+        active = cv.wait(active).unwrap_or_else(|e| e.into_inner());
     }
     *active += 1;
 }
 
 pub fn release(gate: &Gate) {
     let (count, cv) = &**gate;
-    let mut active = count.lock().unwrap();
+    let mut active = lock(count);
     *active = active.saturating_sub(1);
     cv.notify_one();
 }
@@ -43,7 +43,7 @@ impl App {
             return;
         }
         let added = {
-            let mut jobs = self.downloads.jobs.lock().unwrap();
+            let mut jobs = lock(&self.downloads.jobs);
             enqueue_download(
                 &mut jobs,
                 &dir,
@@ -98,7 +98,7 @@ impl App {
             return;
         };
         let (remote, dest, cancel, pause) = {
-            let jobs = self.downloads.jobs.lock().unwrap();
+            let jobs = lock(&self.downloads.jobs);
             let Some(job) = jobs.iter().find(|j| j.id == id) else {
                 return;
             };
@@ -142,30 +142,20 @@ impl App {
             let result = (|| -> Result<(), JobError> {
                 let (_, client) =
                     session_client(session).map_err(|e| JobError::Failed(e.to_string()))?;
-                let mut report = |done: u64, total: u64| {
+                let report = |done: u64, total: u64| {
                     if let Ok(mut jobs) = jobs.lock() {
                         apply_job_progress(&mut jobs, id, done, total);
                     }
                     ctx.request_repaint();
                 };
-                let mut result;
-                if settings.threads > 1 {
-                    let cb: &(dyn Fn(u64, u64) + Send + Sync) = &report;
-                    result = client.download_parallel(ParallelSpec {
-                        path: &remote,
-                        dest: &dest,
-                        ranges: settings.threads,
-                        progress: cb,
-                        cancel: &cancel,
-                        pause: &pause,
-                    });
-                    if matches!(result, Err(cloud::Error::RangeIgnored)) {
-                        cloud::clear_parallel_parts(&dest);
-                        result = client.download(&remote, &dest, &mut report, &cancel, &pause);
-                    }
-                } else {
-                    result = client.download(&remote, &dest, &mut report, &cancel, &pause);
-                }
+                let result = client.download_ranges(ParallelSpec {
+                    path: &remote,
+                    dest: &dest,
+                    ranges: settings.threads,
+                    progress: &report,
+                    cancel: &cancel,
+                    pause: &pause,
+                });
                 result.map(|_| ()).map_err(JobError::from)
             })();
 

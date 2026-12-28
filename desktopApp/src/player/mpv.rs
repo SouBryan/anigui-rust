@@ -50,6 +50,9 @@ unsafe impl Send for Player {}
 impl Player {
     pub fn new(ctx: egui::Context, url: String, cookie: Option<String>) -> Result<Self, String> {
         let api = api()?;
+        if url.contains('\0') {
+            return Err("endereço do vídeo inválido".to_owned());
+        }
         let handle = unsafe { (api.create)() };
         if handle.is_null() {
             return Err("mpv_create falhou".to_owned());
@@ -73,8 +76,9 @@ impl Player {
             options.push(("http-header-fields", format!("Cookie: {cookie}")));
         }
         for (key, value) in &options {
-            let k = CString::new(*key).unwrap();
-            let v = CString::new(value.as_str()).unwrap();
+            let (Ok(k), Ok(v)) = (CString::new(*key), CString::new(value.as_str())) else {
+                continue;
+            };
             unsafe { (api.set_option)(handle, k.as_ptr(), v.as_ptr()) };
         }
         if unsafe { (api.init)(handle) } != 0 {
@@ -322,8 +326,15 @@ impl Player {
     }
 
     fn command(&self, args: &[&str]) {
-        let mut owned: Vec<CString> = args.iter().map(|a| CString::new(*a).unwrap()).collect();
-        let mut ptrs: Vec<*const c_char> = owned.iter_mut().map(|c| c.as_ptr()).collect();
+        // Nenhum comando nosso tem NUL no meio: o endereço é conferido no `new`.
+        let Ok(owned) = args
+            .iter()
+            .map(|a| CString::new(*a))
+            .collect::<Result<Vec<CString>, _>>()
+        else {
+            return;
+        };
+        let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         unsafe { (self.api.command)(self.handle, ptrs.as_mut_ptr()) };
     }

@@ -22,12 +22,13 @@ use crate::ui::theme;
 use crate::ui::theme::{BACKGROUND, install};
 use crate::{playlist, presence, settings};
 use eframe::egui::{self, Pos2, Rect};
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 pub(crate) mod canvas;
 pub(crate) mod messages;
 pub(crate) mod navigation;
 pub(crate) mod notices;
+pub(crate) mod screenshot;
+pub(crate) mod window;
 
 pub(crate) enum Phase {
     Loading,
@@ -196,40 +197,7 @@ impl App {
         if let Some(path) = arg_value(&args, "--folder") {
             app.pending_folder = Some(path);
         }
-        // Captura das imagens do README: estado inicial forçado por ANIGUI_SHOT_STATE.
-        match std::env::var("ANIGUI_SHOT_STATE").as_deref() {
-            Ok("list") => app.explorer.view = View::List,
-            Ok("catalog") => {
-                app.catalog.catalog_mode = true;
-                app.playlists.active = None;
-                app.catalog.load_catalog(&cc.egui_ctx);
-            }
-            Ok("mangas") => {
-                app.catalog.mangas_mode = true;
-                app.catalog.catalog_mode = false;
-                app.playlists.active = None;
-                if let Ok(q) = std::env::var("ANIGUI_SHOT_QUERY") {
-                    app.catalog.query = q;
-                }
-                app.catalog.load_mangas(&cc.egui_ctx);
-            }
-            Ok("playlist") => {
-                app.catalog.catalog_mode = false;
-                app.playlists.active = app.playlists.store.playlists.first().map(|p| p.id);
-            }
-            Ok("search") => {
-                app.catalog.query =
-                    std::env::var("ANIGUI_SHOT_QUERY").unwrap_or_else(|_| "re:zero".to_owned());
-                app.catalog.search_page = true;
-                app.explorer.scroll = 0.0;
-            }
-            Ok("settings") => {
-                app.settings.backup = Some(app.settings.current.clone());
-                app.settings.modal = Some(Modal::Settings);
-            }
-            Ok("about") => app.settings.modal = Some(Modal::About),
-            _ => {}
-        }
+        app.shot_state(&cc.egui_ctx);
         // O histórico começa na tela que está na frente: com o catálogo como tela inicial, o
         // primeiro "Voltar" de uma pasta tem que cair no catálogo, não no Acervo.
         app.explorer.history = History::new(match app.playlists.active {
@@ -306,70 +274,6 @@ impl eframe::App for App {
             self.settings.transition.finish(ui.ctx());
         }
 
-        if let Some(left) = self.frames_left.as_mut() {
-            let shot_at = std::env::var("ANIGUI_SHOT_AT")
-                .ok()
-                .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(if self.demo { 120 } else { 240 });
-            // Posição fixa no vídeo para a captura do player: quarenta quadros antes do disparo, para
-            // a imagem cair no instante pedido sem depender de quanto o mpv andou até ali.
-            if let Ok(secs) =
-                std::env::var("ANIGUI_SHOT_SEEK").map(|v| v.parse::<f64>().unwrap_or(0.0))
-                && *left == shot_at + 40
-                && let Some(jogador) = &self.player.mpv
-                && let Ok(p) = jogador.lock()
-            {
-                p.seek_exact(secs);
-                // Congela no instante: com o vídeo correndo, o quadro da captura anda junto. A
-                // imagem de documentação abre mão do congelamento (`ANIGUI_SHOT_PLAY=1`) para sair
-                // com o player tocando, e não com o botão de play.
-                if std::env::var_os("ANIGUI_SHOT_PLAY").is_none() {
-                    p.set_pause(true);
-                }
-            }
-            if *left == shot_at && !self.screenshot_sent {
-                self.screenshot_sent = true;
-                if std::env::var_os("ANIGUI_SCREENSHOT").is_some() {
-                    let cb = egui::ScreenshotCallback::new(|img| {
-                        if let Some(path) = std::env::var_os("ANIGUI_SCREENSHOT") {
-                            let mut rgba = Vec::with_capacity(img.width() * img.height() * 4);
-                            for px in &img.pixels {
-                                rgba.extend_from_slice(&px.to_array());
-                            }
-                            let (w, h) = (img.width() as u32, img.height() as u32);
-                            if let Err(e) = image::save_buffer(
-                                &path,
-                                &rgba,
-                                w,
-                                h,
-                                image::ExtendedColorType::Rgba8,
-                            ) {
-                                eprintln!("screenshot falhou: {e}");
-                            }
-                        }
-                    });
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Screenshot(cb));
-                }
-            }
-            if *left == 0 {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            } else {
-                *left -= 1;
-                ui.ctx().request_repaint();
-            }
-        }
+        self.capture(ui);
     }
-}
-
-pub(crate) fn window_icon() -> Option<Arc<egui::IconData>> {
-    let img = image::load_from_memory(include_bytes!("../assets/anigui.png"))
-        .ok()?
-        .to_rgba8();
-    let (width, height) = img.dimensions();
-    Some(Arc::new(egui::IconData {
-        rgba: img.into_raw(),
-        width,
-        height,
-    }))
 }

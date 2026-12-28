@@ -4,8 +4,8 @@
 //! cache de formato antigo é ignorado, em vez de carregado pela metade. Ficou num módulo só porque
 //! catálogo de anime e de mangá mudam juntos — o `version` subiu nos dois na mesma semana.
 
+use crate::platform::clock::now;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -17,13 +17,6 @@ struct File<T> {
     version: u32,
     fetched_at: i64,
     entries: Vec<T>,
-}
-
-pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 /// Lê o cache se a versão bater e ele estiver dentro da validade. Nunca falha por cache ausente,

@@ -3,14 +3,12 @@
 use crate::app::App;
 use crate::cloud;
 use crate::library::files::join_path;
-use crate::platform::clock;
 use crate::reader::archive;
 use crate::reader::cache::{prune_reader_cache, reader_cache_dir, reader_cache_file};
 use crate::reader::messages::{LoadingNote, ReaderMsg};
-use crate::reader::modes::ReaderMode;
 use crate::reader::order::{is_title_folder, next_chapter, sibling_chapter};
 use crate::reader::remote_zip::{RemoteTail, RemoteZip};
-use crate::reader::state::{ContainerSource, Reader, ReaderSource, ReaderStatus};
+use crate::reader::state::{ContainerSource, Opening, Reader, ReaderSource};
 use crate::session::client::session_client;
 use eframe::egui::{self};
 use std::sync::Arc;
@@ -158,31 +156,16 @@ impl App {
         let file = reader_cache_file(&remote, &title);
         let start = self.reader.start_page(&remote);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.reader.current = Some(Reader {
-            id,
-            title: title.clone(),
-            remote: remote.clone(),
-            file: file.clone(),
-            source: ReaderSource::File,
-            loading: None,
-            pages: Vec::new(),
-            index: 0,
-            status: ReaderStatus::Loading,
-            texture: None,
-            cache: std::collections::HashMap::new(),
-            pending: std::collections::HashSet::new(),
-            failed: std::collections::HashSet::new(),
-            zoom: 1.0,
-            pan: egui::Vec2::ZERO,
-            fit_width: self.settings.current.reader_fit_width,
-            mode: ReaderMode::of(&self.settings.current),
-            webtoon_scroll: 0.0,
-            webtoon_step: 0.0,
-            webtoon_anchor: None,
-            ratios: std::collections::HashMap::new(),
-            started: clock::now(),
-            cancel: cancel.clone(),
-        });
+        self.reader.current = Some(Reader::opening(
+            Opening {
+                id,
+                title: title.clone(),
+                remote: remote.clone(),
+                file: file.clone(),
+                cancel: cancel.clone(),
+            },
+            &self.settings.current,
+        ));
         prune_reader_cache(&self.reader.protected_files());
         let tx = self.reader.tx.clone();
         let ctx2 = ctx.clone();
@@ -274,31 +257,16 @@ impl App {
         let file = reader_cache_file(&remote, &name);
         self.reader.close();
         let id = self.reader.next_seq();
-        self.reader.current = Some(Reader {
-            id,
-            title: name.clone(),
-            remote,
-            file: file.clone(),
-            source: ReaderSource::File,
-            loading: None,
-            pages: Vec::new(),
-            index: 0,
-            status: ReaderStatus::Loading,
-            texture: None,
-            cache: std::collections::HashMap::new(),
-            pending: std::collections::HashSet::new(),
-            failed: std::collections::HashSet::new(),
-            zoom: 1.0,
-            pan: egui::Vec2::ZERO,
-            fit_width: self.settings.current.reader_fit_width,
-            mode: ReaderMode::of(&self.settings.current),
-            webtoon_scroll: 0.0,
-            webtoon_step: 0.0,
-            webtoon_anchor: None,
-            ratios: std::collections::HashMap::new(),
-            started: clock::now(),
-            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        });
+        self.reader.current = Some(Reader::opening(
+            Opening {
+                id,
+                title: name.clone(),
+                remote: remote,
+                file: file.clone(),
+                cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            },
+            &self.settings.current,
+        ));
         prune_reader_cache(&self.reader.protected_files());
         let tx = self.reader.tx.clone();
         let ctx2 = ctx.clone();

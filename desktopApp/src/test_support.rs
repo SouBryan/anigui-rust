@@ -1,10 +1,11 @@
 //! Montagem comum aos testes: o `App` sem janela e os servidores locais.
 
+use crate::app::App;
 use crate::catalog::entry::Entry;
 use crate::cloud::types::FileInfo;
 use crate::library::explorer::state::View;
 use crate::playlist::model::Item;
-use crate::{App, catalog, playlist, settings};
+use crate::{catalog, playlist, settings};
 use eframe::egui::Pos2;
 use eframe::egui::{Rect, pos2, vec2};
 /// `App` sem janela e sem rede: no modo demo, que pula o disco, com as preferências no padrão.

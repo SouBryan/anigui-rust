@@ -1,22 +1,38 @@
 //! Comandos que testam sessão, nuvem e downloads sem abrir a janela.
 
+use crate::catalog::{anime_api, manga, manga_api};
 use crate::cloud::download::ParallelSpec;
 use crate::session::client::{load_saved, refresh_shared, session_client};
 use crate::session::{auth, vault};
 use crate::{cloud, config};
 use serde_json::Value;
 
-pub(crate) fn refresh_cmd() -> eframe::Result<()> {
-    let Some(session) = (match load_saved() {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("FALHOU cofre: {e}");
+/// Mostra o erro do passo `step` e encerra com código 1.
+pub(crate) fn fail(step: &str, error: impl std::fmt::Display) -> ! {
+    eprintln!("FALHOU {step}: {error}");
+    std::process::exit(1);
+}
+
+fn saved_or_exit() -> Value {
+    match load_saved() {
+        Ok(Some(session)) => session,
+        Ok(None) => {
+            eprintln!("FALHOU: sem sessão no cofre");
             std::process::exit(1);
         }
-    }) else {
-        eprintln!("FALHOU: sem sessão no cofre");
-        std::process::exit(1);
-    };
+        Err(e) => fail("cofre", e),
+    }
+}
+
+fn client_or_exit(session: Value) -> cloud::Client {
+    match session_client(session) {
+        Ok((_, client)) => client,
+        Err(e) => fail("sessão", e),
+    }
+}
+
+pub(crate) fn refresh_cmd() -> eframe::Result<()> {
+    let session = saved_or_exit();
     match refresh_shared(&session) {
         Ok(new) => match session_client(new) {
             Ok((_, client)) => match client.list("") {
@@ -29,52 +45,26 @@ pub(crate) fn refresh_cmd() -> eframe::Result<()> {
             },
             Err(e) => println!("REFRESH_SESSAO_ERRO={e}"),
         },
-        Err(e) => {
-            eprintln!("FALHOU refresh: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fail("refresh", e),
     }
     Ok(())
 }
 
-fn session_or_exit() -> (Value, cloud::Client) {
-    let Some(session) = (match load_saved() {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("FALHOU cofre: {e}");
-            std::process::exit(1);
-        }
-    }) else {
-        eprintln!("FALHOU: sem sessão no cofre");
-        std::process::exit(1);
-    };
-    match session_client(session) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("FALHOU sessão: {e}");
-            std::process::exit(1);
-        }
-    }
-}
-
 pub(crate) fn find_cmd(q: String) -> eframe::Result<()> {
-    let (_, client) = session_or_exit();
+    let client = client_or_exit(saved_or_exit());
     match client.search(&q) {
         Ok(s) => {
             for r in s.results {
                 println!("{}\t{}\t{}", r.kind, r.name, r.path);
             }
         }
-        Err(e) => {
-            eprintln!("FALHOU busca: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fail("busca", e),
     }
     Ok(())
 }
 
 pub(crate) fn ls_cmd(path: String) -> eframe::Result<()> {
-    let (_, client) = session_or_exit();
+    let client = client_or_exit(saved_or_exit());
     match client.list(&path) {
         Ok(l) => {
             for f in l.files.iter() {
@@ -86,10 +76,7 @@ pub(crate) fn ls_cmd(path: String) -> eframe::Result<()> {
                 );
             }
         }
-        Err(e) => {
-            eprintln!("FALHOU listagem: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fail("listagem", e),
     }
     Ok(())
 }
@@ -101,7 +88,7 @@ pub(crate) fn dl_cmd(
     ranges: u32,
 ) -> eframe::Result<()> {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    let (_, client) = session_or_exit();
+    let client = client_or_exit(saved_or_exit());
     let name = path.rsplit('/').next().unwrap_or("arquivo");
     let dir = std::env::temp_dir().join("anigui-dl-test");
     let _ = std::fs::create_dir_all(&dir);
@@ -116,7 +103,7 @@ pub(crate) fn dl_cmd(
     let cancel = AtomicBool::new(false);
     let done_now = AtomicU64::new(0);
     let pct_last = AtomicU64::new(0);
-    let mut report = |done: u64, total: u64| {
+    let report = |done: u64, total: u64| {
         done_now.store(done, Ordering::Relaxed);
         if let Some(limit) = stop_at {
             if done >= limit {
@@ -131,24 +118,14 @@ pub(crate) fn dl_cmd(
     };
     let started = std::time::Instant::now();
     let pause = AtomicBool::new(false);
-    let mut result: Result<u64, cloud::Error>;
-    if ranges > 1 {
-        let cb: &(dyn Fn(u64, u64) + Send + Sync) = &report;
-        result = client.download_parallel(ParallelSpec {
-            path: &path,
-            dest: &dest,
-            ranges,
-            progress: cb,
-            cancel: &cancel,
-            pause: &pause,
-        });
-        if matches!(result, Err(cloud::Error::RangeIgnored)) {
-            cloud::clear_parallel_parts(&dest);
-            result = client.download(&path, &dest, &mut report, &cancel, &pause);
-        }
-    } else {
-        result = client.download(&path, &dest, &mut report, &cancel, &pause);
-    }
+    let result = client.download_ranges(ParallelSpec {
+        path: &path,
+        dest: &dest,
+        ranges,
+        progress: &report,
+        cancel: &cancel,
+        pause: &pause,
+    });
     match result {
         Ok(bytes) => {
             let secs = started.elapsed().as_secs_f32().max(0.001);
@@ -165,33 +142,14 @@ pub(crate) fn dl_cmd(
                 dest.display()
             );
         }
-        Err(e) => {
-            eprintln!("FALHOU download: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fail("download", e),
     }
     Ok(())
 }
 
 /// Verificação ao vivo usando a sessão do cofre: listagem, subpasta e probe de download.
 pub(crate) fn live_data() -> eframe::Result<()> {
-    let Some(session) = (match load_saved() {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("FALHOU cofre: {e}");
-            std::process::exit(1);
-        }
-    }) else {
-        eprintln!("FALHOU: sem sessão no cofre");
-        std::process::exit(1);
-    };
-    let (_, client) = match session_client(session) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("FALHOU sessão: {e}");
-            std::process::exit(1);
-        }
-    };
+    let client = client_or_exit(saved_or_exit());
     match client.list("") {
         Ok(l) => {
             let folders = l.files.iter().filter(|f| f.is_directory).count();
@@ -201,10 +159,7 @@ pub(crate) fn live_data() -> eframe::Result<()> {
                 l.path
             );
         }
-        Err(e) => {
-            eprintln!("FALHOU root: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fail("root", e),
     }
     match client.list("Animes") {
         Ok(l) => {
@@ -230,11 +185,14 @@ pub(crate) fn live_data() -> eframe::Result<()> {
 
 /// Smoke de rede sem sessão: contrato publicado e exigência de autenticação.
 pub(crate) fn net_check() -> eframe::Result<()> {
-    let http = reqwest::blocking::Client::builder()
+    let http = match reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .user_agent("AniGUI/0.1")
         .build()
-        .expect("cliente");
+    {
+        Ok(http) => http,
+        Err(e) => fail("cliente", e),
+    };
     match http
         .get(format!("{}/api/openapi.json", config::nuvem_url()))
         .send()
@@ -266,10 +224,7 @@ pub(crate) fn live_check() -> eframe::Result<()> {
         Ok(())
     }) {
         Ok(s) => s,
-        Err(e) => {
-            eprintln!("FALHOU login: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fail("login", e),
     };
     if let Ok(text) = serde_json::to_string(&session) {
         match vault::save(&text) {
@@ -277,13 +232,7 @@ pub(crate) fn live_check() -> eframe::Result<()> {
             Err(e) => println!("VAULT_ERRO={e}"),
         }
     }
-    let (_, client) = match session_client(session) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("FALHOU sessão: {e}");
-            std::process::exit(1);
-        }
-    };
+    let client = client_or_exit(session);
     match client.list("") {
         Ok(l) => {
             let folders = l.files.iter().filter(|f| f.is_directory).count();
@@ -293,14 +242,52 @@ pub(crate) fn live_check() -> eframe::Result<()> {
                 l.path
             );
         }
-        Err(e) => {
-            eprintln!("FALHOU list: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fail("list", e),
     }
     match client.search("Naruto") {
         Ok(s) => println!("SEARCH_OK results={}", s.results.len()),
         Err(e) => eprintln!("FALHOU search: {e}"),
+    }
+    Ok(())
+}
+
+/// Baixa o catálogo de anime e conta as obras.
+pub(crate) fn catalog_cmd() -> eframe::Result<()> {
+    let mut report = |done: usize, total: usize| println!("CATALOG {done}/{total}");
+    match anime_api::fetch(&mut report) {
+        Ok(entries) => println!("CATALOG_OK n={}", entries.len()),
+        Err(e) => fail("catálogo", e),
+    }
+    Ok(())
+}
+
+/// Baixa o catálogo de mangá e aponta o que está torto nos ids do MyAnimeList.
+pub(crate) fn mangas_cmd() -> eframe::Result<()> {
+    let mut report = |done: usize, total: usize| println!("MANGAS {done}/{total}");
+    match manga_api::fetch(&mut report) {
+        Ok(entries) => {
+            println!("MANGAS_OK n={}", entries.len());
+            for entry in entries.iter().take(3) {
+                println!(
+                    "{}\t{}\t{}\t{:?}",
+                    entry.title,
+                    entry.year.unwrap_or(0),
+                    entry.episodes.unwrap_or(0),
+                    entry.folder()
+                );
+            }
+            // O que está torto no `mal_id` do catálogo publicado, para corrigir em overrides.json.
+            let (sem, repetidos) = manga::mal_id_issues(&entries);
+            println!("MAL_SEM {}", sem.len());
+            for name in sem {
+                println!("\t{name}");
+            }
+            println!("MAL_REPETIDO {}", repetidos.len());
+            for (id, nomes) in repetidos {
+                println!("\t{id}\t{}", nomes.join(" | "));
+            }
+        }
+        Err(e) => fail("mangás", e),
     }
     Ok(())
 }

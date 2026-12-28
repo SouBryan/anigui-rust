@@ -1,6 +1,7 @@
 //! Da sessão salva ao cliente da nuvem, renovando o token uma vez só.
 
 use crate::cloud;
+use crate::platform::clock;
 use crate::session::{auth, vault};
 use serde_json::Value;
 /// Falha ao entrar no acervo. `Session` é token recusado: limpar o vault e pedir login de novo,
@@ -96,7 +97,7 @@ pub(crate) fn refresh_shared(session: &Value) -> Result<Value, auth::Error> {
 /// esperava, e gastar o mesmo refresh token de novo só queimaria a sessão.
 pub(crate) fn fresher_saved(current: &Value) -> Option<Value> {
     let saved = load_saved().ok().flatten()?;
-    is_fresher(current, &saved, auth::now()).then_some(saved)
+    is_fresher(current, &saved, clock::now()).then_some(saved)
 }
 
 /// O cofre guarda uma sessão de outra geração, e ela ainda vale?
@@ -107,7 +108,7 @@ fn is_fresher(current: &Value, saved: &Value, now: i64) -> bool {
 }
 
 pub(crate) fn session_client(session: Value) -> Result<(Value, cloud::Client), Failure> {
-    let session = if auth::needs_refresh(&session, auth::now()) {
+    let session = if auth::needs_refresh(&session, clock::now()) {
         if session["refresh_token"].as_str().is_none() {
             return Err(Failure::Session(
                 "sessão salva sem refresh_token".to_owned(),

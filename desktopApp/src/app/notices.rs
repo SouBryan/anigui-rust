@@ -1,7 +1,7 @@
 //! Avisos no canto do explorador: estrela no GitHub e visita ao acervo.
 
 use crate::app::App;
-use crate::platform::{browser, json_cache};
+use crate::platform::{browser, clock};
 use crate::ui::icons::Icon;
 use crate::ui::kit::{ButtonSpec, draw_panel, notice_button, text, truncate_w};
 use crate::ui::theme;
@@ -93,7 +93,7 @@ impl App {
         let due = acervo_notice_due(
             self.settings.current.acervo_notice_last,
             &self.settings.current.acervo_notice_period,
-            json_cache::now(),
+            clock::now(),
         );
         if due {
             self.acervo_notice(ui, p, notice_rect(panel, top, ACERVO_NOTICE_H));
@@ -209,7 +209,7 @@ impl App {
             if let Err(e) = browser::open_url(config::site_url()) {
                 self.player.error = Some(format!("abrir o acervo: {e}"));
             }
-            self.settings.current.acervo_notice_last = json_cache::now();
+            self.settings.current.acervo_notice_last = clock::now();
             let _ = settings::save(&self.settings.current);
         }
     }

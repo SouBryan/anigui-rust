@@ -45,7 +45,7 @@ fn search_width(left: f32, right: f32) -> f32 {
 impl App {
     /// Caixa de busca com o campo, o atalho do Enter e o X de limpar. Deixa o retângulo dela no
     /// `search` do espaço, que ancora as sugestões e limita as migalhas.
-    pub(crate) fn header_search(
+    pub(super) fn header_search(
         &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,

@@ -34,7 +34,7 @@ fn crumb_trail(path: &str) -> Vec<Crumb> {
 impl App {
     /// Breadcrumb entre a navegação e a busca: a raiz (Acervo ou Playlists), o nome da playlist
     /// aberta e os segmentos do caminho, cada um clicável.
-    pub(crate) fn header_crumbs(
+    pub(super) fn header_crumbs(
         &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,

@@ -429,3 +429,27 @@ fn o_numero_de_partes_para_no_maximo_que_o_servidor_aguenta() {
         "nenhuma fatia fica abaixo do mínimo"
     );
 }
+
+#[test]
+fn sem_range_o_download_em_partes_cai_no_sequencial() {
+    let data = big_body();
+    let (base, _server) = serve_n(data.clone(), false, 5);
+    let client = Client::new(&base, "a=1").unwrap();
+    let dest = temp_dest("ranges-fallback");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let pause = std::sync::atomic::AtomicBool::new(false);
+    let bytes = client
+        .download_ranges(ParallelSpec {
+            path: "x",
+            dest: &dest,
+            ranges: 2,
+            progress: &|_, _| {},
+            cancel: &cancel,
+            pause: &pause,
+        })
+        .unwrap();
+    assert_eq!(bytes, data.len() as u64);
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+    assert!(!has_partial_files(&dest), "as partes não sobram no disco");
+    let _ = std::fs::remove_file(&dest);
+}

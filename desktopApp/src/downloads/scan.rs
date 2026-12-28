@@ -4,6 +4,7 @@ use crate::app::{App, Phase};
 use crate::cloud;
 use crate::downloads::queue::enqueue_plan_files;
 use crate::library::files::{Layout, is_downloadable, join_path, local_rel, natural_cmp};
+use crate::platform::sync::lock;
 use crate::player::playback::PLAY_CLICK_DELAY;
 use crate::session::client::session_client;
 use crate::ui::kit::confirm_card;
@@ -170,7 +171,7 @@ impl App {
             return;
         }
         {
-            let mut jobs = self.downloads.jobs.lock().unwrap();
+            let mut jobs = lock(&self.downloads.jobs);
             enqueue_plan_files(&mut jobs, &dir, layout, &root, files);
         }
         self.pump_queue(ctx);

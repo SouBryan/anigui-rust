@@ -35,7 +35,7 @@ enum ProfileAction {
 impl App {
     /// Chip do perfil com avatar, nome e o clique que abre o menu da conta. Devolve o x livre à
     /// esquerda dele.
-    pub(crate) fn header_profile(
+    pub(super) fn header_profile(
         &self,
         ui: &mut egui::Ui,
         p: &egui::Painter,

@@ -16,6 +16,7 @@ struct PartMeta {
 
 /// O pedido de download em partes paralelas: o caminho no servidor, onde gravar, em quantas partes,
 /// quem acompanha o progresso e as duas bandeiras do trabalho.
+#[derive(Clone, Copy)]
 pub struct ParallelSpec<'a> {
     pub path: &'a str,
     pub dest: &'a std::path::Path,
@@ -409,6 +410,19 @@ impl Client {
         }
         std::fs::rename(&part, dest)?;
         Ok(done)
+    }
+
+    /// Baixa em `ranges` partes. Com uma parte só, ou quando o servidor ignora `Range`, baixa em
+    /// sequência.
+    pub fn download_ranges(&self, job: ParallelSpec) -> Result<u64, Error> {
+        if job.ranges > 1 {
+            match self.download_parallel(job) {
+                Err(Error::RangeIgnored) => clear_parallel_parts(job.dest),
+                result => return result,
+            }
+        }
+        let mut progress = |done, total| (job.progress)(done, total);
+        self.download(job.path, job.dest, &mut progress, job.cancel, job.pause)
     }
 
     /// Baixa em `ranges` partes paralelas, cada uma em `.part.N`, concatenando no fim.
