@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::anitsu;
+use crate::cloud;
 use crate::library::files::{Layout, local_rel, safe_name};
 
 static NEXT_JOB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -295,7 +295,7 @@ pub fn dest_taken(
     check_partials: bool,
 ) -> bool {
     candidate.exists()
-        || (check_partials && anitsu::has_partial_files(candidate))
+        || (check_partials && cloud::has_partial_files(candidate))
         || reserved.iter().any(|p| same_dest(p, candidate))
 }
 

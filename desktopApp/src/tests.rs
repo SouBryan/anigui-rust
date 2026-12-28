@@ -1,4 +1,5 @@
 use super::*;
+use crate::cloud;
 use crate::downloads::{CoverCache, QueueItem, clear_done_jobs, dedup_loaded_queue, new_job};
 use crate::library::files::{SkipKind, skip_chapter_at, skip_kind};
 use crate::player_ui::{
@@ -93,7 +94,7 @@ fn o_cofre_so_vale_mais_que_a_sessao_atual_se_for_de_outra_geracao_e_estiver_viv
 
 #[test]
 fn conta_sem_acesso_sai_do_loop_em_tres_tentativas() {
-    let sem_acesso = anitsu::Error::Status {
+    let sem_acesso = cloud::Error::Status {
         status: 403,
         detail: "sem acesso".to_owned(),
     };
@@ -101,7 +102,7 @@ fn conta_sem_acesso_sai_do_loop_em_tres_tentativas() {
     assert_eq!(load_step(&sem_acesso, 2), LoadStep::Retry);
     assert_eq!(load_step(&sem_acesso, AUTH_ATTEMPTS), LoadStep::Denied);
 
-    let vencido = anitsu::Error::Status {
+    let vencido = cloud::Error::Status {
         status: 401,
         detail: "token".to_owned(),
     };
@@ -109,14 +110,14 @@ fn conta_sem_acesso_sai_do_loop_em_tres_tentativas() {
     assert_eq!(load_step(&vencido, AUTH_ATTEMPTS), LoadStep::Denied);
 
     // Servidor fora ou rede caída não podem derrubar a sessão do usuário.
-    let fora = anitsu::Error::Status {
+    let fora = cloud::Error::Status {
         status: 503,
         detail: "fora do ar".to_owned(),
     };
     assert_eq!(load_step(&fora, 1), LoadStep::Fail);
     assert_eq!(load_step(&fora, AUTH_ATTEMPTS), LoadStep::Fail);
     assert_eq!(
-        load_step(&anitsu::Error::Cancelled, AUTH_ATTEMPTS),
+        load_step(&cloud::Error::Cancelled, AUTH_ATTEMPTS),
         LoadStep::Fail
     );
 }
@@ -421,7 +422,7 @@ fn sessao_salva_sem_refresh_token_pede_login() {
 
 #[test]
 fn server_noise_goes_after_the_hits_that_match() {
-    let mk = |name: &str, path: &str| anitsu::SearchResult {
+    let mk = |name: &str, path: &str| cloud::SearchResult {
         name: name.to_owned(),
         path: path.to_owned(),
         kind: "anime".to_owned(),
@@ -1140,7 +1141,7 @@ fn remote_zip_waits_out_a_429_instead_of_giving_up() {
     // A primeira resposta é `429` com `retry-after: 0`: desistir ali faria o app baixar o arquivo
     // inteiro em vez de listar o contêiner, que é justamente o que o retry evita.
     let (base, _served) = serve_ranges(body, 1);
-    let client = anitsu::Client::new(&base, "a=1").unwrap();
+    let client = cloud::Client::new(&base, "a=1").unwrap();
     let mut source = RemoteZip::open(&client, "Mangás/x/Caps.zip".to_owned(), None, None).unwrap();
     assert_eq!(
         chapter::contents_from(&mut source).unwrap(),
@@ -1177,7 +1178,7 @@ fn remote_zip_lists_and_extracts_without_downloading_the_whole_file() {
     );
 
     let (base, served) = serve_ranges(body, 0);
-    let client = anitsu::Client::new(&base, "a=1").unwrap();
+    let client = cloud::Client::new(&base, "a=1").unwrap();
     let mut source = RemoteZip::open(
         &client,
         "Mangás/Serie/Caps. 1-1000.zip".to_owned(),
@@ -1251,7 +1252,7 @@ fn remote_cbz_single_chapter_reads_the_page_range_by_range() {
     );
 
     let (base, served) = serve_ranges(body, 0);
-    let client = anitsu::Client::new(&base, "a=1").unwrap();
+    let client = cloud::Client::new(&base, "a=1").unwrap();
 
     // Abertura: a lista de páginas e a página salva, sem baixar o capítulo.
     let tail = std::sync::Arc::new(RemoteTail::new());
@@ -1321,7 +1322,7 @@ fn a_remote_page_with_the_reader_closed_does_not_download() {
 
     let remote = "Mangás/x/Cap 01.cbz";
     let (base, served) = serve_ranges(body, 0);
-    let client = anitsu::Client::new(&base, "a=1").unwrap();
+    let client = cloud::Client::new(&base, "a=1").unwrap();
     // O `probe` da abertura já foi feito quando o capítulo abriu; aqui ele só dá o tamanho.
     let len = client.probe(remote).unwrap().total;
     let pedidos = served.lock().unwrap().len();
@@ -1363,7 +1364,7 @@ fn um_cbr_que_e_zip_vai_por_range_sem_baixar_o_arquivo() {
     let body = zip.finish().unwrap().into_inner();
 
     let (base, served) = serve_ranges(body, 0);
-    let client = anitsu::Client::new(&base, "a=1").unwrap();
+    let client = cloud::Client::new(&base, "a=1").unwrap();
     // `.cbr` que é zip: quem responde é o cabeçalho, e o preço é um pedido de 8 bytes.
     assert!(remote_is_zip(&client, "Mangás/x/Cap 01.cbr", "Cap 01.cbr"));
     assert_eq!(served.lock().unwrap().len(), 1, "só o cabeçalho");
@@ -1374,7 +1375,7 @@ fn um_cbr_que_e_zip_vai_por_range_sem_baixar_o_arquivo() {
 
     // RAR de verdade: um pedido de cabeçalho e o caminho volta a ser o download.
     let (base2, served2) = serve_ranges(b"Rar!\x1a\x07\x01\x00nao importa".to_vec(), 0);
-    let client2 = anitsu::Client::new(&base2, "a=1").unwrap();
+    let client2 = cloud::Client::new(&base2, "a=1").unwrap();
     assert!(!remote_is_zip(
         &client2,
         "Mangás/x/Cap 03.cbr",
@@ -1852,7 +1853,7 @@ fn busca_do_servidor_manda_sobre_o_catalogo_local() {
 
     app.apply_searched(Ok(SearchResponse {
         query: "naru".to_owned(),
-        results: vec![anitsu::SearchResult {
+        results: vec![cloud::SearchResult {
             name: "Naruto Shippuden".to_owned(),
             path: "Animes/Naruto Shippuden".to_owned(),
             kind: "anime".to_owned(),
@@ -2040,7 +2041,7 @@ fn varrer_a_pasta_desce_nas_subpastas_e_ordena_os_arquivos() {
                 {"name":"ep 2.mkv","size":1,"modified":"","is_directory":false}]}"#,
         ),
     ]);
-    let client = anitsu::Client::new(&base, "a=b").unwrap();
+    let client = cloud::Client::new(&base, "a=b").unwrap();
     let seen = std::sync::atomic::AtomicUsize::new(0);
 
     let (dirs, files) = scan_folder(&client, "Raiz", &seen).unwrap();

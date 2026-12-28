@@ -1,0 +1,74 @@
+//! Erros da API da nuvem.
+
+use serde::Deserialize;
+use std::fmt;
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ErrorDetail {
+    Text { detail: String },
+    Validation { detail: Vec<ValidationItem> },
+    Other(serde_json::Value),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ValidationItem {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub loc: Vec<serde_json::Value>,
+    pub msg: String,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    InvalidCookie,
+    Http(reqwest::Error),
+    Status { status: u16, detail: String },
+    Body(String),
+    Cancelled,
+    RangeIgnored,
+    Io(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::InvalidCookie => write!(f, "cookie de sessão inválido"),
+            Error::Http(e) => write!(f, "falha de rede: {e}"),
+            Error::Status { status, detail } => write!(f, "HTTP {status}: {detail}"),
+            Error::Body(e) => write!(f, "resposta inesperada: {e}"),
+            Error::Cancelled => write!(f, "download cancelado"),
+            Error::RangeIgnored => write!(f, "servidor ignorou Range; use download sequencial"),
+            Error::Io(e) => write!(f, "falha de arquivo: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<reqwest::Error> for Error {
+    fn from(e: reqwest::Error) -> Self {
+        Error::Http(e)
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e.to_string())
+    }
+}
+
+pub(crate) fn status_error(resp: reqwest::blocking::Response) -> Error {
+    let status = resp.status().as_u16();
+    let body = resp.text().unwrap_or_default();
+    let detail = serde_json::from_str::<ErrorDetail>(&body)
+        .map(|d| match d {
+            ErrorDetail::Text { detail } => detail,
+            ErrorDetail::Validation { detail } => detail
+                .first()
+                .map(|v| v.msg.clone())
+                .unwrap_or_else(|| "validação".to_owned()),
+            ErrorDetail::Other(v) => v.to_string(),
+        })
+        .unwrap_or_else(|_| body.chars().take(200).collect());
+    Error::Status { status, detail }
+}

@@ -1,6 +1,7 @@
 //! AniGUI desktop: layout legado (painéis, sidebar de árvore, favoritos, transferências e modais)
 //! e a mesma linguagem visual em toda a interface.
 
+use crate::cloud::{DirectoryListing, ParallelSpec, SearchResponse, remote_url};
 use crate::downloads::{
     DownloadsState, acquire, apply_job_progress, enqueue_download, enqueue_plan_files,
     find_job_mut, finish_job, release,
@@ -27,11 +28,11 @@ use crate::ui::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, RADIUS_CARD, RADIUS_TABLE, SECONDARY_HALF,
     TRANSFER_PANEL_WIDTH, WHITE, font, install,
 };
-mod anitsu;
 mod auth;
 mod catalog;
 mod catalog_ui;
 mod chapter;
+mod cloud;
 mod config;
 mod connect_ui;
 mod downloads;
@@ -66,8 +67,6 @@ use player::PlayerState;
 use playlist::PlaylistsState;
 use serde_json::Value;
 use settings::SettingsState;
-
-use anitsu::{DirectoryListing, ParallelSpec, SearchResponse};
 
 enum Phase {
     Loading,
@@ -463,8 +462,8 @@ impl App {
                         cancel: &cancel,
                         pause: &pause,
                     });
-                    if matches!(result, Err(anitsu::Error::RangeIgnored)) {
-                        anitsu::clear_parallel_parts(&dest);
+                    if matches!(result, Err(cloud::Error::RangeIgnored)) {
+                        cloud::clear_parallel_parts(&dest);
                         result = client.download(&remote, &dest, &mut report, &cancel, &pause);
                     }
                 } else {
@@ -472,7 +471,7 @@ impl App {
                 }
                 match result {
                     Ok(_) => Ok(()),
-                    Err(anitsu::Error::Cancelled) => Err("__cancelled__".to_owned()),
+                    Err(cloud::Error::Cancelled) => Err("__cancelled__".to_owned()),
                     Err(e) => Err(e.to_string()),
                 }
             })();
@@ -2802,10 +2801,10 @@ enum LoadStep {
     Fail,
 }
 
-fn load_step(err: &anitsu::Error, attempt: u32) -> LoadStep {
+fn load_step(err: &cloud::Error, attempt: u32) -> LoadStep {
     let denied = matches!(
         err,
-        anitsu::Error::Status {
+        cloud::Error::Status {
             status: 401 | 403,
             ..
         }
@@ -2928,7 +2927,7 @@ fn save_session(session: &Value) {
     }
 }
 
-fn session_client(session: Value) -> Result<(Value, anitsu::Client), Failure> {
+fn session_client(session: Value) -> Result<(Value, cloud::Client), Failure> {
     let session = if auth::needs_refresh(&session, auth::now()) {
         if session["refresh_token"].as_str().is_none() {
             return Err(Failure::Session(
@@ -2946,16 +2945,9 @@ fn session_client(session: Value) -> Result<(Value, anitsu::Client), Failure> {
         session
     };
     let cookie = auth::cookie_from_session(&session).map_err(|e| Failure::Other(e.to_string()))?;
-    let client = anitsu::Client::new(anitsu::default_base(), &cookie)
+    let client = cloud::Client::new(cloud::default_base(), &cookie)
         .map_err(|e| Failure::Other(e.to_string()))?;
     Ok((session, client))
-}
-
-fn remote_url(path: &str) -> String {
-    let mut url =
-        url::Url::parse(&format!("{}/api/download", config::nuvem_url())).expect("URL da config");
-    url.query_pairs_mut().append_pair("path", path);
-    url.to_string()
 }
 
 /// Pasta do episódio: `Animes/B/Naruto/01.mkv` -> `Animes/B/Naruto`.
@@ -2966,9 +2958,9 @@ fn anime_of(path: &str) -> Option<String> {
 /// Separa o que casa com a consulta do que o servidor devolveu por aproximação.
 /// A ordem do servidor é mantida dentro de cada grupo.
 fn split_hits<'a>(
-    results: &'a [anitsu::SearchResult],
+    results: &'a [cloud::SearchResult],
     query: &str,
-) -> (Vec<&'a anitsu::SearchResult>, Vec<&'a anitsu::SearchResult>) {
+) -> (Vec<&'a cloud::SearchResult>, Vec<&'a cloud::SearchResult>) {
     let mut matched = Vec::new();
     let mut others = Vec::new();
     for r in results {
@@ -3265,7 +3257,7 @@ enum ContainerSource {
 /// Arquivo remoto lido por `Range`, com um bloco em cache. É o que permite abrir um `.zip` de 900 MB
 /// pagando só o diretório central (listar) e o trecho do capítulo escolhido (extrair).
 struct RemoteZip<'a> {
-    client: &'a anitsu::Client,
+    client: &'a cloud::Client,
     remote: String,
     len: u64,
     pos: u64,
@@ -3290,7 +3282,7 @@ fn tail_start(len: u64) -> u64 {
 
 impl<'a> RemoteZip<'a> {
     fn open(
-        client: &'a anitsu::Client,
+        client: &'a cloud::Client,
         remote: String,
         cancel: Option<&'a std::sync::atomic::AtomicBool>,
         tail: Option<&'a RemoteTail>,
@@ -3304,7 +3296,7 @@ impl<'a> RemoteZip<'a> {
 
     /// Mesmo leitor com o tamanho já sabido: cada página seguinte economiza um `probe`.
     fn with_len(
-        client: &'a anitsu::Client,
+        client: &'a cloud::Client,
         remote: String,
         len: u64,
         cancel: Option<&'a std::sync::atomic::AtomicBool>,
@@ -3397,7 +3389,7 @@ enum ReaderSource {
     /// Zip remoto: cliente da sessão, caminho, tamanho, a sessão, que serve para refazer o cliente
     /// quando o token vence no meio do capítulo, e o bloco do fim já lido.
     Remote {
-        client: anitsu::Client,
+        client: cloud::Client,
         session: Value,
         remote: String,
         len: u64,
@@ -3443,7 +3435,7 @@ fn read_page(
 /// O arquivo remoto é zip? O nome responde quando já é `.cbz`; quando é `.cbr`/`.rar`, o cabeçalho
 /// responde com um pedido de 8 bytes — o acervo tem `.cbr` que é zip por dentro, e baixar 200 MB só
 /// para descobrir isso é o que o caminho `Range` existe para evitar.
-fn remote_is_zip(client: &anitsu::Client, remote: &str, name: &str) -> bool {
+fn remote_is_zip(client: &cloud::Client, remote: &str, name: &str) -> bool {
     match chapter::kind_of(name) {
         chapter::Kind::Zip => true,
         chapter::Kind::Rar => {
@@ -3473,7 +3465,7 @@ enum RemoteContents {
 /// Abre o zip remoto pelo diretório central e lê só o que é preciso: a lista de páginas (ou de
 /// capítulos) e a página pedida.
 fn open_remote_contents(
-    client: &anitsu::Client,
+    client: &cloud::Client,
     remote: &str,
     start: usize,
     cancel: Option<&std::sync::atomic::AtomicBool>,
@@ -3789,7 +3781,7 @@ fn is_folder_double(elapsed: f64, any_click: bool) -> bool {
 
 /// Percorre a pasta na nuvem e devolve (subpastas, vídeos) relativo à raiz.
 fn scan_folder(
-    client: &anitsu::Client,
+    client: &cloud::Client,
     root: &str,
     seen: &std::sync::atomic::AtomicUsize,
 ) -> Result<(Vec<String>, Vec<(String, String, i64)>), String> {
@@ -4056,7 +4048,7 @@ fn refresh_cmd() -> eframe::Result<()> {
     Ok(())
 }
 
-fn session_or_exit() -> (Value, anitsu::Client) {
+fn session_or_exit() -> (Value, cloud::Client) {
     let Some(session) = (match load_saved() {
         Ok(v) => v,
         Err(e) => {
@@ -4123,7 +4115,7 @@ fn dl_cmd(path: String, resume: bool, stop_at: Option<u64>, ranges: u32) -> efra
     if !resume {
         let _ = std::fs::remove_file(&dest);
         let _ = std::fs::remove_file(format!("{}.part", dest.display()));
-        anitsu::clear_parallel_parts(&dest);
+        cloud::clear_parallel_parts(&dest);
     }
     println!("DEST={} ranges={ranges} resume={resume}", dest.display());
 
@@ -4145,7 +4137,7 @@ fn dl_cmd(path: String, resume: bool, stop_at: Option<u64>, ranges: u32) -> efra
     };
     let started = std::time::Instant::now();
     let pause = AtomicBool::new(false);
-    let mut result: Result<u64, anitsu::Error>;
+    let mut result: Result<u64, cloud::Error>;
     if ranges > 1 {
         let cb: &(dyn Fn(u64, u64) + Send + Sync) = &report;
         result = client.download_parallel(ParallelSpec {
@@ -4156,8 +4148,8 @@ fn dl_cmd(path: String, resume: bool, stop_at: Option<u64>, ranges: u32) -> efra
             cancel: &cancel,
             pause: &pause,
         });
-        if matches!(result, Err(anitsu::Error::RangeIgnored)) {
-            anitsu::clear_parallel_parts(&dest);
+        if matches!(result, Err(cloud::Error::RangeIgnored)) {
+            cloud::clear_parallel_parts(&dest);
             result = client.download(&path, &dest, &mut report, &cancel, &pause);
         }
     } else {
@@ -4172,7 +4164,7 @@ fn dl_cmd(path: String, resume: bool, stop_at: Option<u64>, ranges: u32) -> efra
                 dest.display()
             );
         }
-        Err(anitsu::Error::Cancelled) => {
+        Err(cloud::Error::Cancelled) => {
             println!(
                 "CANCELLED bytes={} arquivo={}",
                 done_now.load(Ordering::Relaxed),

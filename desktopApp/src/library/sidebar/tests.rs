@@ -1,5 +1,5 @@
 use super::*;
-use crate::anitsu::FileInfo;
+use crate::cloud::FileInfo;
 
 fn folder(name: &str) -> FileInfo {
     FileInfo {

@@ -2,7 +2,7 @@
 //! com rolagem própria. O estado de navegação e seleção fica em `main.rs`.
 
 use crate::App;
-use crate::anitsu::DirectoryListing;
+use crate::cloud::DirectoryListing;
 use crate::library::files::join_path;
 use crate::ui::icons;
 use crate::ui::icons::Icon;

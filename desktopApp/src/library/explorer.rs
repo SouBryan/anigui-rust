@@ -2,7 +2,7 @@
 //! contêiner de capítulos. O estado do explorador (`ExplorerState`) mora aqui também; a
 //! navegação entre telas continua em `main.rs`.
 
-use crate::anitsu::{DirectoryListing, FileInfo};
+use crate::cloud::{DirectoryListing, FileInfo};
 use crate::library::files::{is_media, join_path, natural_cmp};
 use crate::library::measures::{columns_for_width, drag_col, fit_table_cols};
 use crate::ui::format::{format_date, format_size};

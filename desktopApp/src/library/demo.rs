@@ -1,6 +1,6 @@
 //! Listagem fixa do modo `--demo`.
 
-use crate::anitsu::{DirectoryListing, FileInfo};
+use crate::cloud::{DirectoryListing, FileInfo};
 pub(crate) fn demo_listing() -> DirectoryListing {
     let entry = |name: &str, date: &str| FileInfo {
         name: name.to_owned(),

@@ -14,7 +14,7 @@ use std::time::Duration;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
-use crate::anitsu::SearchResponse;
+use crate::cloud::SearchResponse;
 use crate::downloads::{COVER_BUDGET, CoverCache};
 use crate::ui::images::decode_cover;
 use crate::{Msg, manga};
