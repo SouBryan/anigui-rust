@@ -6,6 +6,11 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Tela preta piscando ao entrar em tela cheia** no player embutido, no Windows. Sair da tela cheia também
+  ficou mais suave.
+
 ## [0.7.3] — 2026-12-27
 
 ### Adicionado
