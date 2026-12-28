@@ -1,6 +1,6 @@
 //! Abre endereços no navegador padrão.
 
-use crate::auth::Error;
+use crate::session::auth::Error;
 /// Abre a URL no navegador padrão.
 ///
 /// No Windows vai por `rundll32 url.dll,FileProtocolHandler`, que roda em outro processo e entrega

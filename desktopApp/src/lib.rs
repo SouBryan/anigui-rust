@@ -17,8 +17,10 @@ use crate::library::history::{History, Spot};
 use crate::platform::image_picker::pick_image;
 use crate::platform::{browser, json_cache, paths};
 use crate::reader::ReaderState;
+use crate::session::client::{load_saved, refresh_shared, session_client};
+use crate::session::{auth, vault};
 use crate::ui::gallery::paint_twice_background;
-use crate::ui::images::{decode_avatar, texture_from};
+use crate::ui::images::texture_from;
 use crate::ui::kit::{
     ButtonSpec, centered, confirm_card, draw_panel, notice_button, secondary_button, text,
     text_width_p, truncate, truncate_w,
@@ -28,13 +30,11 @@ use crate::ui::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, RADIUS_CARD, RADIUS_TABLE, SECONDARY_HALF,
     TRANSFER_PANEL_WIDTH, WHITE, font, install,
 };
-mod auth;
 mod catalog;
 mod catalog_ui;
 mod chapter;
 mod cloud;
 mod config;
-mod connect_ui;
 mod downloads;
 mod external;
 mod library;
@@ -49,18 +49,18 @@ mod presence;
 mod progress;
 mod reader;
 mod reader_ui;
+mod session;
 mod settings;
 #[cfg(test)]
 mod test_support;
 mod transfer;
 mod ui;
-mod vault;
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
+use crate::session::state::SessionState;
 use crate::ui::icons::Icon;
-use auth::SessionState;
 use catalog::CatalogState;
 use eframe::egui::{self, CornerRadius, Pos2, Rect, Sense, pos2, vec2};
 use player::PlayerState;
@@ -484,27 +484,6 @@ impl App {
         });
     }
 
-    fn poll_session(&mut self, _ctx: &egui::Context) {
-        let Some(rx) = self.session.rx.take() else {
-            return;
-        };
-        match rx.try_recv() {
-            Ok(Msg::Refreshed(Ok(fresh))) => {
-                if let Some(proxy) = &self.player.proxy
-                    && let Ok(cookie) = auth::cookie_from_session(&fresh)
-                    && let Ok(mut value) = proxy.cookie.lock()
-                {
-                    *value = cookie;
-                }
-                self.session.value = Some(fresh);
-                self.session.retry_at = 0.0;
-            }
-            Ok(_) => {}
-            Err(std::sync::mpsc::TryRecvError::Empty) => self.session.rx = Some(rx),
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
-        }
-    }
-
     fn poll_catalog(&mut self, _ctx: &egui::Context) {
         let Some(rx) = self.catalog.rx.take() else {
             return;
@@ -653,53 +632,6 @@ impl App {
                 .history
                 .push(Spot::Folder(self.explorer.path.clone()));
         }
-    }
-
-    fn load_start(&mut self, ctx: &egui::Context) {
-        self.phase = Phase::Loading;
-        self.spawn(ctx, load_msg);
-    }
-
-    fn login_start(&mut self, ctx: &egui::Context) {
-        self.phase = Phase::LoggingIn;
-        self.session.note = None;
-        let (listener, url, verifier) = match auth::login_begin() {
-            Ok(v) => v,
-            Err(e) => {
-                self.phase = Phase::Error(e.to_string());
-                return;
-            }
-        };
-        // Fica na tela de espera para dar para copiar o link se o navegador não abrir.
-        self.session.url = Some(url.clone());
-        self.spawn(ctx, move || {
-            if let Err(e) = browser::open_url(&url) {
-                eprintln!("login: {e}");
-            }
-            let session = match auth::login_wait(&listener, &verifier) {
-                Ok(s) => s,
-                Err(e) => return Msg::Failed(e.to_string()),
-            };
-            save_session(&session);
-            match session_client(session) {
-                Ok((session, client)) => match client.list("") {
-                    Ok(listing) => {
-                        let avatar = fetch_avatar(&session);
-                        let discord_name = discord_name(&session);
-                        Msg::Loaded(Loaded {
-                            session,
-                            listing,
-                            path: String::new(),
-                            avatar,
-                            discord_name,
-                        })
-                    }
-                    Err(e) => Msg::Failed(e.to_string()),
-                },
-                Err(Failure::Session(e)) => Msg::SessionExpired(e),
-                Err(e) => Msg::Failed(e.to_string()),
-            }
-        });
     }
 
     /// Abre um episódio da pasta atual e deixa os vizinhos na fila, para o fim do ep puxar o próximo.
@@ -1099,24 +1031,6 @@ impl App {
         }
     }
 
-    fn logout(&mut self) {
-        vault::clear();
-        self.session.value = None;
-        self.explorer.listing = None;
-        self.session.avatar = None;
-        self.explorer.path.clear();
-        self.explorer.history = History::new(Spot::Folder(String::new()));
-        self.explorer.selected.clear();
-        self.catalog.search = None;
-        self.catalog.hits.clear();
-        self.catalog.search_page = false;
-        self.catalog.query.clear();
-        self.profile_menu = false;
-        self.session.discord_name = None;
-        self.phase = Phase::LoggedOut;
-        self.settings.modal = None;
-    }
-
     fn go(&mut self, ctx: &egui::Context, path: String) {
         let spot = Spot::Folder(path);
         self.explorer.history.push(spot.clone());
@@ -1276,19 +1190,6 @@ impl App {
         self.go_internal(ctx, current);
     }
 
-    /// A sessão em uso foi recusada: se o cofre tem uma geração mais nova e viva, adota e recarrega
-    /// em vez de pedir login. Devolve se deu para resgatar.
-    fn adopt_fresher(&mut self, ctx: &egui::Context) -> bool {
-        let Some(saved) = self.session.value.as_ref().and_then(fresher_saved) else {
-            return false;
-        };
-        self.session.value = Some(saved);
-        self.session.note = None;
-        self.session.url = None;
-        self.refresh(ctx);
-        true
-    }
-
     /// Busca no Anitsu: é a única fonte que sabe o que existe de verdade no acervo. O catálogo
     /// local (nomes do Jikan) só entra quando o servidor não responde ou não acha nada.
     fn run_search(&mut self, ctx: &egui::Context) {
@@ -1362,43 +1263,6 @@ impl App {
         ctx.request_repaint();
     }
 
-    /// Login concluído: adota a sessão, retoma o que o clique pediu antes dele e, por último, busca o
-    /// catálogo se ainda não tem nenhum.
-    fn apply_loaded(&mut self, ctx: &egui::Context, loaded: Loaded) {
-        let Loaded {
-            session,
-            listing,
-            path,
-            avatar,
-            discord_name,
-        } = loaded;
-
-        self.session.value = Some(session);
-        self.explorer.listing = Some(listing);
-        self.explorer.path = path;
-        self.phase = Phase::Ready;
-        self.rx = None;
-        self.session.note = None;
-        self.session.url = None;
-        self.explorer.scroll = 0.0;
-        self.explorer.selected.clear();
-        if let Some(name) = discord_name {
-            self.session.discord_name = Some(name);
-        }
-        if let Some(bytes) = avatar {
-            if let Some(tex) = decode_avatar(ctx, &bytes) {
-                self.session.avatar = Some(tex);
-            }
-        }
-        // Antes de retomar o clique: quem abre o app direto no player (ou cai no login e volta
-        // para ele) precisa do catálogo tanto quanto quem abre a tela, senão a série fica sem capa,
-        // sem nome bonito e sem o botão do site.
-        if !self.demo && self.catalog.entries.is_none() {
-            self.catalog.load_catalog(ctx);
-        }
-        self.resume_pending(ctx);
-    }
-
     /// O que o clique pediu antes do login: player, pasta, leitor ou capítulo de contêiner. Devolve
     /// true quando entrou numa pasta, que é o único caso que encerra o tratamento do login.
     fn resume_pending(&mut self, ctx: &egui::Context) -> bool {
@@ -1422,39 +1286,6 @@ impl App {
             self.reader_open_inner(ctx, source, name);
         }
         false
-    }
-
-    /// Token recusado. Antes de jogar a sessão fora, confere o cofre: outra thread ou instância pode
-    /// já ter renovado o token que falhou aqui. O cofre fica como está mesmo quando não dá para
-    /// resgatar: apagar aqui transformava um 403 passageiro (host bloqueando, conta fora do ar) em
-    /// login obrigatório.
-    fn apply_session_expired(&mut self, ctx: &egui::Context, e: String) {
-        self.rx = None;
-        if !self.adopt_fresher(ctx) {
-            self.session.value = None;
-            self.explorer.listing = None;
-            self.session.note = Some(e);
-            self.session.url = None;
-            self.phase = Phase::LoggedOut;
-        }
-    }
-
-    /// Falha de carregamento qualquer. No 401 vale a mesma conferência do token recusado: pode ser
-    /// um token que o cofre já trocou.
-    fn apply_failed(&mut self, ctx: &egui::Context, e: String) {
-        self.session.url = None;
-        self.rx = None;
-        let vencida = e.contains("HTTP 401");
-        if vencida && self.adopt_fresher(ctx) {
-            return;
-        }
-        if vencida {
-            self.session.value = None;
-            self.explorer.listing = None;
-            self.phase = Phase::LoggedOut;
-        } else {
-            self.phase = Phase::Error(e);
-        }
     }
 
     /// Resultado da busca: o do servidor manda; vazio ou fora do ar, o catálogo local cobre.
@@ -2734,222 +2565,6 @@ fn star_notice_buttons(card: Rect) -> (Rect, Rect) {
     (close, star)
 }
 
-fn load_saved() -> Result<Option<Value>, String> {
-    let Some(raw) = vault::load()? else {
-        return Ok(None);
-    };
-    let session: Value =
-        serde_json::from_str(&raw).map_err(|e| format!("sessão salva inválida: {e}"))?;
-    Ok(Some(session))
-}
-
-/// Nome de exibição do Discord (`global_name`), não o @.
-fn discord_name(session: &Value) -> Option<String> {
-    let token = session["provider_token"].as_str()?;
-    let http = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .user_agent("AniGUI/0.3")
-        .build()
-        .ok()?;
-    let body: Value = http
-        .get("https://discord.com/api/users/@me")
-        .bearer_auth(token)
-        .send()
-        .ok()?
-        .json()
-        .ok()?;
-    body["global_name"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| body["username"].as_str())
-        .map(|s| s.trim().to_owned())
-}
-
-/// Falha ao entrar no acervo. `Session` é token recusado: limpar o vault e pedir login de novo,
-/// porque repetir com a mesma sessão salva dá sempre o mesmo erro (o usuário ficava preso no
-/// "Tentar de novo"). O resto (rede, servidor fora) aceita retry.
-enum Failure {
-    Session(String),
-    Other(String),
-}
-
-impl std::fmt::Display for Failure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Failure::Session(e) | Failure::Other(e) => f.write_str(e),
-        }
-    }
-}
-
-impl From<Failure> for String {
-    fn from(f: Failure) -> String {
-        f.to_string()
-    }
-}
-
-/// Quantas vezes a listagem inicial é tentada antes de desistir da sessão salva.
-const AUTH_ATTEMPTS: u32 = 3;
-
-/// O que fazer quando a listagem inicial falha.
-#[derive(Debug, PartialEq)]
-enum LoadStep {
-    /// 401/403: renova a sessão e tenta de novo.
-    Retry,
-    /// 401/403 na última tentativa, ou refresh recusado: cai no login.
-    Denied,
-    /// Rede, servidor fora, resposta estranha: tela de erro com "Tentar de novo".
-    Fail,
-}
-
-fn load_step(err: &cloud::Error, attempt: u32) -> LoadStep {
-    let denied = matches!(
-        err,
-        cloud::Error::Status {
-            status: 401 | 403,
-            ..
-        }
-    );
-    match (denied, attempt >= AUTH_ATTEMPTS) {
-        (false, _) => LoadStep::Fail,
-        (true, true) => LoadStep::Denied,
-        (true, false) => LoadStep::Retry,
-    }
-}
-
-/// A conta entrou no Discord mas o acervo não a aceita (novo cadastro, inativo ou removido).
-fn denied_note(err: &str) -> String {
-    format!(
-        "o acervo não liberou esta conta ({err}). Entre com outra conta do Discord que tenha acesso."
-    )
-}
-
-/// Carrega a sessão salva e lista o acervo. Em `401`/`403` renova e tenta de novo:
-/// o relógio local não é confiável para dizer que o token ainda vale, e uma conta sem
-/// acesso precisa sair do loop em vez de repetir o erro para sempre.
-fn load_msg() -> Msg {
-    let mut session = match load_saved() {
-        Ok(None) => return Msg::LoggedOut,
-        Ok(Some(session)) => session,
-        Err(e) => return Msg::Failed(e.to_string()),
-    };
-    let mut last = String::new();
-    for attempt in 1..=AUTH_ATTEMPTS {
-        let (current, client) = match session_client(session) {
-            Ok(pair) => pair,
-            Err(Failure::Session(e)) => return Msg::SessionExpired(e),
-            Err(e) => return Msg::Failed(e.to_string()),
-        };
-        match client.list("") {
-            Ok(listing) => {
-                let avatar = fetch_avatar(&current);
-                let discord_name = discord_name(&current);
-                return Msg::Loaded(Loaded {
-                    session: current,
-                    listing,
-                    path: String::new(),
-                    avatar,
-                    discord_name,
-                });
-            }
-            Err(e) => match load_step(&e, attempt) {
-                LoadStep::Fail => return Msg::Failed(e.to_string()),
-                LoadStep::Retry => {
-                    last = e.to_string();
-                    match refresh_shared(&current) {
-                        Ok(fresh) => session = fresh,
-                        Err(err) => return Msg::SessionExpired(denied_note(&err.to_string())),
-                    }
-                }
-                LoadStep::Denied => return Msg::SessionExpired(denied_note(&e.to_string())),
-            },
-        }
-    }
-    Msg::SessionExpired(denied_note(&last))
-}
-
-/// Uma renovação por vez. A API gira o refresh token a cada renovação (ver API-ANITSU.md): duas
-/// threads gastando o mesmo token fazem a segunda ser recusada, e a recusa derrubava a sessão.
-/// `ja_renovada` diz se o cofre já tem uma sessão melhor, checado dentro do cadeado: quem chega
-/// depois não gasta o token de novo, só usa o resultado de quem renovou.
-fn refresh_once<F, G>(session: &Value, ja_renovada: G, fetch: F) -> Result<Value, auth::Error>
-where
-    G: Fn(&Value) -> Option<Value>,
-    F: FnOnce(&Value) -> Result<Value, auth::Error>,
-{
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(fresher) = ja_renovada(session) {
-        return Ok(fresher);
-    }
-    fetch(session)
-}
-
-fn refresh_shared(session: &Value) -> Result<Value, auth::Error> {
-    // As capturas do README rodam com uma cópia do cofre: renovar ali giraria o token de verdade e
-    // derrubaria a sessão de quem está logado.
-    if std::env::var_os("ANIGUI_NO_REFRESH").is_some() {
-        return Ok(session.clone());
-    }
-    let fresh = refresh_once(session, fresher_saved, |atual| match auth::refresh(atual) {
-        Ok(fresh) => Ok(fresh),
-        // A recusa pode ser o token girado por outra instância entre a checagem e a chamada.
-        Err(e) => match fresher_saved(atual) {
-            Some(fresher) => Ok(fresher),
-            None => Err(e),
-        },
-    })?;
-    save_session(&fresh);
-    Ok(fresh)
-}
-
-/// Sessão do cofre que já vale mais que esta: outra thread ou instância renovou enquanto esta
-/// esperava, e gastar o mesmo refresh token de novo só queimaria a sessão.
-fn fresher_saved(current: &Value) -> Option<Value> {
-    let saved = load_saved().ok().flatten()?;
-    is_fresher(current, &saved, auth::now()).then_some(saved)
-}
-
-/// O cofre guarda uma sessão de outra geração, e ela ainda vale?
-fn is_fresher(current: &Value, saved: &Value, now: i64) -> bool {
-    saved["access_token"].as_str().is_some()
-        && saved["access_token"] != current["access_token"]
-        && !auth::needs_refresh(saved, now)
-}
-
-/// Grava a sessão no cofre. Falhar em silêncio aqui perde o refresh token novo para sempre: o
-/// antigo já foi girado e não vale mais.
-fn save_session(session: &Value) {
-    let gravado = serde_json::to_string(session)
-        .map_err(|e| e.to_string())
-        .and_then(|text| vault::save(&text));
-    if let Err(e) = gravado {
-        eprintln!("sessão não gravada no cofre: {e}");
-    }
-}
-
-fn session_client(session: Value) -> Result<(Value, cloud::Client), Failure> {
-    let session = if auth::needs_refresh(&session, auth::now()) {
-        if session["refresh_token"].as_str().is_none() {
-            return Err(Failure::Session(
-                "sessão salva sem refresh_token".to_owned(),
-            ));
-        }
-        refresh_shared(&session).map_err(|e| {
-            if e.is_auth() {
-                Failure::Session(e.to_string())
-            } else {
-                Failure::Other(e.to_string())
-            }
-        })?
-    } else {
-        session
-    };
-    let cookie = auth::cookie_from_session(&session).map_err(|e| Failure::Other(e.to_string()))?;
-    let client = cloud::Client::new(cloud::default_base(), &cookie)
-        .map_err(|e| Failure::Other(e.to_string()))?;
-    Ok((session, client))
-}
-
 /// Pasta do episódio: `Animes/B/Naruto/01.mkv` -> `Animes/B/Naruto`.
 fn anime_of(path: &str) -> Option<String> {
     path.rsplit_once('/').map(|(dir, _)| dir.to_owned())
@@ -3948,73 +3563,6 @@ fn arg_value(args: &[String], key: &str) -> Option<String> {
         .position(|a| a == key)
         .and_then(|i| args.get(i + 1))
         .cloned()
-}
-
-fn value_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
-    let mut cur = v;
-    for key in path {
-        cur = cur.get(*key)?;
-    }
-    cur.as_str()
-}
-
-fn display_name(session: &Value) -> String {
-    // `global_name` primeiro: no Discord atual é o nome de exibição. `full_name`/`name` do Supabase
-    // guardam o @ (handle) e o handle com o `#0000` antigo, que o Discord aposentou em 2023.
-    for path in [
-        &["user", "user_metadata", "custom_claims", "global_name"][..],
-        &[
-            "user",
-            "identities",
-            "0",
-            "identity_data",
-            "custom_claims",
-            "global_name",
-        ][..],
-        &["user", "user_metadata", "preferred_username"][..],
-        &["user", "user_metadata", "full_name"][..],
-        &["user", "user_metadata", "name"][..],
-        &["user", "email"][..],
-    ] {
-        if let Some(v) = value_at(session, path) {
-            // Sessão antiga pode trazer `nome#0000`: o discriminador não faz parte do nome.
-            let v = v.split('#').next().unwrap_or(v).trim();
-            if !v.is_empty() {
-                return v.to_owned();
-            }
-        }
-    }
-    "Conta".to_owned()
-}
-
-fn avatar_url(session: &Value) -> Option<String> {
-    for path in [
-        &["user", "user_metadata", "avatar_url"][..],
-        &["user", "user_metadata", "picture"][..],
-        &["user", "identities", "0", "identity_data", "avatar_url"][..],
-    ] {
-        if let Some(v) = value_at(session, path) {
-            if v.starts_with("https://") {
-                return Some(v.to_owned());
-            }
-        }
-    }
-    None
-}
-
-fn fetch_avatar(session: &Value) -> Option<Vec<u8>> {
-    let url = avatar_url(session)?;
-    let http = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .user_agent("AniGUI/0.1")
-        .build()
-        .ok()?;
-    let resp = http.get(url).send().ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let bytes = resp.bytes().ok()?.to_vec();
-    (bytes.len() <= 2_000_000).then_some(bytes)
 }
 
 fn refresh_cmd() -> eframe::Result<()> {

@@ -11,118 +11,6 @@ use crate::test_support::{app_de_teste, entrada_do_catalogo, playlist_de_teste, 
 use crate::ui::format::format_speed;
 
 #[test]
-fn renovacoes_simultaneas_gastam_um_token_so_e_todas_saem_com_o_novo() {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    let agora = 1_900_000_000i64;
-    let inicial = serde_json::json!({
-        "access_token": "a1", "refresh_token": "r1", "expires_at": agora + 10
-    });
-    let renovado = serde_json::json!({
-        "access_token": "a2", "refresh_token": "r2", "expires_at": agora + 3600
-    });
-    let cofre: Mutex<Option<Value>> = Mutex::new(None);
-    let chamadas = AtomicU32::new(0);
-
-    std::thread::scope(|escopo| {
-        for _ in 0..4 {
-            escopo.spawn(|| {
-                let fresh = refresh_once(
-                    &inicial,
-                    |atual| {
-                        let guardado = cofre.lock().unwrap().clone()?;
-                        is_fresher(atual, &guardado, agora).then_some(guardado)
-                    },
-                    |_| {
-                        chamadas.fetch_add(1, Ordering::SeqCst);
-                        std::thread::sleep(std::time::Duration::from_millis(40));
-                        *cofre.lock().unwrap() = Some(renovado.clone());
-                        Ok(renovado.clone())
-                    },
-                )
-                .unwrap();
-                assert_eq!(
-                    fresh["access_token"], "a2",
-                    "quem esperou sai com o token novo"
-                );
-            });
-        }
-    });
-
-    assert_eq!(
-        chamadas.load(Ordering::SeqCst),
-        1,
-        "um POST para o mesmo refresh token"
-    );
-}
-
-#[test]
-fn o_cofre_so_vale_mais_que_a_sessao_atual_se_for_de_outra_geracao_e_estiver_viva() {
-    let agora = 1_900_000_000i64;
-    let atual = serde_json::json!({
-        "access_token": "a1", "refresh_token": "r1", "expires_at": agora + 10
-    });
-
-    assert!(
-        !is_fresher(&atual, &atual.clone(), agora),
-        "mesmo token não é sessão nova"
-    );
-
-    let girado = serde_json::json!({
-        "access_token": "a2", "refresh_token": "r2", "expires_at": agora + 3600
-    });
-    assert!(
-        is_fresher(&atual, &girado, agora),
-        "outra geração e viva vale mais"
-    );
-
-    let vencido = serde_json::json!({
-        "access_token": "a2", "refresh_token": "r2", "expires_at": agora - 1
-    });
-    assert!(
-        !is_fresher(&atual, &vencido, agora),
-        "sessão vencida não salva ninguém"
-    );
-
-    let sem_token = serde_json::json!({ "refresh_token": "r2" });
-    assert!(
-        !is_fresher(&atual, &sem_token, agora),
-        "cofre sem access_token não serve"
-    );
-}
-
-#[test]
-fn conta_sem_acesso_sai_do_loop_em_tres_tentativas() {
-    let sem_acesso = cloud::Error::Status {
-        status: 403,
-        detail: "sem acesso".to_owned(),
-    };
-    assert_eq!(load_step(&sem_acesso, 1), LoadStep::Retry);
-    assert_eq!(load_step(&sem_acesso, 2), LoadStep::Retry);
-    assert_eq!(load_step(&sem_acesso, AUTH_ATTEMPTS), LoadStep::Denied);
-
-    let vencido = cloud::Error::Status {
-        status: 401,
-        detail: "token".to_owned(),
-    };
-    assert_eq!(load_step(&vencido, 1), LoadStep::Retry);
-    assert_eq!(load_step(&vencido, AUTH_ATTEMPTS), LoadStep::Denied);
-
-    // Servidor fora ou rede caída não podem derrubar a sessão do usuário.
-    let fora = cloud::Error::Status {
-        status: 503,
-        detail: "fora do ar".to_owned(),
-    };
-    assert_eq!(load_step(&fora, 1), LoadStep::Fail);
-    assert_eq!(load_step(&fora, AUTH_ATTEMPTS), LoadStep::Fail);
-    assert_eq!(
-        load_step(&cloud::Error::Cancelled, AUTH_ATTEMPTS),
-        LoadStep::Fail
-    );
-}
-
-#[test]
 fn aviso_de_estrela_cabe_no_canto_do_explorador() {
     let panel = Rect::from_min_size(pos2(16.0, 16.0), vec2(1000.0, 560.0));
     let card = notice_rect(panel, notice_top(panel), STAR_NOTICE_H);
@@ -408,16 +296,6 @@ fn second_click_right_after_opening_a_folder_asks_to_download_it() {
         !is_folder_double(0.5, true),
         "fora da janela do duplo clique"
     );
-}
-
-#[test]
-fn sessao_salva_sem_refresh_token_pede_login() {
-    // Sem isso o app ficava no "Tentar de novo" para sempre com um vault quebrado.
-    match session_client(serde_json::json!({ "access_token": "a" })) {
-        Err(Failure::Session(_)) => {}
-        Err(Failure::Other(e)) => panic!("deveria pedir login, veio erro de rede: {e}"),
-        Ok(_) => panic!("sessão sem refresh_token não deveria montar cliente"),
-    }
 }
 
 #[test]
@@ -896,31 +774,6 @@ fn progress_roundtrips_and_a_corrupt_file_means_empty() {
     assert!(progress::load_from(&path).is_none());
     assert!(progress::load_from(&dir.join("nao-existe.json")).is_none());
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn nome_no_cabecalho_e_o_de_exibicao_nao_o_arroba() {
-    // Sessão real de Discord: `full_name`/`name` trazem o @ e o `#0000` aposentado.
-    let session = serde_json::json!({
-        "user": {
-            "email": "pessoa@exemplo.com",
-            "user_metadata": {
-                "full_name": "soubryan",
-                "name": "soubryan#0",
-                "custom_claims": { "global_name": "Bryan_" }
-            }
-        }
-    });
-    assert_eq!(display_name(&session), "Bryan_");
-
-    // Sessão sem `global_name` (conta antiga): cai no @, já sem o discriminador.
-    let velha = serde_json::json!({
-        "user": { "user_metadata": { "full_name": "soubryan", "name": "soubryan#0000" } }
-    });
-    assert_eq!(display_name(&velha), "soubryan");
-
-    // Sem nada de nome, nem o e-mail vazio viram um cartão em branco.
-    assert_eq!(display_name(&serde_json::json!({})), "Conta");
 }
 
 #[test]
@@ -1730,92 +1583,6 @@ fn cover_cache_evicts_lru_above_budget() {
     assert_eq!(cache.get(1), Some(&"a"));
     assert_eq!(cache.get(2), None);
     assert_eq!(cache.get(3), Some(&"c"));
-}
-
-#[test]
-fn login_concluido_adota_a_listagem_e_reseta_a_tela() {
-    let ctx = egui::Context::default();
-    let mut app = app_de_teste();
-    app.phase = Phase::Loading;
-    app.explorer.scroll = 120.0;
-    app.explorer.selected.insert("Animes/antigo.mkv".to_owned());
-    app.session.note = Some("nota velha".to_owned());
-    app.session.url = Some("http://login".to_owned());
-
-    app.apply_loaded(
-        &ctx,
-        Loaded {
-            session: serde_json::json!({"user": {"id": "u1"}}),
-            listing: demo_listing(),
-            path: "Animes".to_owned(),
-            avatar: None,
-            discord_name: Some("Bryan_".to_owned()),
-        },
-    );
-
-    assert!(
-        matches!(&app.phase, Phase::Ready),
-        "o login concluído libera a tela"
-    );
-    assert_eq!(app.explorer.path, "Animes");
-    assert!(app.explorer.listing.is_some());
-    assert_eq!(app.explorer.scroll, 0.0, "a tela volta ao topo");
-    assert!(
-        app.explorer.selected.is_empty(),
-        "a seleção da sessão anterior não sobrevive"
-    );
-    assert!(
-        app.session.note.is_none(),
-        "nota do login anterior sai de cena"
-    );
-    assert!(app.session.url.is_none());
-    assert!(app.session.value.is_some());
-    assert_eq!(app.session.discord_name.as_deref(), Some("Bryan_"));
-}
-
-#[test]
-fn token_recusado_sem_cofre_mais_novo_pede_login() {
-    let ctx = egui::Context::default();
-    let mut app = app_de_teste();
-    app.phase = Phase::Ready;
-    app.explorer.listing = Some(demo_listing());
-    app.rx = Some(std::sync::mpsc::channel().1);
-
-    app.apply_session_expired(&ctx, "token vencido".to_owned());
-
-    assert!(app.rx.is_none(), "o canal da carga antiga é descartado");
-    assert!(app.explorer.listing.is_none());
-    assert_eq!(app.session.note.as_deref(), Some("token vencido"));
-    assert!(matches!(&app.phase, Phase::LoggedOut));
-}
-
-#[test]
-fn falha_401_pede_login_e_o_resto_vira_erro_na_tela() {
-    let ctx = egui::Context::default();
-    let mut app = app_de_teste();
-    app.phase = Phase::Ready;
-    app.explorer.listing = Some(demo_listing());
-
-    app.apply_failed(&ctx, "HTTP 401 Unauthorized".to_owned());
-
-    assert!(
-        matches!(&app.phase, Phase::LoggedOut),
-        "401 é token vencido: volta para o login"
-    );
-    assert!(app.explorer.listing.is_none());
-
-    let sessao = serde_json::json!({"access_token": "a"});
-    let mut app = app_de_teste();
-    app.phase = Phase::Ready;
-    app.session.value = Some(sessao.clone());
-
-    app.apply_failed(&ctx, "HTTP 500".to_owned());
-
-    match &app.phase {
-        Phase::Error(e) => assert_eq!(e, "HTTP 500"),
-        _ => panic!("500 é falha de carga, não logout"),
-    }
-    assert_eq!(app.session.value, Some(sessao), "só o 401 derruba a sessão");
 }
 
 #[test]

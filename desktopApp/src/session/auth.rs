@@ -4,18 +4,14 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use eframe::egui;
 use rand::RngCore;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
-
-use crate::Msg;
 
 fn auth_base() -> &'static str {
     crate::config::supabase_url()
@@ -300,71 +296,6 @@ pub fn session_from_cookie(cookie: &str) -> Option<Value> {
     let raw = joined.strip_prefix("base64-")?;
     let json = URL_SAFE_NO_PAD.decode(raw).ok()?;
     serde_json::from_slice(&json).ok()
-}
-
-/// Sessão do provedor: o JSON que vira o Cookie da nuvem, o perfil que o cabeçalho mostra e a
-/// renovação em segundo plano. As telas (login e o chip do perfil) ficam em `main.rs` e
-/// `header.rs`.
-pub struct SessionState {
-    /// JSON devolvido pelo Supabase: tokens, validade e o perfil.
-    pub value: Option<Value>,
-    /// Renovação em andamento.
-    pub rx: Option<Receiver<Msg>>,
-    /// Antes disso não vale a pena tentar renovar de novo (evita laço quando a rede caiu).
-    pub retry_at: f64,
-    /// Por que a sessão salva caiu, mostrado na tela de login.
-    pub note: Option<String>,
-    /// URL de autorização em andamento, para copiar se o navegador não abrir.
-    pub url: Option<String>,
-    /// Nome do perfil (o `global_name` do Discord, do `/users/@me`).
-    pub discord_name: Option<String>,
-    /// Avatar do perfil, já decodificado.
-    pub avatar: Option<egui::TextureHandle>,
-}
-
-impl Default for SessionState {
-    fn default() -> Self {
-        Self {
-            value: None,
-            rx: None,
-            retry_at: 0.0,
-            note: None,
-            url: None,
-            discord_name: None,
-            avatar: None,
-        }
-    }
-}
-
-impl SessionState {
-    /// Renova a sessão em segundo plano. Quem pega o resultado e põe o Cookie novo no proxy
-    /// do player é o `poll_session` do app.
-    /// Quem decide é o servidor (401 no proxy) e não o relógio local: máquina com a hora
-    /// errada nunca acharia que o token venceu.
-    pub(crate) fn refresh(&mut self, ctx: &egui::Context) {
-        if self.rx.is_some() {
-            return;
-        }
-        let now = ctx.input(|i| i.time);
-        if now < self.retry_at {
-            return;
-        }
-        let Some(session) = self.value.clone() else {
-            return;
-        };
-        self.retry_at = now + 30.0;
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.rx = Some(rx);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let msg = match crate::refresh_shared(&session) {
-                Ok(fresh) => Msg::Refreshed(Ok(fresh)),
-                Err(e) => Msg::Refreshed(Err(e.to_string())),
-            };
-            let _ = tx.send(msg);
-            ctx.request_repaint();
-        });
-    }
 }
 
 #[cfg(test)]
