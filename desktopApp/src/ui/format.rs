@@ -1,6 +1,7 @@
 //! Tamanhos, datas, velocidade e duração no formato que a tela mostra.
 
-pub fn format_size(bytes: i64) -> String {
+/// Tamanho em bytes para leitura.
+pub(crate) fn format_size(bytes: i64) -> String {
     if bytes < 1024 {
         return format!("{bytes} B");
     }
@@ -18,7 +19,8 @@ pub fn format_size(bytes: i64) -> String {
     }
 }
 
-pub fn format_date(s: &str) -> String {
+/// Data da listagem como `Jan 5, 2024`.
+pub(crate) fn format_date(s: &str) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -37,7 +39,8 @@ pub fn format_date(s: &str) -> String {
     s.to_owned()
 }
 
-pub fn format_speed(bytes_per_sec: f64) -> String {
+/// Velocidade em bytes e em bits por segundo.
+pub(crate) fn format_speed(bytes_per_sec: f64) -> String {
     if !bytes_per_sec.is_finite() || bytes_per_sec <= 0.0 {
         return "0 KB/s (0.0 Mbps)".to_owned();
     }
@@ -49,6 +52,7 @@ pub fn format_speed(bytes_per_sec: f64) -> String {
     }
 }
 
+/// Tempo de vídeo para leitura.
 pub(crate) fn mmss(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
     format!("{:02}:{:02}", s / 60, s % 60)

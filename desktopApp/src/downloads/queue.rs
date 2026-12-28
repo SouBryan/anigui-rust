@@ -7,37 +7,41 @@ use std::sync::{Arc, Mutex};
 
 static NEXT_JOB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-pub fn next_job_id() -> u64 {
+/// Número de um download novo, único enquanto o app roda.
+fn next_job_id() -> u64 {
     NEXT_JOB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Um download da fila, com o progresso e as bandeiras de pausar e cancelar.
 #[derive(Clone)]
-pub struct Job {
-    pub id: u64,
-    pub name: String,
-    pub remote: String,
-    pub dest: std::path::PathBuf,
-    pub done: u64,
-    pub total: u64,
-    pub speed_bps: f64,
-    pub speed_last_done: Option<u64>,
-    pub speed_sample_at: Option<std::time::Instant>,
-    pub speed_accum_bytes: u64,
-    pub error: Option<String>,
-    pub waiting: bool,
-    pub cancelled: bool,
-    pub started: bool,
-    pub finished: bool,
-    pub cancel: Arc<std::sync::atomic::AtomicBool>,
-    pub pause: Arc<std::sync::atomic::AtomicBool>,
+pub(crate) struct Job {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+    pub(crate) remote: String,
+    pub(crate) dest: std::path::PathBuf,
+    pub(crate) done: u64,
+    pub(crate) total: u64,
+    pub(crate) speed_bps: f64,
+    pub(crate) speed_last_done: Option<u64>,
+    pub(crate) speed_sample_at: Option<std::time::Instant>,
+    pub(crate) speed_accum_bytes: u64,
+    pub(crate) error: Option<String>,
+    pub(crate) waiting: bool,
+    pub(crate) cancelled: bool,
+    pub(crate) started: bool,
+    pub(crate) finished: bool,
+    pub(crate) cancel: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) pause: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Job {
-    pub fn is_active(&self) -> bool {
+    /// Ainda não terminou, não foi cancelado e não falhou.
+    pub(crate) fn is_active(&self) -> bool {
         !self.finished && !self.cancelled && self.error.is_none()
     }
 
-    pub fn reset_speed(&mut self) {
+    /// Zera a medida de velocidade.
+    pub(crate) fn reset_speed(&mut self) {
         self.speed_bps = 0.0;
         self.speed_last_done = None;
         self.speed_sample_at = None;
@@ -46,7 +50,7 @@ impl Job {
 
     /// Calcula velocidade real a partir dos bytes baixados desde a amostra anterior.
     /// A primeira amostra da sessão apenas ancora o offset (evita pico falso ao retomar).
-    pub fn record_progress(&mut self, done: u64, total: u64, now: std::time::Instant) {
+    fn record_progress(&mut self, done: u64, total: u64, now: std::time::Instant) {
         self.done = done;
         self.total = total;
         let Some(prev) = self.speed_last_done else {
@@ -78,7 +82,7 @@ impl Job {
 
 /// Por que um download parou antes do fim.
 #[derive(Debug)]
-pub enum JobError {
+pub(crate) enum JobError {
     /// Cancelado pelo usuário: sai da fila sem mostrar erro.
     Cancelled,
     Failed(String),
@@ -93,9 +97,11 @@ impl From<cloud::Error> for JobError {
     }
 }
 
-pub type Jobs = Arc<Mutex<Vec<Job>>>;
+/// A fila, dividida entre a tela e as threads.
+pub(crate) type Jobs = Arc<Mutex<Vec<Job>>>;
 
-pub fn new_job(remote: String, name: String, dest: std::path::PathBuf, size: i64) -> Job {
+/// Download novo, esperando a vez.
+pub(crate) fn new_job(remote: String, name: String, dest: std::path::PathBuf, size: i64) -> Job {
     Job {
         id: next_job_id(),
         name,
@@ -117,21 +123,24 @@ pub fn new_job(remote: String, name: String, dest: std::path::PathBuf, size: i64
     }
 }
 
-pub fn find_job_mut(jobs: &mut [Job], id: u64) -> Option<&mut Job> {
+pub(crate) fn find_job_mut(jobs: &mut [Job], id: u64) -> Option<&mut Job> {
     jobs.iter_mut().find(|j| j.id == id)
 }
 
-pub fn clear_done_jobs(jobs: &mut Vec<Job>) {
+/// Tira da fila o que terminou, foi cancelado ou falhou.
+pub(crate) fn clear_done_jobs(jobs: &mut Vec<Job>) {
     jobs.retain(|j| j.is_active());
 }
 
-pub fn apply_job_progress(jobs: &mut [Job], id: u64, done: u64, total: u64) {
+/// Anota o progresso de um download.
+pub(crate) fn apply_job_progress(jobs: &mut [Job], id: u64, done: u64, total: u64) {
     if let Some(job) = find_job_mut(jobs, id) {
         job.record_progress(done, total, std::time::Instant::now());
     }
 }
 
-pub fn finish_job(jobs: &mut [Job], id: u64, result: Result<(), JobError>) {
+/// Marca como um download acabou: pronto, cancelado ou com erro.
+pub(crate) fn finish_job(jobs: &mut [Job], id: u64, result: Result<(), JobError>) {
     if let Some(job) = find_job_mut(jobs, id) {
         job.started = false;
         job.reset_speed();
@@ -152,7 +161,7 @@ pub fn finish_job(jobs: &mut [Job], id: u64, result: Result<(), JobError>) {
 /// Enfileira na subpasta que o `layout` manda, criada quando o job começa.
 /// Reserva destino único considerando disco, fila ativa e parciais órfãos.
 /// Ignora se o mesmo `remote` já estiver ativo na fila.
-pub fn enqueue_download(
+pub(crate) fn enqueue_download(
     jobs: &mut Vec<Job>,
     dir: &std::path::Path,
     layout: Layout,
@@ -179,7 +188,7 @@ pub fn enqueue_download(
 }
 
 /// Enfileira os arquivos de uma pasta baixada inteira (`root` na nuvem).
-pub fn enqueue_plan_files(
+pub(crate) fn enqueue_plan_files(
     jobs: &mut Vec<Job>,
     dir: &std::path::Path,
     layout: Layout,

@@ -4,6 +4,7 @@ use eframe::glow;
 use eframe::glow::HasContext;
 use std::ffi::{CStr, c_char, c_void};
 
+/// Textura onde o mpv desenha.
 pub(crate) struct Target {
     pub(crate) fbo: glow::Framebuffer,
     pub(crate) tex: glow::Texture,
@@ -11,6 +12,7 @@ pub(crate) struct Target {
     pub(crate) h: i32,
 }
 
+/// O retângulo que leva a textura para a tela.
 pub(crate) struct Quad {
     pub(crate) program: glow::Program,
     pub(crate) vao: glow::VertexArray,

@@ -9,6 +9,7 @@ use eframe::egui::{self};
 use serde_json::Value;
 use std::sync::mpsc::TryRecvError;
 
+/// O que uma thread de carga manda para o app.
 pub(crate) enum Msg {
     Loaded(Loaded),
     LoggedOut,
@@ -29,6 +30,7 @@ pub(crate) struct Loaded {
 }
 
 impl App {
+    /// Roda `f` em segundo plano; a resposta chega em [`App::apply`].
     pub(crate) fn spawn(&mut self, ctx: &egui::Context, f: impl FnOnce() -> Msg + Send + 'static) {
         let (tx, rx) = std::sync::mpsc::channel();
         self.rx = Some(rx);
@@ -39,6 +41,7 @@ impl App {
         });
     }
 
+    /// Aplica uma mensagem de segundo plano ao estado.
     pub(crate) fn apply(&mut self, ctx: &egui::Context, msg: Msg) {
         match msg {
             Msg::Loaded(loaded) => self.apply_loaded(ctx, loaded),
@@ -57,6 +60,7 @@ impl App {
         ctx.request_repaint();
     }
 
+    /// Recolhe, a cada quadro, o que chegou das threads.
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
         self.poll_reader(ctx);
         self.poll_session(ctx);

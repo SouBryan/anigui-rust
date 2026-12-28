@@ -12,21 +12,22 @@ use eframe::egui::{self};
 use serde_json::Value;
 use std::sync::Arc;
 
-pub struct ReaderState {
+/// Estado do leitor: o capítulo aberto, o progresso e o contêiner.
+pub(crate) struct ReaderState {
     /// Capítulo aberto, se houver.
-    pub current: Option<Reader>,
+    pub(crate) current: Option<Reader>,
     /// Muda a cada abertura: mensagem de uma sessão antiga é descartada pelo número.
-    pub seq: u64,
-    pub tx: std::sync::mpsc::Sender<ReaderMsg>,
-    pub rx: std::sync::mpsc::Receiver<ReaderMsg>,
+    pub(crate) seq: u64,
+    pub(crate) tx: std::sync::mpsc::Sender<ReaderMsg>,
+    pub(crate) rx: std::sync::mpsc::Receiver<ReaderMsg>,
     /// Página em que cada capítulo parou, por caminho remoto.
-    pub progress: progress::Store,
+    pub(crate) progress: progress::Store,
     /// Contêiner aberto no acervo: capítulos guardados dentro de um zip/rar.
-    pub container: Option<Container>,
+    pub(crate) container: Option<Container>,
 }
 
 impl ReaderState {
-    pub fn new(demo: bool) -> Self {
+    pub(crate) fn new(demo: bool) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         Self {
             current: None,
@@ -43,7 +44,7 @@ impl ReaderState {
     }
 
     /// Fecha o capítulo: guarda a página, avisa a thread para parar e limpa o cache que sobra.
-    pub fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         self.save_progress();
         if let Some(reader) = self.current.take() {
             reader
@@ -55,7 +56,7 @@ impl ReaderState {
 
     /// Arquivos que a poda não pode tirar: o capítulo aberto e o contêiner listado, de onde os
     /// outros capítulos ainda vão ser extraídos.
-    pub fn protected_files(&self) -> Vec<std::path::PathBuf> {
+    pub(crate) fn protected_files(&self) -> Vec<std::path::PathBuf> {
         let chapter = self.current.as_ref().map(|reader| reader.file.clone());
         let container = match self.container.as_ref().map(|container| &container.source) {
             Some(ContainerSource::File(path)) => Some(path.clone()),
@@ -65,13 +66,13 @@ impl ReaderState {
     }
 
     /// Página inicial de um capítulo: onde ele parou, ou o começo.
-    pub fn start_page(&self, remote: &str) -> usize {
+    pub(crate) fn start_page(&self, remote: &str) -> usize {
         self.progress.get(remote).copied().unwrap_or(0)
     }
 
     /// Guarda a página atual. Só escreve quando muda de verdade: no contínuo o índice anda enquanto
     /// rola, e regravar a cada quadro seria I/O à toa.
-    pub fn save_progress(&mut self) {
+    pub(crate) fn save_progress(&mut self) {
         let (remote, index) = {
             let Some(reader) = &self.current else { return };
             let Some(index) = saved_index(reader.index, reader.pages.len()) else {
@@ -91,7 +92,7 @@ impl ReaderState {
     }
 
     /// Número da abertura: quem carrega recebe o número atual e mensagem de outra sessão é ignorada.
-    pub fn next_seq(&mut self) -> u64 {
+    pub(crate) fn next_seq(&mut self) -> u64 {
         self.seq += 1;
         self.seq
     }
@@ -107,6 +108,7 @@ fn saved_index(index: usize, pages: usize) -> Option<usize> {
     }
 }
 
+/// Um capítulo aberto.
 pub(crate) struct Reader {
     pub(crate) id: u64,
     pub(crate) title: String,
@@ -189,6 +191,7 @@ impl Reader {
     }
 }
 
+/// Situação da página atual.
 pub(crate) enum ReaderStatus {
     Loading,
     Ready,

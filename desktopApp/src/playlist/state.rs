@@ -11,24 +11,24 @@ use eframe::egui::Rect;
 /// adicionar e o seletor de capa (com a capa local carregada). O desenho fica em `screen`
 /// e na seção de playlists da barra lateral.
 #[derive(Default)]
-pub struct PlaylistsState {
-    pub store: Store,
+pub(crate) struct PlaylistsState {
+    pub(crate) store: Store,
     /// Playlist aberta na tela; é também o destino dos botões de adicionar.
-    pub active: Option<u64>,
+    pub(crate) active: Option<u64>,
     /// Destino escolhido no seletor; é o último do menu.
-    pub target: Option<u64>,
-    pub picker: bool,
-    pub picker_anchor: Option<Rect>,
+    pub(crate) target: Option<u64>,
+    pub(crate) picker: bool,
+    pub(crate) picker_anchor: Option<Rect>,
     /// Itens separados para entrar na playlist escolhida.
-    pub pending: Vec<Item>,
-    pub rename: Option<String>,
+    pub(crate) pending: Vec<Item>,
+    pub(crate) rename: Option<String>,
     /// O campo de renomear acabou de abrir: o foco e o texto ainda estão sendo postos.
-    pub rename_fresh: bool,
-    pub cover_picker: bool,
-    pub cover_anchor: Option<Rect>,
+    pub(crate) rename_fresh: bool,
+    pub(crate) cover_picker: bool,
+    pub(crate) cover_anchor: Option<Rect>,
     /// Capa local em uso: nome do arquivo em `covers/` e a textura já carregada.
-    pub custom: Option<(String, Option<egui::TextureHandle>)>,
-    pub cover_error: Option<String>,
+    pub(crate) custom: Option<(String, Option<egui::TextureHandle>)>,
+    pub(crate) cover_error: Option<String>,
 }
 
 impl PlaylistsState {
@@ -40,6 +40,7 @@ impl PlaylistsState {
         }
     }
 
+    /// Grava as playlists em disco.
     pub(crate) fn save(&mut self) {
         if let Err(e) = save(&self.store)
             && cfg!(debug_assertions)

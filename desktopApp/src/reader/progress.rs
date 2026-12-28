@@ -6,24 +6,27 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub type Store = HashMap<String, usize>;
+/// Página em que cada capítulo parou, por caminho remoto.
+pub(crate) type Store = HashMap<String, usize>;
 
-pub fn load() -> Store {
+/// Lê o progresso salvo.
+pub(crate) fn load() -> Store {
     load_from(&file()).unwrap_or_default()
 }
 
 /// JSON inválido ou ausente vira store vazio.
-pub fn load_from(path: &Path) -> Option<Store> {
+pub(crate) fn load_from(path: &Path) -> Option<Store> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
 }
 
-pub fn save(store: &Store) -> Result<(), String> {
+/// Grava o progresso.
+pub(crate) fn save(store: &Store) -> Result<(), String> {
     save_to(&file(), store)
 }
 
 /// Grava em `.tmp` e renomeia, para crash no meio não deixar JSON pela metade.
-pub fn save_to(path: &Path, store: &Store) -> Result<(), String> {
+pub(crate) fn save_to(path: &Path, store: &Store) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("criar {dir:?}: {e}"))?;
     }

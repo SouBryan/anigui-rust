@@ -8,6 +8,7 @@ use crate::playlist;
 use eframe::egui;
 
 impl App {
+    /// Abre a tela de uma playlist.
     pub(crate) fn open_playlist(&mut self, ctx: &egui::Context, id: u64) {
         let spot = Spot::Playlist(id);
         self.explorer.history.push(spot.clone());
@@ -38,6 +39,7 @@ impl App {
         self.playlists.picker = true;
     }
 
+    /// Troca a capa da playlist; `None` volta à do anime.
     pub(crate) fn set_cover(&mut self, id: u64, spec: Option<String>) {
         if let Some(pl) = self.playlists.store.get_mut(id) {
             pl.cover = spec;

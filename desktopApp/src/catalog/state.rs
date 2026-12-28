@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 /// O que a thread de carga manda para a tela.
-pub(crate) enum LoadMsg {
+enum LoadMsg {
     Progress(usize, usize),
     Ready(Vec<Entry>),
     Failed(String),
@@ -21,13 +21,13 @@ pub(crate) enum LoadMsg {
 
 /// Um catálogo (anime ou mangá): as obras, a carga em andamento e a letra escolhida na barra.
 #[derive(Default)]
-pub struct CatalogLoad {
-    pub entries: Option<Vec<Entry>>,
-    pub progress: Option<(usize, usize)>,
-    pub error: Option<String>,
+pub(crate) struct CatalogLoad {
+    pub(crate) entries: Option<Vec<Entry>>,
+    pub(crate) progress: Option<(usize, usize)>,
+    pub(crate) error: Option<String>,
     rx: Option<Receiver<LoadMsg>>,
     /// Letra escolhida na barra de letras.
-    pub letter: Option<char>,
+    pub(crate) letter: Option<char>,
 }
 
 /// Busca de um catálogo no servidor, avisando `(feitos, total)` pelo caminho.
@@ -112,34 +112,34 @@ impl CatalogLoad {
 }
 
 /// Estado do catálogo: a busca do cabeçalho, o catálogo de anime, o de mangá e o cache de capas.
-pub struct CatalogState {
+pub(crate) struct CatalogState {
     /// Texto da busca do cabeçalho e a última consulta que chegou a rodar.
-    pub query: String,
-    pub last_query: String,
+    pub(crate) query: String,
+    pub(crate) last_query: String,
     /// Quando a busca pode rodar: o cabeçalho espera o usuário parar de digitar.
-    pub search_at: f64,
+    pub(crate) search_at: f64,
     /// Resultado da busca feita na nuvem.
-    pub search: Option<SearchResponse>,
+    pub(crate) search: Option<SearchResponse>,
     /// Resultado da busca local dentro do catálogo (a página de busca).
-    pub hits: Vec<Entry>,
-    pub search_page: bool,
-    pub search_loading: bool,
+    pub(crate) hits: Vec<Entry>,
+    pub(crate) search_page: bool,
+    pub(crate) search_loading: bool,
     /// O painel do acervo está mostrando o catálogo, não uma pasta.
-    pub catalog_mode: bool,
+    pub(crate) catalog_mode: bool,
     /// Catálogo de anime.
-    pub anime: CatalogLoad,
-    pub mangas_mode: bool,
+    pub(crate) anime: CatalogLoad,
+    pub(crate) mangas_mode: bool,
     /// Catálogo de mangá.
-    pub mangas: CatalogLoad,
+    pub(crate) mangas: CatalogLoad,
     /// Lista já filtrada da tela de mangá e a chave (busca, letra, tamanho do catálogo) que a gerou.
     /// Sem isso a grade refiltrava e clonava as 1.016 entradas a cada quadro.
-    pub manga_filter: Vec<Entry>,
-    pub manga_filter_for: Option<(String, Option<char>, usize)>,
+    pub(crate) manga_filter: Vec<Entry>,
+    pub(crate) manga_filter_for: Option<(String, Option<char>, usize)>,
     /// Capas baixadas, com orçamento de memória.
-    pub covers: CoverCache<egui::TextureHandle>,
-    pub cover_failed: HashSet<i64>,
-    pub cover_tx: Sender<(i64, Option<Vec<u8>>)>,
-    pub cover_rx: Receiver<(i64, Option<Vec<u8>>)>,
+    pub(crate) covers: CoverCache<egui::TextureHandle>,
+    pub(crate) cover_failed: HashSet<i64>,
+    pub(crate) cover_tx: Sender<(i64, Option<Vec<u8>>)>,
+    pub(crate) cover_rx: Receiver<(i64, Option<Vec<u8>>)>,
 }
 
 impl Default for CatalogState {
@@ -228,6 +228,7 @@ impl CatalogState {
             .collect()
     }
 
+    /// Pede a capa da obra em segundo plano, do disco ou da rede, se ainda não veio.
     pub(crate) fn ensure_cover(&mut self, entry: &Entry) {
         if entry.image.is_empty()
             || self.covers.contains(entry.id)
@@ -261,6 +262,7 @@ impl CatalogState {
         });
     }
 
+    /// Recolhe as capas que terminaram de carregar.
     pub(crate) fn poll_covers(&mut self, ctx: &egui::Context) {
         while let Ok((id, bytes)) = self.cover_rx.try_recv() {
             match bytes.and_then(|b| decode_cover(ctx, &b, id)) {

@@ -1,6 +1,6 @@
 //! Argumentos da linha de comando e os comandos de diagnóstico.
 
-pub(crate) mod diagnostics;
+mod diagnostics;
 
 use diagnostics::{
     catalog_cmd, dl_cmd, find_cmd, live_check, live_data, ls_cmd, mangas_cmd, net_check,
@@ -44,6 +44,7 @@ pub(crate) fn diagnostic(args: &[String]) -> Option<eframe::Result<()>> {
     None
 }
 
+/// A opção `flag` está em `args`?
 pub(crate) fn has_flag(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
 }

@@ -20,14 +20,19 @@ struct File<T> {
 
 /// Lê o cache se a versão bater e ele estiver dentro da validade. Nunca falha por cache ausente,
 /// corrompido ou de formato antigo: nesses casos devolve `None` e quem chamou busca de novo.
-pub fn load<T: DeserializeOwned>(path: &Path, version: u32, max_age: i64) -> Option<Vec<T>> {
+pub(crate) fn load<T: DeserializeOwned>(path: &Path, version: u32, max_age: i64) -> Option<Vec<T>> {
     let raw = std::fs::read_to_string(path).ok()?;
     let file: File<T> = serde_json::from_str(&raw).ok()?;
     (file.version == version && now() - file.fetched_at <= max_age && !file.entries.is_empty())
         .then_some(file.entries)
 }
 
-pub fn save<T: Serialize + Clone>(path: &Path, version: u32, entries: &[T]) -> Result<(), String> {
+/// Grava a lista com a versão e a hora atual.
+pub(crate) fn save<T: Serialize + Clone>(
+    path: &Path,
+    version: u32,
+    entries: &[T],
+) -> Result<(), String> {
     let text = serde_json::to_string(&File {
         version,
         fetched_at: now(),

@@ -5,8 +5,9 @@ use crate::ui::theme::Mode;
 use eframe::egui::{self, Color32, Pos2, TextureHandle, pos2};
 use std::sync::{Arc, mpsc};
 
+/// Transição circular na troca de tema.
 #[derive(Default)]
-pub struct Transition {
+pub(crate) struct Transition {
     pending: Option<Pending>,
     running: Option<Reveal>,
 }
@@ -26,7 +27,8 @@ struct Reveal {
 }
 
 impl Transition {
-    pub fn start(&mut self, ctx: &egui::Context, origin: Pos2, mode: Mode) {
+    /// Captura a tela atual e prepara a troca para `mode`.
+    pub(crate) fn start(&mut self, ctx: &egui::Context, origin: Pos2, mode: Mode) {
         let (sender, receiver) = mpsc::channel();
         ctx.request_screenshot(move |image| {
             let _ = sender.send(image);
@@ -40,7 +42,8 @@ impl Transition {
         ctx.request_repaint();
     }
 
-    pub fn update(&mut self, ctx: &egui::Context, now: f64) {
+    /// Troca o tema quando a captura chega.
+    pub(crate) fn update(&mut self, ctx: &egui::Context, now: f64) {
         let Some(pending) = self.pending.take() else {
             return;
         };
@@ -61,7 +64,8 @@ impl Transition {
         });
     }
 
-    pub fn finish(&mut self, ctx: &egui::Context) {
+    /// Encerra a transição na hora, aplicando o tema que ainda esperava a captura.
+    pub(crate) fn finish(&mut self, ctx: &egui::Context) {
         // Fechar o formulário antes da captura também deve aplicar o tema salvo.
         if let Some(pending) = self.pending.take() {
             theme::set_mode(pending.mode);
@@ -70,7 +74,8 @@ impl Transition {
         self.running = None;
     }
 
-    pub fn paint(&mut self, ui: &egui::Ui, now: f64) {
+    /// Desenha um quadro da transição.
+    pub(crate) fn paint(&mut self, ui: &egui::Ui, now: f64) {
         let Some(reveal) = &self.running else { return };
         let t = ((now - reveal.started) / 0.9) as f32;
         let rect = ui.max_rect();

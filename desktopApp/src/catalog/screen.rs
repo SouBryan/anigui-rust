@@ -48,6 +48,7 @@ fn load_notice(
 }
 
 impl App {
+    /// Catálogo de anime: barra de letras e a grade de capas.
     pub(crate) fn catalog_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let shown = load_notice(
             ui,

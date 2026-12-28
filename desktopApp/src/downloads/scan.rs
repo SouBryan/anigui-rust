@@ -12,7 +12,7 @@ use eframe::egui::{self, Rect};
 use std::sync::mpsc::TryRecvError;
 
 /// Arquivo mapeado: caminho remoto, caminho relativo à raiz e tamanho.
-pub(crate) type PlanFile = (String, String, i64);
+type PlanFile = (String, String, i64);
 
 /// Pasta da nuvem mapeada, pronta para virar árvore local e fila.
 pub(crate) struct FolderPlan {
@@ -120,6 +120,7 @@ impl App {
         });
     }
 
+    /// Recolhe a pasta mapeada e a põe na fila.
     pub(crate) fn poll_scan(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.scan_rx else { return };
         match rx.try_recv() {
@@ -144,7 +145,7 @@ impl App {
     }
 
     /// Cria a árvore local e enfileira os vídeos mapeados, na ordem da nuvem.
-    pub(crate) fn queue_plan(&mut self, ctx: &egui::Context, plan: FolderPlan) {
+    fn queue_plan(&mut self, ctx: &egui::Context, plan: FolderPlan) {
         let FolderPlan {
             root,
             dirs_only,

@@ -34,6 +34,7 @@ pub(crate) struct CheckSpec {
     pub(crate) id: egui::Id,
 }
 
+/// Fundo de um painel, no estilo do tema.
 pub(crate) fn draw_panel(p: &egui::Painter, rect: Rect, radius: u8) {
     if theme::is_twice() {
         let r = radius.max(16);
@@ -86,6 +87,7 @@ pub(crate) fn clicked_outside(ui: &egui::Ui, panel: Rect, anchor: Rect) -> bool 
             .is_some_and(|pos| !panel.contains(pos) && !anchor.contains(pos))
 }
 
+/// Anel de foco do teclado.
 pub(crate) fn draw_focus_ring(p: &egui::Painter, rect: Rect, radius: u8, has_focus: bool) {
     if has_focus {
         p.rect_stroke(
@@ -97,6 +99,7 @@ pub(crate) fn draw_focus_ring(p: &egui::Painter, rect: Rect, radius: u8, has_foc
     }
 }
 
+/// Botão só com ícone.
 pub(crate) fn icon_button(
     ui: &mut egui::Ui,
     p: &egui::Painter,
@@ -139,6 +142,7 @@ pub(crate) fn icon_button(
     resp
 }
 
+/// Botão de destaque.
 pub(crate) fn primary_button(
     ui: &mut egui::Ui,
     p: &egui::Painter,
@@ -222,6 +226,7 @@ pub(crate) fn primary_button(
     resp
 }
 
+/// Botão comum.
 pub(crate) fn secondary_button(
     ui: &mut egui::Ui,
     p: &egui::Painter,
@@ -360,6 +365,7 @@ pub(crate) fn draw_badge(
     w
 }
 
+/// Área clicável de uma caixa de marcar. Devolve o clique.
 pub(crate) fn draw_checkbox(ui: &mut egui::Ui, p: &egui::Painter, spec: CheckSpec) -> bool {
     let CheckSpec { hit, visual, id } = spec;
     let resp = ui.interact(hit.intersect(p.clip_rect()), id, Sense::click());
@@ -367,6 +373,7 @@ pub(crate) fn draw_checkbox(ui: &mut egui::Ui, p: &egui::Painter, spec: CheckSpe
     resp.clicked()
 }
 
+/// Desenha a caixa de marcar.
 pub(crate) fn paint_checkbox(p: &egui::Painter, visual: Rect, checked: bool) {
     if checked {
         p.rect_filled(visual, CornerRadius::same(RADIUS_CHECKBOX), PRIMARY());
@@ -388,6 +395,7 @@ pub(crate) fn paint_checkbox(p: &egui::Painter, visual: Rect, checked: bool) {
     }
 }
 
+/// Corta o texto em `max` caracteres, com reticências.
 pub(crate) fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_owned();
@@ -414,6 +422,7 @@ pub(crate) fn truncate_w(p: &egui::Painter, s: &str, f: FontId, max_w: f32) -> S
     out
 }
 
+/// Texto centralizado em `x`.
 pub(crate) fn centered(p: &egui::Painter, cx: f32, y: f32, msg: &str) {
     let w = text_width_p(p, msg, font(16.0, 400));
     text(p, pos2(cx - w / 2.0, y), msg, font(16.0, 400), MUTED());
@@ -485,6 +494,7 @@ pub(crate) fn confirm_card(
     None
 }
 
+/// Retângulo com gradiente na diagonal.
 pub(crate) fn gradient_rect(p: &egui::Painter, r: Rect, from: Color32, to: Color32) {
     let blend = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
     let mid = Color32::from_rgba_premultiplied(
@@ -505,6 +515,7 @@ pub(crate) fn gradient_rect(p: &egui::Painter, r: Rect, from: Color32, to: Color
     p.with_clip_rect(clip.intersect(r)).add(shape);
 }
 
+/// Escreve uma linha e devolve a largura dela.
 pub(crate) fn text(p: &egui::Painter, pos: Pos2, s: &str, f: FontId, color: Color32) -> f32 {
     let galley = p.layout_no_wrap(s.to_owned(), f, color);
     let w = galley.size().x;
@@ -512,6 +523,7 @@ pub(crate) fn text(p: &egui::Painter, pos: Pos2, s: &str, f: FontId, color: Colo
     w
 }
 
+/// Largura de uma linha sem desenhar.
 pub(crate) fn text_width_p(p: &egui::Painter, s: &str, f: FontId) -> f32 {
     p.layout_no_wrap(s.to_owned(), f, Color32::WHITE).size().x
 }

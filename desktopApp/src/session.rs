@@ -3,7 +3,7 @@
 pub(crate) mod auth;
 pub(crate) mod client;
 pub(crate) mod connect;
-pub(crate) mod flow;
+mod flow;
 pub(crate) mod profile;
 pub(crate) mod state;
 pub(crate) mod vault;

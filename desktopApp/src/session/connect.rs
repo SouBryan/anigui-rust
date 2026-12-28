@@ -122,6 +122,7 @@ fn connect_error(ui: &mut egui::Ui, p: &egui::Painter, card: Rect, error: &str) 
 }
 
 impl App {
+    /// Cartão de conexão, com o que os botões dele fazem.
     pub(crate) fn connect_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
         let action = self.connect_draw(ui, p, full);
         self.apply_connect(ui.ctx(), action);

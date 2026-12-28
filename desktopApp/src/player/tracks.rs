@@ -1,23 +1,26 @@
 //! Capítulos e faixas de áudio e legenda do arquivo que está tocando.
 
+/// Um capítulo do vídeo.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Chapter {
-    pub title: String,
-    pub start: f64,
+pub(crate) struct Chapter {
+    pub(crate) title: String,
+    pub(crate) start: f64,
 }
 
+/// Uma faixa de áudio ou de legenda.
 #[derive(Clone, PartialEq)]
-pub struct Track {
-    pub id: i64,
+pub(crate) struct Track {
+    pub(crate) id: i64,
     /// `audio` ou `sub`.
-    pub kind: String,
-    pub lang: String,
-    pub title: String,
-    pub selected: bool,
+    pub(crate) kind: String,
+    pub(crate) lang: String,
+    pub(crate) title: String,
+    pub(crate) selected: bool,
 }
 
 impl Track {
-    pub fn label(&self) -> String {
+    /// Nome da faixa no menu.
+    pub(crate) fn label(&self) -> String {
         let mut label = if !self.title.is_empty() {
             self.title.clone()
         } else if !self.lang.is_empty() {

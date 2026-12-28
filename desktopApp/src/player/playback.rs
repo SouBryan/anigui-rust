@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 /// Tempo de espera antes de abrir o player, para um duplo clique (baixar) não tocar o episódio.
 pub(crate) const PLAY_CLICK_DELAY: f64 = 0.32;
 
+/// O que está tocando no player externo.
 pub(crate) struct ExternalSession {
     pub(crate) child: std::process::Child,
     pub(crate) title: String,
@@ -91,6 +92,7 @@ impl App {
         self.open_player(ctx, remote, title);
     }
 
+    /// Toca uma playlist a partir de um item.
     pub(crate) fn play_playlist(
         &mut self,
         ctx: &egui::Context,
@@ -128,6 +130,7 @@ impl App {
         self.play_queue_current(ctx);
     }
 
+    /// Abre o item atual da fila.
     pub(crate) fn play_queue_current(&mut self, ctx: &egui::Context) {
         let Some(item) = self.queue.get(self.queue_pos).cloned() else {
             return;
@@ -136,6 +139,7 @@ impl App {
         self.open_remote(ctx, item.path, item.name);
     }
 
+    /// Anda `delta` itens na fila.
     pub(crate) fn queue_step(&mut self, ctx: &egui::Context, delta: isize) {
         if self.queue.is_empty() {
             return;
@@ -221,6 +225,7 @@ impl App {
         }
     }
 
+    /// Abre o player embutido num endereço.
     pub(crate) fn open_player_url(
         &mut self,
         ctx: &egui::Context,

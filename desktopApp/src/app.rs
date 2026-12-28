@@ -1,10 +1,10 @@
 //! O `App`: junta as funções do AniGUI, recebe as mensagens das threads e desenha cada quadro.
 
-pub(crate) mod canvas;
+mod canvas;
 pub(crate) mod messages;
-pub(crate) mod navigation;
-pub(crate) mod notices;
-pub(crate) mod screenshot;
+mod navigation;
+mod notices;
+mod screenshot;
 pub(crate) mod window;
 
 use crate::app::messages::Msg;
@@ -31,6 +31,7 @@ use crate::{playlist, presence, settings};
 use eframe::egui::{self, Pos2, Rect};
 use std::sync::mpsc::Receiver;
 
+/// Em que ponto da conexão o app está.
 pub(crate) enum Phase {
     Loading,
     LoggedOut,
@@ -39,6 +40,7 @@ pub(crate) enum Phase {
     Error(String),
 }
 
+/// O app inteiro: o estado de cada parte e o que liga uma à outra.
 pub(crate) struct App {
     frames_left: Option<u32>,
     screenshot_sent: bool,
@@ -146,6 +148,7 @@ impl App {
         }
     }
 
+    /// Monta o app na abertura: tema, dados salvos, argumentos e a primeira carga.
     pub(crate) fn new(
         cc: &eframe::CreationContext<'_>,
         frames_left: Option<u32>,

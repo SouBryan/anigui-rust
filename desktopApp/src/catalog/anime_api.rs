@@ -3,9 +3,10 @@
 use crate::catalog::entry::Entry;
 use std::time::Duration;
 
-pub const WORKER: &str = "https://aniapi.kingvegeta.workers.dev";
+const WORKER: &str = "https://aniapi.kingvegeta.workers.dev";
 
-pub const CACHE_SECS: i64 = 4 * 3600;
+/// Validade do cache em disco, em segundos.
+pub(crate) const CACHE_SECS: i64 = 4 * 3600;
 
 /// Sobe quando o `Entry` ganha campo que só o servidor fornece (foi o caso do `mal_id`).
 const CACHE_VERSION: u32 = 2;
@@ -19,7 +20,7 @@ fn http() -> Result<reqwest::blocking::Client, String> {
 }
 
 /// Lê o cache se ainda estiver dentro da validade e na versão do formato atual.
-pub fn load_cache(max_age: i64) -> Option<Vec<Entry>> {
+pub(crate) fn load_cache(max_age: i64) -> Option<Vec<Entry>> {
     crate::platform::json_cache::load(&file(), CACHE_VERSION, max_age)
 }
 
@@ -32,7 +33,7 @@ fn file() -> std::path::PathBuf {
 }
 
 /// Busca o catálogo inteiro no worker, paginando de 1000 em 1000.
-pub fn fetch(report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
+pub(crate) fn fetch(report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
     let http = http()?;
     let mut out: Vec<Entry> = Vec::new();
     let mut total;

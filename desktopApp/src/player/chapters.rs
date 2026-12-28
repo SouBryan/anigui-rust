@@ -2,15 +2,16 @@
 
 use crate::player::tracks;
 
+/// Trecho que dá para pular.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum SkipKind {
+pub(crate) enum SkipKind {
     Opening,
     Ending,
 }
 
 /// Capítulo de abertura/encerramento que cobre `pos` e o instante para onde pular (o começo do
 /// próximo capítulo, ou o fim do arquivo quando é o último).
-pub fn skip_chapter_at(
+pub(crate) fn skip_chapter_at(
     chapters: &[tracks::Chapter],
     duration: f64,
     pos: f64,
@@ -34,7 +35,7 @@ pub fn skip_chapter_at(
 
 /// Título de capítulo que indica abertura ou encerramento; cada fonte escreve de um jeito, então
 /// vale a palavra (`OP 1`, `Opening`, `Abertura`, `ED`, `Ending`, `Encerramento`, `Créditos`...).
-pub fn skip_kind(title: &str) -> Option<SkipKind> {
+fn skip_kind(title: &str) -> Option<SkipKind> {
     for word in title
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())

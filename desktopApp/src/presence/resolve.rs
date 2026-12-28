@@ -1,16 +1,17 @@
 //! Do caminho do arquivo ao título, episódio e capa que o cartão mostra.
 
+/// Obra e episódio reconhecidos a partir de um arquivo.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct MediaInfo {
-    pub title: String,
-    pub episode: Option<String>,
-    pub cover: Option<String>,
+pub(crate) struct MediaInfo {
+    pub(crate) title: String,
+    pub(crate) episode: Option<String>,
+    pub(crate) cover: Option<String>,
     /// Id no MyAnimeList da série resolvida (para o botão "abrir no MyAnimeList").
-    pub mal_id: Option<i64>,
+    pub(crate) mal_id: Option<i64>,
 }
 
 /// Resolve título limpo do anime, número do episódio e capa da AniAPI a partir do caminho remoto.
-pub fn resolve_media(
+pub(crate) fn resolve_media(
     remote_path: Option<&str>,
     fallback_title: &str,
     catalog: Option<&[crate::catalog::Entry]>,
@@ -225,7 +226,7 @@ fn clean_media_title(raw: &str) -> String {
 }
 
 /// Extrai número de episódio (`Episódio 01`) de nomes de arquivos variados sem inventar quando ausente.
-pub fn extract_episode(filename: &str) -> Option<String> {
+fn extract_episode(filename: &str) -> Option<String> {
     let stripped = strip_brackets_and_ext(filename);
     let words: Vec<&str> = stripped
         .split_whitespace()

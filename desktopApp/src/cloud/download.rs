@@ -18,13 +18,13 @@ struct PartMeta {
 /// O pedido de download em partes paralelas: o caminho no servidor, onde gravar, em quantas partes,
 /// quem acompanha o progresso e as duas bandeiras do trabalho.
 #[derive(Clone, Copy)]
-pub struct ParallelSpec<'a> {
-    pub path: &'a str,
-    pub dest: &'a std::path::Path,
-    pub ranges: u32,
-    pub progress: &'a (dyn Fn(u64, u64) + Send + Sync),
-    pub cancel: &'a std::sync::atomic::AtomicBool,
-    pub pause: &'a std::sync::atomic::AtomicBool,
+pub(crate) struct ParallelSpec<'a> {
+    pub(crate) path: &'a str,
+    pub(crate) dest: &'a std::path::Path,
+    pub(crate) ranges: u32,
+    pub(crate) progress: &'a (dyn Fn(u64, u64) + Send + Sync),
+    pub(crate) cancel: &'a std::sync::atomic::AtomicBool,
+    pub(crate) pause: &'a std::sync::atomic::AtomicBool,
 }
 
 /// O que uma parte precisa para baixar: endereço, fatia, o contador do progresso e o que a thread
@@ -277,7 +277,8 @@ fn prepare_parallel_parts(
     Ok(())
 }
 
-pub fn clear_parallel_parts(dest: &std::path::Path) {
+/// Apaga as partes e a anotação de um download paralelo.
+pub(crate) fn clear_parallel_parts(dest: &std::path::Path) {
     for i in 0..MAX_PARALLEL_PARTS {
         let _ = std::fs::remove_file(part_path(dest, i));
     }
@@ -285,7 +286,8 @@ pub fn clear_parallel_parts(dest: &std::path::Path) {
     let _ = std::fs::remove_file(suffix_path(dest, ".part.meta"));
 }
 
-pub fn has_partial_files(dest: &std::path::Path) -> bool {
+/// Sobrou download pela metade para este destino?
+pub(crate) fn has_partial_files(dest: &std::path::Path) -> bool {
     if suffix_path(dest, ".part").exists()
         || suffix_path(dest, ".part.final").exists()
         || suffix_path(dest, ".part.meta").exists()
@@ -316,7 +318,7 @@ fn wait_pause(
 
 impl Client {
     /// Baixa para `dest` com `.part` e retomada sequencial. Sem hash: só tamanho.
-    pub fn download(
+    pub(crate) fn download(
         &self,
         path: &str,
         dest: &std::path::Path,
@@ -415,7 +417,7 @@ impl Client {
 
     /// Baixa em `ranges` partes. Com uma parte só, ou quando o servidor ignora `Range`, baixa em
     /// sequência.
-    pub fn download_ranges(&self, job: ParallelSpec) -> Result<u64, Error> {
+    pub(crate) fn download_ranges(&self, job: ParallelSpec) -> Result<u64, Error> {
         if job.ranges > 1 {
             match self.download_parallel(job) {
                 Err(Error::RangeIgnored) => clear_parallel_parts(job.dest),
@@ -428,7 +430,7 @@ impl Client {
 
     /// Baixa em `ranges` partes paralelas, cada uma em `.part.N`, concatenando no fim.
     /// Retoma pelo tamanho de cada parte; cancelar deixa as partes para a próxima execução.
-    pub fn download_parallel(&self, job: ParallelSpec) -> Result<u64, Error> {
+    fn download_parallel(&self, job: ParallelSpec) -> Result<u64, Error> {
         use std::sync::atomic::{AtomicU64, Ordering};
 
         let ParallelSpec {

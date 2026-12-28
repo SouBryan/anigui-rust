@@ -39,6 +39,7 @@ impl From<Failure> for String {
     }
 }
 
+/// Sessão guardada no cofre, se houver.
 pub(crate) fn load_saved() -> Result<Option<Value>, String> {
     let Some(raw) = vault::load()? else {
         return Ok(None);
@@ -76,6 +77,7 @@ where
     fetch(session)
 }
 
+/// Renova a sessão e grava a nova, uma renovação por vez.
 pub(crate) fn refresh_shared(session: &Value) -> Result<Value, auth::Error> {
     // As capturas do README rodam com uma cópia do cofre: renovar ali giraria o token de verdade e
     // derrubaria a sessão de quem está logado.
@@ -108,6 +110,7 @@ fn is_fresher(current: &Value, saved: &Value, now: i64) -> bool {
         && !auth::needs_refresh(saved, now)
 }
 
+/// Cliente da nuvem para a sessão, renovando antes se precisar.
 pub(crate) fn session_client(session: Value) -> Result<(Value, cloud::Client), Failure> {
     let session = if auth::needs_refresh(&session, clock::now()) {
         if session["refresh_token"].as_str().is_none() {

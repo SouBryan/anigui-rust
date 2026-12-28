@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-pub const COVER_BUDGET: u64 = 64 * 1024 * 1024;
+/// Memória que as capas podem ocupar, em bytes.
+pub(crate) const COVER_BUDGET: u64 = 64 * 1024 * 1024;
 
 struct CoverEntry<T> {
     tex: Option<T>,
@@ -10,7 +11,8 @@ struct CoverEntry<T> {
     last: std::cell::Cell<u64>,
 }
 
-pub struct CoverCache<T> {
+/// Capas carregadas, com descarte das menos usadas quando passam do orçamento.
+pub(crate) struct CoverCache<T> {
     map: HashMap<i64, CoverEntry<T>>,
     clock: std::cell::Cell<u64>,
     total: u64,
@@ -18,7 +20,7 @@ pub struct CoverCache<T> {
 }
 
 impl<T> CoverCache<T> {
-    pub fn new(budget: u64) -> Self {
+    pub(crate) fn new(budget: u64) -> Self {
         Self {
             map: HashMap::new(),
             clock: std::cell::Cell::new(0),
@@ -33,19 +35,21 @@ impl<T> CoverCache<T> {
         next
     }
 
-    pub fn contains(&self, id: i64) -> bool {
+    pub(crate) fn contains(&self, id: i64) -> bool {
         self.map.contains_key(&id)
     }
 
-    pub fn pending_count(&self) -> usize {
+    /// Quantas capas estão sendo baixadas.
+    pub(crate) fn pending_count(&self) -> usize {
         self.map.values().filter(|e| e.tex.is_none()).count()
     }
 
-    pub fn has_pending(&self) -> bool {
+    pub(crate) fn has_pending(&self) -> bool {
         self.map.values().any(|e| e.tex.is_none())
     }
 
-    pub fn insert_pending(&mut self, id: i64) {
+    /// Marca a capa como em carga, para não pedir duas vezes.
+    pub(crate) fn insert_pending(&mut self, id: i64) {
         let now = self.tick();
         if let Some(old) = self.map.insert(
             id,
@@ -59,7 +63,8 @@ impl<T> CoverCache<T> {
         }
     }
 
-    pub fn insert_loaded(&mut self, id: i64, tex: T, weight: u64) {
+    /// Guarda a capa e descarta as menos usadas se passar do orçamento.
+    pub(crate) fn insert_loaded(&mut self, id: i64, tex: T, weight: u64) {
         let now = self.tick();
         if let Some(old) = self.map.insert(
             id,
@@ -86,13 +91,14 @@ impl<T> CoverCache<T> {
         }
     }
 
-    pub fn remove(&mut self, id: i64) {
+    pub(crate) fn remove(&mut self, id: i64) {
         if let Some(removed) = self.map.remove(&id) {
             self.total = self.total.saturating_sub(removed.weight);
         }
     }
 
-    pub fn get(&self, id: i64) -> Option<&T> {
+    /// Capa pronta, contando como uso recente.
+    pub(crate) fn get(&self, id: i64) -> Option<&T> {
         let e = self.map.get(&id)?;
         e.last.set(self.tick());
         e.tex.as_ref()

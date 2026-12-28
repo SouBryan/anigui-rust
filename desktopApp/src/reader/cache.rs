@@ -4,12 +4,12 @@ use crate::library::files::safe_name;
 use crate::platform::paths;
 
 /// Cache dos capítulos abertos no leitor (não é a pasta de downloads do usuário).
-pub fn reader_cache_dir() -> std::path::PathBuf {
+pub(crate) fn reader_cache_dir() -> std::path::PathBuf {
     paths::data_dir().join("leitor")
 }
 
 /// Inclui hash do caminho remoto para capítulos homônimos de pastas diferentes não colidirem.
-pub fn reader_cache_file(remote: &str, title: &str) -> std::path::PathBuf {
+pub(crate) fn reader_cache_file(remote: &str, title: &str) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
 

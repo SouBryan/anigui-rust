@@ -11,9 +11,11 @@ use crate::session::client::session_client;
 use eframe::egui;
 use std::sync::{Arc, Condvar, Mutex};
 
-pub type Gate = Arc<(Mutex<usize>, Condvar)>;
+/// Portão que limita quantos downloads rodam juntos.
+pub(crate) type Gate = Arc<(Mutex<usize>, Condvar)>;
 
-pub fn acquire(gate: &Gate, max: usize) {
+/// Espera uma vaga entre os `max` downloads simultâneos.
+fn acquire(gate: &Gate, max: usize) {
     let (count, cv) = &**gate;
     let mut active = lock(count);
     while *active >= max.max(1) {
@@ -22,7 +24,8 @@ pub fn acquire(gate: &Gate, max: usize) {
     *active += 1;
 }
 
-pub fn release(gate: &Gate) {
+/// Devolve a vaga.
+pub(crate) fn release(gate: &Gate) {
     let (count, cv) = &**gate;
     let mut active = lock(count);
     *active = active.saturating_sub(1);
@@ -30,6 +33,7 @@ pub fn release(gate: &Gate) {
 }
 
 impl App {
+    /// Põe um arquivo na fila de downloads.
     pub(crate) fn start_download(
         &mut self,
         ctx: &egui::Context,

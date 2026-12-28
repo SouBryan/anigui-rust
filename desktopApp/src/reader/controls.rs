@@ -103,12 +103,14 @@ impl App {
         }
     }
 
+    /// Multiplica o zoom por `factor`.
     pub(crate) fn reader_zoom_scale(&mut self, factor: f32) {
         if let Some(reader) = &mut self.reader.current {
             reader.zoom = reader_zoom_mul(reader.zoom, factor);
         }
     }
 
+    /// Volta o zoom a 100%.
     pub(crate) fn reader_reset_zoom(&mut self) {
         if let Some(reader) = &mut self.reader.current {
             reader.zoom = 1.0;
@@ -116,6 +118,7 @@ impl App {
         }
     }
 
+    /// Alterna entre página inteira e largura da janela, e salva.
     pub(crate) fn reader_toggle_fit(&mut self) {
         let fit = match &mut self.reader.current {
             Some(reader) => {
@@ -149,6 +152,7 @@ impl App {
         )?)
     }
 
+    /// Passa para o próximo modo de leitura e salva.
     pub(crate) fn reader_cycle_mode(&mut self) {
         let mode = ReaderMode::of(&self.settings.current).next();
         self.settings.current.reader_mode = mode.as_str().to_owned();
@@ -190,6 +194,7 @@ impl App {
         };
     }
 
+    /// Vai para uma página.
     pub(crate) fn reader_goto(&mut self, ctx: &egui::Context, index: usize) {
         let Some(reader) = &mut self.reader.current else {
             return;

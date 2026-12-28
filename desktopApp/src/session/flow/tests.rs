@@ -136,3 +136,31 @@ fn falha_401_pede_login_e_o_resto_vira_erro_na_tela() {
     }
     assert_eq!(app.session.value, Some(sessao), "só o 401 derruba a sessão");
 }
+
+#[test]
+fn sair_da_conta_tira_da_tela_o_que_era_dela() {
+    let mut app = app_de_teste();
+    app.phase = Phase::Ready;
+    app.session.value = Some(serde_json::json!({"user": {"id": "u1"}}));
+    app.session.discord_name = Some("Bryan_".to_owned());
+    app.explorer.listing = Some(demo_listing());
+    app.explorer.path = "Animes".to_owned();
+    app.explorer.history.push(Spot::Folder("Animes".to_owned()));
+    app.explorer.selected.insert("Animes/01.mkv".to_owned());
+    app.catalog.query = "naruto".to_owned();
+    app.catalog.search_page = true;
+    app.profile_menu = true;
+
+    app.forget_session();
+
+    assert!(matches!(&app.phase, Phase::LoggedOut));
+    assert!(app.session.value.is_none());
+    assert!(app.session.discord_name.is_none());
+    assert!(app.explorer.listing.is_none());
+    assert!(app.explorer.path.is_empty());
+    assert!(!app.explorer.history.can_back(), "o histórico recomeça");
+    assert!(app.explorer.selected.is_empty());
+    assert!(app.catalog.query.is_empty());
+    assert!(!app.catalog.search_page);
+    assert!(!app.profile_menu);
+}

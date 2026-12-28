@@ -39,6 +39,7 @@ pub(crate) const PARAM_BLOCK_FOR_TARGET: c_int = 12;
 
 pub(crate) const FORMAT_DOUBLE: c_int = 5;
 
+/// Funções da libmpv, carregadas em tempo de execução.
 pub(crate) struct Api {
     pub(crate) create: unsafe extern "C" fn() -> Handle,
     pub(crate) init: unsafe extern "C" fn(Handle) -> c_int,
@@ -101,6 +102,7 @@ pub(crate) struct EndFile {
 
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 
+/// A libmpv carregada, ou por que não deu para carregar.
 pub(crate) fn api() -> Result<&'static Api, String> {
     API.get_or_init(|| unsafe { load() })
         .as_ref()

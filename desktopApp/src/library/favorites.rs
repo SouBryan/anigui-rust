@@ -3,15 +3,16 @@
 use crate::app::App;
 use crate::platform::paths;
 
-pub fn favorites_file() -> std::path::PathBuf {
+fn favorites_file() -> std::path::PathBuf {
     paths::data_dir().join("favorites.json")
 }
 
-pub fn load_favorites() -> Vec<String> {
+/// Pastas favoritas salvas.
+pub(crate) fn load_favorites() -> Vec<String> {
     load_favorites_from(&favorites_file())
 }
 
-pub fn load_favorites_from(path: &std::path::Path) -> Vec<String> {
+fn load_favorites_from(path: &std::path::Path) -> Vec<String> {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -25,11 +26,11 @@ pub fn load_favorites_from(path: &std::path::Path) -> Vec<String> {
     out
 }
 
-pub fn save_favorites(favorites: &[String]) -> Result<(), String> {
+fn save_favorites(favorites: &[String]) -> Result<(), String> {
     save_favorites_to(&favorites_file(), favorites)
 }
 
-pub fn save_favorites_to(path: &std::path::Path, favorites: &[String]) -> Result<(), String> {
+fn save_favorites_to(path: &std::path::Path, favorites: &[String]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("criar {dir:?}: {e}"))?;
     }
@@ -40,6 +41,7 @@ pub fn save_favorites_to(path: &std::path::Path, favorites: &[String]) -> Result
 }
 
 impl App {
+    /// Põe ou tira a pasta dos favoritos e salva.
     pub(crate) fn toggle_favorite(&mut self, path: &str) {
         if let Some(pos) = self.favorites.iter().position(|f| f == path) {
             self.favorites.remove(pos);

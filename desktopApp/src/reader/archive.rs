@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// Como abrir um arquivo de capítulo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
+pub(crate) enum Kind {
     Zip,
     Rar,
     /// Arquivo de imagem solto: um capítulo de uma página.
@@ -31,7 +31,8 @@ fn is_inner_chapter(name: &str) -> bool {
     matches!(ext_of(name).as_str(), "cbz" | "zip" | "cbr" | "rar")
 }
 
-pub fn kind_of(name: &str) -> Kind {
+/// Formato do arquivo pelo nome.
+pub(crate) fn kind_of(name: &str) -> Kind {
     let ext = ext_of(name);
     if matches!(ext.as_str(), "cbz" | "zip") {
         Kind::Zip
@@ -45,13 +46,13 @@ pub fn kind_of(name: &str) -> Kind {
 }
 
 /// Se o arquivo abre no leitor (o resto do não-mídia não tem como abrir).
-pub fn is_chapter(name: &str) -> bool {
+pub(crate) fn is_chapter(name: &str) -> bool {
     kind_of(name) != Kind::Unsupported
 }
 
 /// Tipo pelo cabeçalho do arquivo, que é o que não mente: o acervo tem `.cbr` que é zip. `None`
 /// quando os primeiros bytes não são nem zip nem rar.
-pub fn kind_of_head(head: &[u8]) -> Option<Kind> {
+pub(crate) fn kind_of_head(head: &[u8]) -> Option<Kind> {
     if head.starts_with(b"PK\x03\x04")
         || head.starts_with(b"PK\x05\x06")
         || head.starts_with(b"PK\x07\x08")
@@ -66,7 +67,7 @@ pub fn kind_of_head(head: &[u8]) -> Option<Kind> {
 
 /// Como abrir o arquivo de verdade: o cabeçalho manda, e a extensão só decide quando ele não diz
 /// nada (ou quando o nome nem é zip/rar). Sem isso um `.cbr` que é zip morria em "rar inválido".
-pub fn kind_at(path: &Path) -> Kind {
+fn kind_at(path: &Path) -> Kind {
     let by_name = kind_of(&file_name(path));
     if !matches!(by_name, Kind::Zip | Kind::Rar) {
         return by_name;
@@ -88,7 +89,7 @@ fn file_name(path: &Path) -> String {
 }
 
 /// Páginas do capítulo, em ordem natural (`2` antes de `10`).
-pub fn pages(path: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn pages(path: &Path) -> Result<Vec<String>, String> {
     let name = file_name(path);
     let mut pages = match kind_at(path) {
         Kind::Zip => zip_pages(path)?,
@@ -109,14 +110,14 @@ pub fn pages(path: &Path) -> Result<Vec<String>, String> {
 
 /// O que há dentro do arquivo: as páginas do capítulo ou os capítulos que ele guarda.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Contents {
+pub(crate) enum Contents {
     Pages(Vec<String>),
     Chapters(Vec<String>),
 }
 
 /// Abre decidindo entre capítulo e contêiner. O acervo tem contêineres: `Caps. 101-200.zip` guarda
 /// 100 `.zip`, um por capítulo — sem isso o leitor diria "sem imagens dentro" e nada abriria.
-pub fn contents(path: &Path) -> Result<Contents, String> {
+pub(crate) fn contents(path: &Path) -> Result<Contents, String> {
     let error = match pages(path) {
         Ok(pages) => return Ok(Contents::Pages(pages)),
         Err(error) => error,
@@ -131,7 +132,9 @@ pub fn contents(path: &Path) -> Result<Contents, String> {
 
 /// Como [`contents`], mas lendo de qualquer fonte `Read + Seek` (rede, memória). Só Zip: RAR lido
 /// por `Range` exigiria o fluxo inteiro para RAR sólido, então continua preso ao arquivo baixado.
-pub fn contents_from<R: std::io::Read + std::io::Seek>(source: &mut R) -> Result<Contents, String> {
+pub(crate) fn contents_from<R: std::io::Read + std::io::Seek>(
+    source: &mut R,
+) -> Result<Contents, String> {
     let mut pages = zip_entries(source, is_page_name)?;
     if !pages.is_empty() {
         pages.sort_by(|a, b| natural_cmp(a, b));
@@ -146,7 +149,7 @@ pub fn contents_from<R: std::io::Read + std::io::Seek>(source: &mut R) -> Result
 }
 
 /// Copia a entrada `name` de uma fonte qualquer para `dest`.
-pub fn extract_from<R: std::io::Read + std::io::Seek>(
+pub(crate) fn extract_from<R: std::io::Read + std::io::Seek>(
     source: &mut R,
     name: &str,
     dest: &Path,
@@ -156,7 +159,7 @@ pub fn extract_from<R: std::io::Read + std::io::Seek>(
 }
 
 /// Capítulos guardados dentro do arquivo, em ordem natural. Vazio quando não é contêiner.
-pub fn inner_chapters(path: &Path) -> Result<Vec<String>, String> {
+fn inner_chapters(path: &Path) -> Result<Vec<String>, String> {
     let mut names = match kind_at(path) {
         Kind::Zip => {
             let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -171,7 +174,7 @@ pub fn inner_chapters(path: &Path) -> Result<Vec<String>, String> {
 
 /// Bytes de uma página de um zip lido de uma fonte `Read + Seek`: hoje é o arquivo remoto, lido por
 /// `Range`. RAR não entra aqui: sem índice no fim, ele precisaria do fluxo inteiro.
-pub fn page_from<R: std::io::Read + std::io::Seek>(
+pub(crate) fn page_from<R: std::io::Read + std::io::Seek>(
     source: &mut R,
     name: &str,
 ) -> Result<Vec<u8>, String> {
@@ -179,7 +182,7 @@ pub fn page_from<R: std::io::Read + std::io::Seek>(
 }
 
 /// Copia um capítulo guardado no contêiner para `dest`, que passa a ser lido como qualquer outro.
-pub fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
+pub(crate) fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
     match kind_at(path) {
         Kind::Zip => {
             let mut zip =
@@ -210,7 +213,7 @@ pub fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
 }
 
 /// Bytes de uma página listada por [`pages`].
-pub fn page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
     match kind_at(path) {
         Kind::Zip => zip_page(path, name),
         Kind::Rar => rar_page(path, name),
@@ -220,7 +223,7 @@ pub fn page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Bytes → image pronta para subir como textura.
-pub fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     // Aqui o único formato com caixa `ftyp` é o AVIF. O `image` só reconhece sozinho a marca `avif`,
     // e há AVIF marcado como `mif1`.
     let image = if bytes.get(4..8) == Some(b"ftyp".as_slice()) {

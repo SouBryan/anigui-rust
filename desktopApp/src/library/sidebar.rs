@@ -15,6 +15,7 @@ use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 impl App {
+    /// Barra lateral: árvore, playlists e favoritos.
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let action = self.sidebar_draw(ui, p, rect);
         self.apply_sidebar(ui.ctx(), action);

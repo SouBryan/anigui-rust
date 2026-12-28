@@ -3,38 +3,42 @@
 use serde::Deserialize;
 use serde::Serialize;
 
+/// Arquivo ou pasta numa listagem.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct FileInfo {
-    pub name: String,
-    pub is_directory: bool,
-    pub size: i64,
-    pub modified: String,
-    pub extension: Option<String>,
+pub(crate) struct FileInfo {
+    pub(crate) name: String,
+    pub(crate) is_directory: bool,
+    pub(crate) size: i64,
+    pub(crate) modified: String,
+    pub(crate) extension: Option<String>,
 }
 
+/// Conteúdo de uma pasta do acervo.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct DirectoryListing {
-    pub path: String,
-    pub parent: Option<String>,
-    pub files: Vec<FileInfo>,
+pub(crate) struct DirectoryListing {
+    pub(crate) path: String,
+    pub(crate) parent: Option<String>,
+    pub(crate) files: Vec<FileInfo>,
 }
 
+/// Um resultado da busca do servidor.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct SearchResult {
-    pub name: String,
-    pub path: String,
-    pub kind: String,
+pub(crate) struct SearchResult {
+    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) kind: String,
 }
 
+/// Resposta da busca do servidor.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct SearchResponse {
-    pub query: String,
-    pub results: Vec<SearchResult>,
+pub(crate) struct SearchResponse {
+    pub(crate) query: String,
+    pub(crate) results: Vec<SearchResult>,
 }
 
 /// Resultado de um probe de tamanho via `GET Range: bytes=0-0`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Probe {
-    pub total: u64,
-    pub partial: bool,
+pub(crate) struct Probe {
+    pub(crate) total: u64,
+    pub(crate) partial: bool,
 }

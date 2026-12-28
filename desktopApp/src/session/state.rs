@@ -8,21 +8,21 @@ use std::sync::mpsc::Receiver;
 /// Sessão do provedor: o JSON que vira o Cookie da nuvem, o perfil que o cabeçalho mostra e a
 /// renovação em segundo plano. As telas (login e o chip do perfil) ficam em `connect` e em
 /// `library::header`.
-pub struct SessionState {
+pub(crate) struct SessionState {
     /// JSON devolvido pelo Supabase: tokens, validade e o perfil.
-    pub value: Option<Value>,
+    pub(crate) value: Option<Value>,
     /// Renovação em andamento.
-    pub rx: Option<Receiver<Result<Value, String>>>,
+    pub(crate) rx: Option<Receiver<Result<Value, String>>>,
     /// Antes disso não vale a pena tentar renovar de novo (evita laço quando a rede caiu).
-    pub retry_at: f64,
+    pub(crate) retry_at: f64,
     /// Por que a sessão salva caiu, mostrado na tela de login.
-    pub note: Option<String>,
+    pub(crate) note: Option<String>,
     /// URL de autorização em andamento, para copiar se o navegador não abrir.
-    pub url: Option<String>,
+    pub(crate) url: Option<String>,
     /// Nome do perfil (o `global_name` do Discord, do `/users/@me`).
-    pub discord_name: Option<String>,
+    pub(crate) discord_name: Option<String>,
     /// Avatar do perfil, já decodificado.
-    pub avatar: Option<egui::TextureHandle>,
+    pub(crate) avatar: Option<egui::TextureHandle>,
 }
 
 impl Default for SessionState {

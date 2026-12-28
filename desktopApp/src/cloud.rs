@@ -13,7 +13,8 @@ use std::fmt;
 use std::time::Duration;
 pub(crate) use types::{DirectoryListing, FileInfo, Probe, SearchResponse, SearchResult};
 
-pub fn default_base() -> &'static str {
+/// Endereço da nuvem que está na configuração.
+pub(crate) fn default_base() -> &'static str {
     crate::config::nuvem_url()
 }
 
@@ -33,8 +34,9 @@ fn retry_wait(header: Option<&str>, attempt: u32) -> u64 {
         .min(MAX_RETRY_WAIT)
 }
 
+/// Cliente da nuvem com o Cookie de uma sessão.
 #[derive(Clone)]
-pub struct Client {
+pub(crate) struct Client {
     http: reqwest::blocking::Client,
     base: String,
     cookie: String,
@@ -50,7 +52,7 @@ impl fmt::Debug for Client {
 }
 
 impl Client {
-    pub fn new(base: &str, cookie: &str) -> Result<Self, Error> {
+    pub(crate) fn new(base: &str, cookie: &str) -> Result<Self, Error> {
         if cookie.contains('\r') || cookie.contains('\n') || cookie.is_empty() {
             return Err(Error::InvalidCookie);
         }
@@ -65,18 +67,20 @@ impl Client {
         })
     }
 
-    pub fn list(&self, path: &str) -> Result<DirectoryListing, Error> {
+    /// Lista uma pasta do acervo (`""` é a raiz).
+    pub(crate) fn list(&self, path: &str) -> Result<DirectoryListing, Error> {
         let url = format!("{}/api/files", self.base);
         read_json(self.get_with_retry(&url, &[("path", path)], None)?)
     }
 
-    pub fn search(&self, q: &str) -> Result<SearchResponse, Error> {
+    /// Busca por nome em todo o acervo.
+    pub(crate) fn search(&self, q: &str) -> Result<SearchResponse, Error> {
         let url = format!("{}/api/search", self.base);
         read_json(self.get_with_retry(&url, &[("q", q)], None)?)
     }
 
     /// Tamanho sem baixar o arquivo. `HEAD` não funciona; usa `Range: bytes=0-0`.
-    pub fn probe(&self, path: &str) -> Result<Probe, Error> {
+    pub(crate) fn probe(&self, path: &str) -> Result<Probe, Error> {
         let resp = self.range_get(path, "0-0")?;
         let status = resp.status();
         if !status.is_success() {
@@ -94,7 +98,7 @@ impl Client {
 
     /// Bytes de `start..=end` do arquivo remoto. É o que permite listar e extrair um capítulo de
     /// dentro de um contêiner de centenas de MB sem baixar o arquivo inteiro.
-    pub fn range(&self, path: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
+    pub(crate) fn range(&self, path: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
         let resp = self.range_get(path, &format!("{start}-{end}"))?;
         let status = resp.status();
         if !status.is_success() {
@@ -158,7 +162,7 @@ fn read_json<T: for<'de> Deserialize<'de>>(resp: reqwest::blocking::Response) ->
 
 /// `Content-Range: bytes 0-0/52921308` -> 52921308. O 416 devolve o formato
 /// não convencional (`bytes 0-0/TOTAL`), então quem chama decide pelo status.
-pub fn parse_content_range(value: &str) -> Option<u64> {
+fn parse_content_range(value: &str) -> Option<u64> {
     let total = value.rsplit('/').next()?.trim();
     if total == "*" {
         return None;
@@ -167,11 +171,12 @@ pub fn parse_content_range(value: &str) -> Option<u64> {
 }
 
 /// `Content-Range: bytes 1048576-.../TOTAL` -> 1048576.
-pub fn parse_content_range_start(value: &str) -> Option<u64> {
+fn parse_content_range_start(value: &str) -> Option<u64> {
     let rest = value.strip_prefix("bytes ")?;
     rest.split('-').next()?.trim().parse().ok()
 }
 
+/// Endereço de download de um arquivo do acervo.
 pub(crate) fn remote_url(path: &str) -> String {
     let mut url =
         url::Url::parse(&format!("{}/api/download", config::nuvem_url())).expect("URL da config");

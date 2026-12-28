@@ -94,11 +94,13 @@ fn load_msg() -> Msg {
 }
 
 impl App {
+    /// Carrega a sessão salva em segundo plano.
     pub(crate) fn load_start(&mut self, ctx: &egui::Context) {
         self.phase = Phase::Loading;
         self.spawn(ctx, load_msg);
     }
 
+    /// Começa o login no navegador.
     pub(crate) fn login_start(&mut self, ctx: &egui::Context) {
         self.phase = Phase::LoggingIn;
         self.session.note = None;
@@ -141,6 +143,7 @@ impl App {
         });
     }
 
+    /// Recolhe a renovação em andamento e leva o Cookie novo ao proxy do player.
     pub(crate) fn poll_session(&mut self, _ctx: &egui::Context) {
         let Some(rx) = self.session.rx.take() else {
             return;
@@ -246,8 +249,14 @@ impl App {
         true
     }
 
+    /// Esquece a sessão e volta para a tela de login.
     pub(crate) fn logout(&mut self) {
         vault::clear();
+        self.forget_session();
+    }
+
+    /// Tira da tela tudo que era da conta. O cofre fica por conta do [`App::logout`].
+    fn forget_session(&mut self) {
         self.session.value = None;
         self.explorer.listing = None;
         self.session.avatar = None;

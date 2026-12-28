@@ -7,6 +7,7 @@ use crate::reader::state::{Container, ContainerSource, Reader, ReaderSource, Rea
 use crate::ui::images::texture_from;
 use eframe::egui::{self};
 
+/// O que as threads do leitor mandam para a tela.
 pub(crate) enum ReaderMsg {
     /// `index` é a página em que o leitor começa: a que ficou salva do capítulo, ou a primeira.
     Opened {
@@ -199,6 +200,7 @@ pub(crate) fn trim_reader_cache(reader: &mut Reader) {
 }
 
 impl App {
+    /// Recolhe o que as threads do leitor mandaram.
     pub(crate) fn poll_reader(&mut self, ctx: &egui::Context) {
         let mut changed = false;
         while let Ok(msg) = self.reader.rx.try_recv() {

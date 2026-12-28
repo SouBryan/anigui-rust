@@ -3,9 +3,11 @@
 use crate::catalog::entry::Entry;
 use std::time::Duration;
 
-pub const API: &str = "https://anigui.mangapi.dpdns.org";
+/// Endereço do catálogo de mangá.
+pub(crate) const API: &str = "https://anigui.mangapi.dpdns.org";
 
-pub const CACHE_SECS: i64 = 4 * 3600;
+/// Validade do cache em disco, em segundos.
+pub(crate) const CACHE_SECS: i64 = 4 * 3600;
 
 /// Teto do Worker é 500 por página.
 const PAGE: u32 = 500;
@@ -19,7 +21,7 @@ fn file() -> std::path::PathBuf {
 }
 
 /// Lê o cache se ainda estiver dentro da validade e na versão do formato atual.
-pub fn load_cache(max_age: i64) -> Option<Vec<Entry>> {
+pub(crate) fn load_cache(max_age: i64) -> Option<Vec<Entry>> {
     crate::platform::json_cache::load(&file(), CACHE_VERSION, max_age)
 }
 
@@ -33,7 +35,7 @@ fn save_cache(entries: &[Entry]) -> Result<(), String> {
 /// O `id` sai **negativo** de propósito: a capa é guardada por `id` em `covers/<id>.jpg` e o catálogo
 /// de anime usa o mesmo espaço de arquivos — negativo garante que um id de mangá nunca reescreva a
 /// capa de um anime.
-pub fn parse_page(body: &serde_json::Value) -> Vec<Entry> {
+pub(crate) fn parse_page(body: &serde_json::Value) -> Vec<Entry> {
     let Some(items) = body["mangas"].as_array() else {
         return Vec::new();
     };
@@ -68,7 +70,7 @@ pub fn parse_page(body: &serde_json::Value) -> Vec<Entry> {
 }
 
 /// Busca o catálogo inteiro, paginando de 500 em 500.
-pub fn fetch(report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
+pub(crate) fn fetch(report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String> {
     let http = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(60))
         .user_agent("AniGUI/0.4")

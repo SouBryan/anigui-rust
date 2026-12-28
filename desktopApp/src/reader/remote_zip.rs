@@ -20,6 +20,7 @@ pub(crate) struct RemoteZip<'a> {
 }
 
 impl<'a> RemoteZip<'a> {
+    /// Abre o zip remoto; falha se o servidor não aceita `Range`.
     pub(crate) fn open(
         client: &'a cloud::Client,
         remote: String,

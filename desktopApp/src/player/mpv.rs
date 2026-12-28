@@ -24,7 +24,8 @@ struct RepaintSignal {
     dirty: AtomicBool,
 }
 
-pub struct Player {
+/// Um mpv embutido, com a textura onde ele desenha.
+pub(crate) struct Player {
     api: &'static Api,
     handle: Handle,
     render_ctx: RenderCtx,
@@ -33,7 +34,7 @@ pub struct Player {
     repaint: Box<RepaintSignal>,
     target: Option<Target>,
     quad: Option<Quad>,
-    pub error: Option<String>,
+    pub(crate) error: Option<String>,
     /// Última mensagem de erro do mpv ainda não mostrada ao usuário (o motivo de um 00:00).
     pending_mpv_error: Option<String>,
     /// O mpv já terminou o arquivo atual (evento `end-file` com motivo EOF).
@@ -47,7 +48,12 @@ pub struct Player {
 unsafe impl Send for Player {}
 
 impl Player {
-    pub fn new(ctx: egui::Context, url: String, cookie: Option<String>) -> Result<Self, String> {
+    /// Cria o mpv para `url`. O arquivo só abre no primeiro [`Player::render`].
+    pub(crate) fn new(
+        ctx: egui::Context,
+        url: String,
+        cookie: Option<String>,
+    ) -> Result<Self, String> {
         let api = api()?;
         if url.contains('\0') {
             return Err("endereço do vídeo inválido".to_owned());
@@ -107,7 +113,7 @@ impl Player {
     }
 
     /// Drena os eventos do mpv e guarda o último erro. Chamar a cada frame.
-    pub fn poll_logs(&mut self) {
+    pub(crate) fn poll_logs(&mut self) {
         loop {
             let ev = unsafe { (self.api.wait_event)(self.handle, 0.0) };
             if ev.is_null() {
@@ -166,11 +172,12 @@ impl Player {
     }
 
     /// Devolve o erro do mpv uma vez só, para a UI mostrar como aviso.
-    pub fn take_mpv_error(&mut self) -> Option<String> {
+    pub(crate) fn take_mpv_error(&mut self) -> Option<String> {
         self.pending_mpv_error.take()
     }
 
-    pub fn render(&mut self, gl: &glow::Context, info: egui::PaintCallbackInfo) {
+    /// Desenha o quadro atual na área do player. Chamar com o OpenGL da janela corrente.
+    pub(crate) fn render(&mut self, gl: &glow::Context, info: egui::PaintCallbackInfo) {
         if self.render_ctx.is_null() && !self.start_render(gl) {
             return;
         }
@@ -357,16 +364,16 @@ impl Player {
         (code == 0).then_some(value != 0)
     }
 
-    pub fn time_pos(&self) -> f64 {
+    pub(crate) fn time_pos(&self) -> f64 {
         self.get_double("time-pos").unwrap_or(0.0)
     }
 
-    pub fn duration(&self) -> f64 {
+    pub(crate) fn duration(&self) -> f64 {
         self.get_double("duration").unwrap_or(0.0)
     }
 
     /// Segundos já em cache à frente da posição atual (o trecho claro da barra de progresso).
-    pub fn cache_ahead(&self) -> f64 {
+    pub(crate) fn cache_ahead(&self) -> f64 {
         self.get_double("demuxer-cache-time")
             .unwrap_or(0.0)
             .max(0.0)
@@ -374,71 +381,72 @@ impl Player {
 
     /// Formato do vídeo em exibição: o mpv já aplica SAR e rotação em `dwidth`/`dheight`.
     /// `None` até o arquivo carregar, que é quando a interface usa 16:9.
-    pub fn video_aspect(&self) -> Option<f64> {
+    pub(crate) fn video_aspect(&self) -> Option<f64> {
         let w = self.get_double("dwidth")?;
         let h = self.get_double("dheight")?;
         (w > 1.0 && h > 1.0 && w / h < 8.0).then_some(w / h)
     }
 
-    pub fn volume(&self) -> f64 {
+    pub(crate) fn volume(&self) -> f64 {
         self.get_double("volume").unwrap_or(100.0)
     }
 
-    pub fn set_volume(&self, value: f64) {
+    pub(crate) fn set_volume(&self, value: f64) {
         let value = value.clamp(0.0, 150.0);
         self.command(&["set", "volume", &format!("{value:.0}")]);
     }
 
-    pub fn muted(&self) -> bool {
+    pub(crate) fn muted(&self) -> bool {
         self.get_flag("mute").unwrap_or(false)
     }
 
-    pub fn toggle_mute(&self) {
+    pub(crate) fn toggle_mute(&self) {
         self.command(&["set", "mute", if self.muted() { "no" } else { "yes" }]);
     }
 
-    pub fn paused(&self) -> bool {
+    pub(crate) fn paused(&self) -> bool {
         self.get_flag("pause").unwrap_or(false)
     }
 
     /// Verdadeiro quando o mpv chegou ao fim do arquivo atual.
-    pub fn eof(&self) -> bool {
+    pub(crate) fn eof(&self) -> bool {
         // `ended` sobrevive ao descarregamento do arquivo; a propriedade é só reforço.
         self.ended || self.get_flag("eof-reached").unwrap_or(false)
     }
 
-    pub fn set_pause(&self, paused: bool) {
+    pub(crate) fn set_pause(&self, paused: bool) {
         self.command(&["set", "pause", if paused { "yes" } else { "no" }]);
         self.mark_dirty();
     }
 
-    pub fn toggle_pause(&self) {
+    pub(crate) fn toggle_pause(&self) {
         self.set_pause(!self.paused());
     }
 
     /// Pula `seconds` (positivo ou negativo) chegando no ponto **exato**: sem a flag `exact` o
     /// mpv para no keyframe mais próximo e o salto varia com o GOP do arquivo (dava 8–12 s).
-    pub fn skip(&self, seconds: f64) {
+    pub(crate) fn skip(&self, seconds: f64) {
         self.command(&["seek", &format!("{seconds:.0}"), "relative+exact"]);
         self.mark_dirty();
     }
 
-    pub fn set_speed(&self, speed: f64) {
+    pub(crate) fn set_speed(&self, speed: f64) {
         self.command(&["set", "speed", &format!("{speed}")]);
     }
 
-    pub fn speed(&self) -> f64 {
+    pub(crate) fn speed(&self) -> f64 {
         self.get_double("speed").unwrap_or(1.0)
     }
 
-    pub fn seek(&self, seconds: f64) {
+    /// Vai para um ponto do vídeo, em segundos, sem precisão de quadro (ver [`Player::seek_exact`]).
+    pub(crate) fn seek(&self, seconds: f64) {
         let v = format!("{seconds:.3}");
         self.command(&["seek", &v, "absolute"]);
         self.mark_dirty();
     }
 
     /// Busca precisa (decodifica até o ponto); usada ao soltar a linha do tempo.
-    pub fn seek_exact(&self, seconds: f64) {
+    pub(crate) fn seek_exact(&self, seconds: f64) {
         let v = format!("{seconds:.3}");
         self.command(&["seek", &v, "absolute+exact"]);
         self.mark_dirty();
@@ -446,14 +454,14 @@ impl Player {
 
     /// Posição vertical das legendas em % da altura do vídeo (100 = base, o padrão do mpv).
     /// Serve para subir a legenda enquanto a barra do player cobre a base do vídeo.
-    pub fn set_sub_pos(&self, percent: f64) {
+    pub(crate) fn set_sub_pos(&self, percent: f64) {
         self.command(&["set", "sub-pos", &format!("{percent:.1}")]);
         self.mark_dirty();
     }
 
     /// Capítulos do arquivo (título e início). Vazio quando o container não traz capítulos —
     /// abertura e encerramento vêm daqui.
-    pub fn chapters(&self) -> Vec<Chapter> {
+    pub(crate) fn chapters(&self) -> Vec<Chapter> {
         let Some(raw) = self.get_json("chapter-list") else {
             return Vec::new();
         };
@@ -471,7 +479,7 @@ impl Player {
     }
 
     /// Faixas de áudio e legenda disponíveis, na ordem que o mpv reporta.
-    pub fn tracks(&self) -> Vec<Track> {
+    pub(crate) fn tracks(&self) -> Vec<Track> {
         let Some(raw) = self.get_json("track-list") else {
             return Vec::new();
         };
@@ -495,14 +503,16 @@ impl Player {
             .collect()
     }
 
-    pub fn set_track(&self, kind: &str, id: i64) {
+    /// Escolhe a faixa de áudio ou de legenda.
+    pub(crate) fn set_track(&self, kind: &str, id: i64) {
         let prop = if kind == "audio" { "aid" } else { "sid" };
         let value = id.to_string();
         self.command(&["set", prop, &value]);
         self.mark_dirty();
     }
 
-    pub fn disable_track(&self, kind: &str) {
+    /// Desliga o áudio ou a legenda.
+    pub(crate) fn disable_track(&self, kind: &str) {
         let prop = if kind == "audio" { "aid" } else { "sid" };
         self.command(&["set", prop, "no"]);
         self.mark_dirty();
@@ -521,7 +531,8 @@ impl Player {
         serde_json::from_str(&text).ok()
     }
 
-    pub fn stop(&self) {
+    /// Descarrega o arquivo.
+    pub(crate) fn stop(&self) {
         self.command(&["stop"]);
         self.mark_dirty();
     }

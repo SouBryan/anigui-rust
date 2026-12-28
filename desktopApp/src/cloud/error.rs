@@ -3,9 +3,10 @@
 use serde::Deserialize;
 use std::fmt;
 
+/// Formatos que a API usa para explicar um erro.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
-pub enum ErrorDetail {
+pub(crate) enum ErrorDetail {
     Text { detail: String },
     Validation { detail: Vec<ValidationItem> },
     Other(serde_json::Value),
@@ -16,15 +17,16 @@ pub enum ErrorDetail {
 // `kind` e `loc` não são lidos, mas são obrigatórios: é por eles que o serde separa este formato dos
 // outros de `ErrorDetail`. Sem os campos, outra resposta passaria a cair aqui.
 #[allow(dead_code)]
-pub struct ValidationItem {
+pub(crate) struct ValidationItem {
     #[serde(rename = "type")]
-    pub kind: String,
-    pub loc: Vec<serde_json::Value>,
-    pub msg: String,
+    pub(crate) kind: String,
+    pub(crate) loc: Vec<serde_json::Value>,
+    pub(crate) msg: String,
 }
 
+/// Falha ao falar com a nuvem ou ao gravar o que ela mandou.
 #[derive(Debug)]
-pub enum Error {
+pub(crate) enum Error {
     InvalidCookie,
     Http(reqwest::Error),
     Status { status: u16, detail: String },
@@ -62,6 +64,7 @@ impl From<std::io::Error> for Error {
     }
 }
 
+/// Transforma uma resposta de erro em [`Error::Status`], com o detalhe que a API der.
 pub(crate) fn status_error(resp: reqwest::blocking::Response) -> Error {
     let status = resp.status().as_u16();
     let body = resp.text().unwrap_or_default();

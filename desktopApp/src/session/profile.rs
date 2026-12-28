@@ -32,6 +32,7 @@ fn value_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
     cur.as_str()
 }
 
+/// Nome para mostrar no cabeçalho.
 pub(crate) fn display_name(session: &Value) -> String {
     // `global_name` primeiro: no Discord atual é o nome de exibição. `full_name`/`name` do Supabase
     // guardam o @ (handle) e o handle com o `#0000` antigo, que o Discord aposentou em 2023.
@@ -76,6 +77,7 @@ fn avatar_url(session: &Value) -> Option<String> {
     None
 }
 
+/// Baixa o avatar do perfil.
 pub(crate) fn fetch_avatar(session: &Value) -> Option<Vec<u8>> {
     let url = avatar_url(session)?;
     let http = reqwest::blocking::Client::builder()

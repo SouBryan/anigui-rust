@@ -24,6 +24,7 @@ pub(crate) struct PlayerBar {
     pub(crate) track: Rect,
 }
 
+/// Onde cada parte da barra do player fica.
 pub(crate) fn player_bar_geom(video: Rect) -> PlayerBar {
     const H: f32 = 116.0;
     const PAD: f32 = 20.0;

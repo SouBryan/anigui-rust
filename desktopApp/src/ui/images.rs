@@ -4,6 +4,7 @@ use crate::ui::theme::WHITE;
 use eframe::egui;
 use eframe::egui::{Rect, pos2};
 
+/// Envia uma imagem decodificada para a placa.
 pub(crate) fn texture_from(
     ctx: &egui::Context,
     name: &str,
@@ -14,6 +15,7 @@ pub(crate) fn texture_from(
     ctx.load_texture(name, color, egui::TextureOptions::LINEAR)
 }
 
+/// Decodifica uma capa, reduzida ao tamanho de cartão.
 pub(crate) fn decode_cover(
     ctx: &egui::Context,
     bytes: &[u8],
@@ -40,6 +42,7 @@ pub(crate) fn decode_tex(
     Some(ctx.load_texture(name.to_owned(), color, egui::TextureOptions::LINEAR))
 }
 
+/// Decodifica o avatar.
 pub(crate) fn decode_avatar(ctx: &egui::Context, bytes: &[u8]) -> Option<egui::TextureHandle> {
     let img = image::load_from_memory(bytes).ok()?;
     let img = img

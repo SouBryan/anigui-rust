@@ -8,21 +8,21 @@ use std::sync::{Arc, Condvar, Mutex};
 
 /// Estado da fila de downloads: os trabalhos, o portão de concorrência entre eles, a rolagem do
 /// painel e o mapeamento de pasta que vira fila em lote.
-pub struct DownloadsState {
-    pub jobs: Jobs,
-    pub gate: Gate,
+pub(crate) struct DownloadsState {
+    pub(crate) jobs: Jobs,
+    pub(crate) gate: Gate,
     /// Rolagem do painel de transferências.
-    pub scroll: f32,
+    pub(crate) scroll: f32,
     /// Pasta sendo mapeada para baixar em lote, com quantos itens já foram vistos.
-    pub plan: Option<String>,
-    pub plan_seen: Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) plan: Option<String>,
+    pub(crate) plan_seen: Arc<std::sync::atomic::AtomicUsize>,
     /// Confirmação pendente de "baixar a pasta inteira".
-    pub confirm: Option<(String, String)>,
+    pub(crate) confirm: Option<(String, String)>,
 }
 
 impl DownloadsState {
     /// Fila vazia no modo demo, senão a que ficou em disco.
-    pub fn new(demo: bool, dir: &std::path::Path, layout: Layout) -> Self {
+    pub(crate) fn new(demo: bool, dir: &std::path::Path, layout: Layout) -> Self {
         Self {
             jobs: Arc::new(Mutex::new(if demo {
                 Vec::new()
@@ -38,35 +38,35 @@ impl DownloadsState {
     }
 
     /// Cópia da fila para desenhar sem segurar o cadeado.
-    pub fn snapshot(&self) -> Vec<Job> {
+    pub(crate) fn snapshot(&self) -> Vec<Job> {
         self.jobs.lock().map(|j| j.clone()).unwrap_or_default()
     }
 
     /// A fila está vazia (o painel mostra o convite em vez dos cartões).
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.jobs.lock().map(|j| j.is_empty()).unwrap_or(true)
     }
 
     /// Algum download rodando agora (para habilitar pausar e cancelar).
-    pub fn any_active(&self) -> bool {
+    pub(crate) fn any_active(&self) -> bool {
         self.snapshot().iter().any(|j| j.started && j.is_active())
     }
 
     /// Algum download da fila está pausado, o que faz o botão virar "Retomar fila". Conta também
     /// quem ainda não começou: a fila restaurada do disco chega toda pausada, esperando o retomar.
-    pub fn any_paused(&self) -> bool {
+    pub(crate) fn any_paused(&self) -> bool {
         self.snapshot()
             .iter()
             .any(|j| j.is_active() && j.pause.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// Tem alguém concluído ou cancelado na fila, para habilitar o "limpar".
-    pub fn has_done(&self) -> bool {
+    pub(crate) fn has_done(&self) -> bool {
         self.snapshot().iter().any(|j| !j.is_active())
     }
 
     /// Tira da fila o que já terminou (concluído, cancelado ou com erro).
-    pub fn clean_done(&self) {
+    pub(crate) fn clean_done(&self) {
         if let Ok(mut jobs) = self.jobs.lock() {
             clear_done_jobs(&mut jobs);
         }
@@ -75,7 +75,7 @@ impl DownloadsState {
     /// Pausa ou retoma tudo o que ainda vai baixar, inclusive quem espera a vez: parar a fila
     /// impede que os próximos comecem, e retomar é o que faz a fila restaurada do disco andar.
     /// Concluído, cancelado e com erro ficam fora, porque não há download para interromper.
-    pub fn pause_all(&self, pause: bool) {
+    pub(crate) fn pause_all(&self, pause: bool) {
         if let Ok(mut jobs) = self.jobs.lock() {
             for job in jobs.iter_mut() {
                 if job.is_active() {
@@ -88,7 +88,7 @@ impl DownloadsState {
 
     /// Cancela tudo o que ainda vai baixar: quem já começou recebe o sinal no meio do download,
     /// quem esperava sai da fila. O que terminou ou falhou fica como está, para o "limpar" tirar.
-    pub fn cancel_all(&self) {
+    pub(crate) fn cancel_all(&self) {
         if let Ok(mut jobs) = self.jobs.lock() {
             for job in jobs.iter_mut() {
                 if !job.is_active() {
@@ -104,7 +104,7 @@ impl DownloadsState {
     }
 
     /// Alterna a pausa de um download que já está rodando.
-    pub fn toggle_pause(&self, id: u64, paused: bool) {
+    pub(crate) fn toggle_pause(&self, id: u64, paused: bool) {
         if let Ok(mut jobs) = self.jobs.lock()
             && let Some(job) = find_job_mut(&mut jobs, id)
         {
@@ -115,7 +115,7 @@ impl DownloadsState {
     }
 
     /// Cancela um download que já começou.
-    pub fn cancel_started(&self, id: u64) {
+    pub(crate) fn cancel_started(&self, id: u64) {
         if let Ok(mut jobs) = self.jobs.lock()
             && let Some(job) = find_job_mut(&mut jobs, id)
         {
@@ -124,7 +124,7 @@ impl DownloadsState {
     }
 
     /// Marca como cancelado o que ainda não começou (não há download para interromper).
-    pub fn mark_cancelled(&self, ids: &[u64]) {
+    pub(crate) fn mark_cancelled(&self, ids: &[u64]) {
         if let Ok(mut jobs) = self.jobs.lock() {
             for id in ids {
                 if let Some(job) = find_job_mut(&mut jobs, *id) {
@@ -135,7 +135,7 @@ impl DownloadsState {
     }
 
     /// Grava a fila em disco, só com o que ainda vai baixar.
-    pub fn save_queue(&self) {
+    pub(crate) fn save_queue(&self) {
         let items: Vec<QueueItem> = self
             .jobs
             .lock()

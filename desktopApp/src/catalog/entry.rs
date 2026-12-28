@@ -5,30 +5,31 @@ use crate::cloud;
 use serde::Deserialize;
 use serde::Serialize;
 
+/// Uma obra do catálogo, anime ou mangá.
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
-pub struct Entry {
-    pub id: i64,
-    pub name: String,
-    pub path: String,
-    pub title: String,
-    pub year: Option<i64>,
-    pub score: Option<f64>,
-    pub episodes: Option<i64>,
-    pub image: String,
+pub(crate) struct Entry {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) title: String,
+    pub(crate) year: Option<i64>,
+    pub(crate) score: Option<f64>,
+    pub(crate) episodes: Option<i64>,
+    pub(crate) image: String,
     /// Id no MyAnimeList (vem dentro do blob `jikan` do worker). Serve ao botão "abrir no
     /// MyAnimeList"; série sem par no MAL fica com `None`.
     #[serde(default)]
-    pub mal_id: Option<i64>,
+    pub(crate) mal_id: Option<i64>,
     /// Fonte do registro no catálogo de mangá: `anilist`, `mal` ou vazio (catálogo de anime, que não
     /// manda este campo). Com `anilist`, o `id` é o do AniList, e é para lá que vai o botão quando a
     /// série não tem par no MAL.
     #[serde(default)]
-    pub source: String,
+    pub(crate) source: String,
 }
 
 impl Entry {
     /// Caminho completo na nuvem: `path` + `/` + `name`.
-    pub fn folder(&self) -> String {
+    pub(crate) fn folder(&self) -> String {
         if self.path.is_empty() {
             self.name.clone()
         } else {
@@ -38,7 +39,7 @@ impl Entry {
 }
 
 /// `true` se o texto contém a consulta normalizada ou todas as palavras dela.
-pub fn matches(text: &str, query: &str) -> bool {
+pub(crate) fn matches(text: &str, query: &str) -> bool {
     let n = normalize(text);
     let q = normalize(query);
     if q.is_empty() {
@@ -57,7 +58,7 @@ pub fn matches(text: &str, query: &str) -> bool {
 
 /// Minúsculas sem acentos latinos nem pontuação: `Re:Zero` → `rezero`, `Pokémon` → `pokemon`.
 /// Dobra só caracteres latinos para não alterar kanas japoneses (ex.: `が` ≠ `か`).
-pub fn normalize(s: &str) -> String {
+pub(crate) fn normalize(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.to_lowercase().chars().filter(|c| c.is_alphanumeric()) {
         match c {
@@ -72,7 +73,7 @@ pub fn normalize(s: &str) -> String {
 }
 
 /// Primeira letra/dígito para o índice A–Z do catálogo, dobrando acentos latinos (`É` → `E`).
-pub fn initial_letter(s: &str) -> Option<char> {
+pub(crate) fn initial_letter(s: &str) -> Option<char> {
     let ch = s.chars().find(|c| c.is_alphanumeric())?;
     let lower = ch.to_lowercase().next()?;
     let ascii = match lower {
@@ -112,7 +113,7 @@ fn fold_latin(c: char) -> char {
 
 /// Busca local: exata > prefixo > contém > todas as palavras. Nada de aproximate
 /// do servidor, que devolvia `Radiant` para `re:zero`.
-pub fn search<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a Entry> {
+pub(crate) fn search<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a Entry> {
     let qn = normalize(query);
     if qn.is_empty() {
         return Vec::new();

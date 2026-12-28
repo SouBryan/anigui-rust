@@ -8,6 +8,7 @@ use crate::settings;
 use eframe::egui::{self};
 
 impl App {
+    /// Abre uma pasta e a põe no histórico.
     pub(crate) fn go(&mut self, ctx: &egui::Context, path: String) {
         let spot = Spot::Folder(path);
         self.explorer.history.push(spot.clone());
@@ -119,6 +120,7 @@ impl App {
         });
     }
 
+    /// Volta para a tela anterior do histórico.
     pub(crate) fn go_back(&mut self, ctx: &egui::Context) {
         if self.reader.container.take().is_some() {
             self.explorer.scroll = 0.0;
@@ -131,6 +133,7 @@ impl App {
         }
     }
 
+    /// Avança para a tela seguinte do histórico.
     pub(crate) fn go_forward(&mut self, ctx: &egui::Context) {
         if self.reader.container.take().is_some() {
             self.explorer.scroll = 0.0;
@@ -143,6 +146,7 @@ impl App {
         }
     }
 
+    /// Sobe um nível na pasta aberta.
     pub(crate) fn go_up(&mut self, ctx: &egui::Context) {
         // Sair do contêiner volta para a pasta dele, sem recarregar nada.
         if self.reader.container.take().is_some() {
@@ -159,6 +163,7 @@ impl App {
         self.go(ctx, parent);
     }
 
+    /// Recarrega a pasta aberta.
     pub(crate) fn refresh(&mut self, ctx: &egui::Context) {
         if self.demo {
             return;
@@ -167,6 +172,7 @@ impl App {
         self.go_internal(ctx, current);
     }
 
+    /// Liga ou desliga a tela do catálogo de anime.
     pub(crate) fn toggle_catalog(&mut self, ctx: &egui::Context) {
         self.catalog.catalog_mode = !self.catalog.catalog_mode;
         self.settings.current.catalog = self.catalog.catalog_mode;
@@ -186,6 +192,7 @@ impl App {
         }
     }
 
+    /// Liga ou desliga a tela do catálogo de mangá.
     pub(crate) fn toggle_mangas(&mut self, ctx: &egui::Context) {
         self.catalog.mangas_mode = !self.catalog.mangas_mode;
         self.catalog.catalog_mode = false;

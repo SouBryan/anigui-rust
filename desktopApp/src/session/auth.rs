@@ -17,13 +17,14 @@ fn auth_base() -> &'static str {
     crate::config::supabase_url()
 }
 /// Chave anon pública do cliente Anitsu (não é segredo de usuário).
-pub const ANON_KEY: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzkxNzMwNDI5LCJleHAiOjE5NDk0MTA0Mjl9.vVKdnGvA4q4lZyZlLzQeO7qjc3J8kUlfnEke495fgjU";
-pub const REDIRECT: &str = "http://localhost:3000/auth/callback";
+const ANON_KEY: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzkxNzMwNDI5LCJleHAiOjE5NDk0MTA0Mjl9.vVKdnGvA4q4lZyZlLzQeO7qjc3J8kUlfnEke495fgjU";
+const REDIRECT: &str = "http://localhost:3000/auth/callback";
 const CHUNK: usize = 3000;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// Falha no login ou na renovação.
 #[derive(Debug)]
-pub enum Error {
+pub(crate) enum Error {
     PortBusy,
     Timeout,
     Denied(String),
@@ -47,12 +48,12 @@ impl std::error::Error for Error {}
 
 impl Error {
     /// Token recusado pelo servidor: repetir com a mesma sessão salva nunca vai funcionar.
-    pub fn is_auth(&self) -> bool {
+    pub(crate) fn is_auth(&self) -> bool {
         matches!(self, Error::Denied(_))
     }
 }
 
-pub fn pkce_pair() -> (String, String) {
+fn pkce_pair() -> (String, String) {
     let mut raw = [0u8; 48];
     rand::rng().fill_bytes(&mut raw);
     let verifier = URL_SAFE_NO_PAD.encode(raw);
@@ -60,7 +61,7 @@ pub fn pkce_pair() -> (String, String) {
     (verifier, challenge)
 }
 
-pub fn authorize_url(challenge: &str) -> String {
+fn authorize_url(challenge: &str) -> String {
     let mut url = Url::parse(&format!("{}/auth/v1/authorize", auth_base())).expect("URL da config");
     url.query_pairs_mut()
         .append_pair("provider", "discord")
@@ -71,7 +72,7 @@ pub fn authorize_url(challenge: &str) -> String {
 }
 
 /// Prepara o login: porta do callback, URL de autorização e verifier do PKCE.
-pub fn login_begin() -> Result<(TcpListener, String, String), Error> {
+pub(crate) fn login_begin() -> Result<(TcpListener, String, String), Error> {
     let listener = TcpListener::bind("127.0.0.1:3000").map_err(|_| Error::PortBusy)?;
     listener
         .set_nonblocking(true)
@@ -82,13 +83,15 @@ pub fn login_begin() -> Result<(TcpListener, String, String), Error> {
 }
 
 /// Espera o navegador voltar no callback e troca o código pela sessão.
-pub fn login_wait(listener: &TcpListener, verifier: &str) -> Result<Value, Error> {
+pub(crate) fn login_wait(listener: &TcpListener, verifier: &str) -> Result<Value, Error> {
     let code = wait_for_code(listener)?;
     exchange(&code, verifier)
 }
 
 /// Igual a `login_wait`, mas abre a URL por um meio próprio (teste manual/CI).
-pub fn login_with_opener(open: impl FnOnce(&str) -> Result<(), Error>) -> Result<Value, Error> {
+pub(crate) fn login_with_opener(
+    open: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<Value, Error> {
     let (listener, url, verifier) = login_begin()?;
     open(&url)?;
     login_wait(&listener, &verifier)
@@ -190,7 +193,8 @@ fn exchange(code: &str, verifier: &str) -> Result<Value, Error> {
     normalize(body)
 }
 
-pub fn refresh(session: &Value) -> Result<Value, Error> {
+/// Troca o refresh token por uma sessão nova.
+pub(crate) fn refresh(session: &Value) -> Result<Value, Error> {
     let token = session["refresh_token"]
         .as_str()
         .ok_or_else(|| Error::Shape("sessão sem refresh_token".to_owned()))?;
@@ -233,7 +237,7 @@ fn normalize(mut v: Value) -> Result<Value, Error> {
 }
 
 /// Refresh pode não devolver `user`/provedor; preserva o que a sessão antiga tinha.
-pub fn merge_refresh(old: &Value, mut new: Value) -> Value {
+fn merge_refresh(old: &Value, mut new: Value) -> Value {
     for key in [
         "user",
         "provider_token",
@@ -249,7 +253,8 @@ pub fn merge_refresh(old: &Value, mut new: Value) -> Value {
     new
 }
 
-pub fn needs_refresh(session: &Value, now: i64) -> bool {
+/// O token venceu ou está para vencer?
+pub(crate) fn needs_refresh(session: &Value, now: i64) -> bool {
     match session["expires_at"].as_i64() {
         Some(exp) => exp <= now + 120,
         None => true,
@@ -257,7 +262,7 @@ pub fn needs_refresh(session: &Value, now: i64) -> bool {
 }
 
 /// Cookie da nuvem: `base64-<json base64url>` fatiado em até 3000 chars por fragmento.
-pub fn cookie_from_session(session: &Value) -> Result<String, Error> {
+pub(crate) fn cookie_from_session(session: &Value) -> Result<String, Error> {
     let json = serde_json::to_vec(session).map_err(|e| Error::Shape(e.to_string()))?;
     let encoded = format!("base64-{}", URL_SAFE_NO_PAD.encode(json));
     let mut parts = Vec::new();

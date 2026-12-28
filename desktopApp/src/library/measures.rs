@@ -1,5 +1,6 @@
 //! Medidas da grade de cards e das colunas da tabela.
 
+/// Quantas colunas da grade cabem na largura.
 pub(crate) fn columns_for_width(width: f32) -> usize {
     if width >= 1024.0 {
         3

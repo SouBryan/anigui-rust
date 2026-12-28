@@ -160,6 +160,7 @@ impl App {
         space.search = search_rect;
     }
 
+    /// Sugestões embaixo da caixa de busca.
     pub(crate) fn search_popover(&mut self, ui: &mut egui::Ui, p: &egui::Painter, anchor: Rect) {
         let action = self.popover_draw(ui, p, anchor);
         self.apply_header(ui.ctx(), action);

@@ -1,6 +1,7 @@
 //! Utilitários puros de mídia, ordenação natural, capítulos OP/ED e nomes seguros.
 
-pub fn join_path(base: &str, name: &str) -> String {
+/// Junta pasta e nome no formato de caminho do acervo.
+pub(crate) fn join_path(base: &str, name: &str) -> String {
     if base.is_empty() {
         name.to_owned()
     } else {
@@ -9,18 +10,20 @@ pub fn join_path(base: &str, name: &str) -> String {
 }
 
 /// Extensão em minúsculas, sem o ponto (`Ep 01.MKV` -> `mkv`).
-pub fn ext_of(name: &str) -> String {
+pub(crate) fn ext_of(name: &str) -> String {
     name.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
 }
 
-pub fn is_video(name: &str) -> bool {
+/// O nome tem extensão de vídeo?
+fn is_video(name: &str) -> bool {
     matches!(
         ext_of(name).as_str(),
         "mkv" | "mp4" | "avi" | "m4v" | "webm" | "mov" | "ts" | "wmv" | "flv"
     )
 }
 
-pub fn is_audio(name: &str) -> bool {
+/// O nome tem extensão de áudio?
+pub(crate) fn is_audio(name: &str) -> bool {
     matches!(
         ext_of(name).as_str(),
         "mp3" | "flac" | "ogg" | "m4a" | "wav" | "opus" | "aac" | "wma"
@@ -28,19 +31,19 @@ pub fn is_audio(name: &str) -> bool {
 }
 
 /// O que o player embutido consegue abrir hoje (vídeo e áudio; mangá não tem leitor).
-pub fn is_media(name: &str) -> bool {
+pub(crate) fn is_media(name: &str) -> bool {
     is_video(name) || is_audio(name)
 }
 
 /// O que "Baixar a pasta" leva junto: mídia e capítulo de mangá (`cbz`/`zip`/`cbr`/`rar`).
 /// Legendas e imagens soltas ficam de fora.
-pub fn is_downloadable(name: &str) -> bool {
+pub(crate) fn is_downloadable(name: &str) -> bool {
     is_media(name) || matches!(ext_of(name).as_str(), "cbz" | "zip" | "cbr" | "rar")
 }
 
 /// Por que um arquivo do acervo ainda não abre: só os formatos que aparecem no mangá ganham
 /// mensagem própria, para o erro não ser sempre "não abre".
-pub fn chapter_note(name: &str) -> Option<&'static str> {
+pub(crate) fn chapter_note(name: &str) -> Option<&'static str> {
     match ext_of(name).as_str() {
         "pdf" => Some("PDF ainda não abre no leitor"),
         "mobi" | "azw3" => Some("MOBI/AZW3 não é suportado (não é arquivo de imagens)"),
@@ -51,7 +54,7 @@ pub fn chapter_note(name: &str) -> Option<&'static str> {
 }
 
 /// Ordem humana: `E2` antes de `E10`, e maiúsculas/minúsculas empatam.
-pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub(crate) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let mut a = a.chars().peekable();
     let mut b = b.chars().peekable();
@@ -90,7 +93,7 @@ fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> u64 {
 
 /// Caminho relativo da nuvem → caminho local, um `safe_name` por componente.
 /// Componentes `..` e vazios não sobrevivem, então nada escapa da pasta de downloads.
-pub fn local_rel(rel: &str) -> std::path::PathBuf {
+pub(crate) fn local_rel(rel: &str) -> std::path::PathBuf {
     let mut out = std::path::PathBuf::new();
     for part in rel
         .split('/')
@@ -107,7 +110,7 @@ pub fn local_rel(rel: &str) -> std::path::PathBuf {
 /// Pasta da nuvem → subpasta local do anime: o que vem depois do índice `Letra X`, com temporada.
 /// `Animes/Letra N/Naruto/Temporada 1` -> `Naruto/Temporada 1`. Fora do índice, só a última pasta.
 /// Vazio quando `folder` é a raiz do acervo.
-pub fn title_dir(folder: &str) -> std::path::PathBuf {
+fn title_dir(folder: &str) -> std::path::PathBuf {
     let parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
     let after_letter = parts
         .iter()
@@ -123,7 +126,7 @@ pub fn title_dir(folder: &str) -> std::path::PathBuf {
 
 /// Como os downloads são organizados dentro da pasta de destino.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Layout {
+pub(crate) enum Layout {
     /// Uma pasta por anime, com os episódios direto nela: `Naruto/01.mkv`.
     Anime,
     /// Todas as subpastas do acervo: `Naruto/Temporada 1/[Grupo] Naruto/01.mkv`.
@@ -133,7 +136,7 @@ pub enum Layout {
 }
 
 impl Layout {
-    pub fn parse(value: &str) -> Self {
+    pub(crate) fn parse(value: &str) -> Self {
         match value {
             "anime" => Self::Anime,
             "acervo" => Self::Acervo,
@@ -142,7 +145,7 @@ impl Layout {
     }
 
     /// Subpasta de um arquivo baixado avulso.
-    pub fn file_dir(self, remote: &str) -> std::path::PathBuf {
+    pub(crate) fn file_dir(self, remote: &str) -> std::path::PathBuf {
         let folder = remote.rsplit_once('/').map_or("", |(folder, _)| folder);
         match self {
             Self::Flat => std::path::PathBuf::new(),
@@ -152,7 +155,7 @@ impl Layout {
     }
 
     /// Subpasta de uma pasta baixada inteira.
-    pub fn folder_dir(self, root: &str) -> std::path::PathBuf {
+    pub(crate) fn folder_dir(self, root: &str) -> std::path::PathBuf {
         match self {
             Self::Flat => local_rel(root.trim_end_matches('/').rsplit('/').next().unwrap_or("")),
             Self::Acervo => title_dir(root),
@@ -163,7 +166,7 @@ impl Layout {
 
 /// Nome seguro para gravar: só o último componente, sem caractere inválido do Windows,
 /// sem ponto/espaço no fim e sem nome reservado (CON, NUL, COM1…).
-pub fn safe_name(name: &str) -> String {
+pub(crate) fn safe_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let mut out: String = base
         .chars()

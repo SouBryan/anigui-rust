@@ -6,6 +6,7 @@ use crate::library::explorer::state::View;
 use eframe::egui::{self};
 use std::sync::Arc;
 
+/// Abre a janela e roda o app até ela fechar.
 pub(crate) fn open(args: &[String]) -> eframe::Result<()> {
     let smoke = has_flag(args, "--smoke");
     let demo = has_flag(args, "--demo");
@@ -39,7 +40,7 @@ pub(crate) fn open(args: &[String]) -> eframe::Result<()> {
     )
 }
 
-pub(crate) fn window_icon() -> Option<Arc<egui::IconData>> {
+fn window_icon() -> Option<Arc<egui::IconData>> {
     let img = image::load_from_memory(include_bytes!("../../assets/anigui.png"))
         .ok()?
         .to_rgba8();

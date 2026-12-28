@@ -107,6 +107,7 @@ fn table_size_label(entry: &FileInfo) -> String {
 }
 
 impl App {
+    /// Pasta em lista.
     pub(crate) fn table(
         &self,
         ui: &mut egui::Ui,

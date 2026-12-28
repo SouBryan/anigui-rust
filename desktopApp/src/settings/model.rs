@@ -3,58 +3,59 @@
 use serde::Deserialize;
 use serde::Serialize;
 
+/// Preferências do usuário, como ficam em disco.
 #[derive(Clone, Serialize, Deserialize)]
-pub struct Settings {
+pub(crate) struct Settings {
     #[serde(default = "default_download_dir")]
-    pub download_dir: String,
+    pub(crate) download_dir: String,
     /// Organização dos downloads: `anime` (uma pasta por anime), `acervo` (todas as subpastas da
     /// nuvem) ou `flat` (episódio solto no destino).
     #[serde(default = "default_download_layout")]
-    pub download_layout: String,
+    pub(crate) download_layout: String,
     #[serde(default = "default_threads")]
-    pub threads: u32,
+    pub(crate) threads: u32,
     #[serde(default = "default_concurrency")]
-    pub concurrency: u32,
+    pub(crate) concurrency: u32,
     #[serde(default = "default_theme")]
-    pub theme: String,
+    pub(crate) theme: String,
     /// `embedded` (libmpv), `mpv` ou `vlc` (executáveis externos).
     #[serde(default = "default_player")]
-    pub player: String,
+    pub(crate) player: String,
     #[serde(default)]
-    pub mpv_path: String,
+    pub(crate) mpv_path: String,
     #[serde(default)]
-    pub vlc_path: String,
+    pub(crate) vlc_path: String,
     #[serde(default)]
-    pub catalog: bool,
+    pub(crate) catalog: bool,
     /// Volume do player para vídeo, em % (0-100). Padrão 70.
     #[serde(default = "default_volume")]
-    pub volume_video: u32,
+    pub(crate) volume_video: u32,
     /// Volume do player para áudio, em % (0-100). Independente do de vídeo.
     #[serde(default = "default_volume")]
-    pub volume_audio: u32,
+    pub(crate) volume_audio: u32,
     /// Exibe atividade atual no Discord Rich Presence. Padrão ligado.
     #[serde(default = "default_discord_presence")]
-    pub discord_presence: bool,
+    pub(crate) discord_presence: bool,
     /// Estilo do presence: `app` mostra o cartão do AniGUI (nome e ícone da Application) e `generico`
     /// mostra só o que está tocando, sem a marca do AniGUI no cartão.
     #[serde(default = "default_presence_style")]
-    pub discord_presence_style: String,
+    pub(crate) discord_presence_style: String,
     /// Modo de leitura do mangá: `ltr` (ocidental), `rtl` (mangá japonês) ou `webtoon` (coluna
     /// contínua, sem virada de página).
     #[serde(default = "default_reader_mode")]
-    pub reader_mode: String,
+    pub(crate) reader_mode: String,
     /// Leitor de mangá ajustado pela largura em vez de caber inteiro na janela.
     #[serde(default)]
-    pub reader_fit_width: bool,
+    pub(crate) reader_fit_width: bool,
     /// O aviso de estrela no GitHub já foi dispensado (qualquer um dos dois botões) e não volta.
     #[serde(default)]
-    pub star_notice_hidden: bool,
+    pub(crate) star_notice_hidden: bool,
     /// De quanto em quanto tempo o aviso para abrir o acervo volta: `week`, `fortnight` ou `month`.
     #[serde(default = "default_acervo_notice")]
-    pub acervo_notice_period: String,
+    pub(crate) acervo_notice_period: String,
     /// Quando o aviso do acervo foi dispensado (segundos desde 1970). `0` = nunca dispensado.
     #[serde(default)]
-    pub acervo_notice_last: i64,
+    pub(crate) acervo_notice_last: i64,
 }
 
 impl Default for Settings {
@@ -83,7 +84,8 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn clamped(mut self) -> Self {
+    /// As mesmas preferências com os números dentro dos limites.
+    pub(crate) fn clamped(mut self) -> Self {
         self.threads = self.threads.clamp(1, 4);
         self.concurrency = self.concurrency.clamp(1, 4);
         if self.download_dir.trim().is_empty() {
@@ -169,7 +171,8 @@ fn default_player() -> String {
     "embedded".to_owned()
 }
 
-pub fn load() -> Settings {
+/// Lê as preferências salvas, ou as padrão.
+pub(crate) fn load() -> Settings {
     let path = file();
     std::fs::read_to_string(path)
         .ok()
@@ -178,7 +181,8 @@ pub fn load() -> Settings {
         .clamped()
 }
 
-pub fn save(settings: &Settings) -> Result<(), String> {
+/// Grava as preferências.
+pub(crate) fn save(settings: &Settings) -> Result<(), String> {
     let path = file();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("criar {dir:?}: {e}"))?;

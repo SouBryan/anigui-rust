@@ -3,8 +3,9 @@
 
 use eframe::egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, pos2};
 
+/// Os ícones do app.
 #[derive(Clone, Copy)]
-pub enum Icon {
+pub(crate) enum Icon {
     Cloud,
     Folder,
     Search,
@@ -173,12 +174,13 @@ fn anilist_texture(ctx: &eframe::egui::Context) -> &'static eframe::egui::Textur
 
 /// Pinta a marca do AniList em `rect`, na cor pedida (a máscara é branca, então a cor entra como
 /// tingimento).
-pub fn draw_anilist(p: &Painter, ctx: &eframe::egui::Context, rect: Rect, color: Color32) {
+pub(crate) fn draw_anilist(p: &Painter, ctx: &eframe::egui::Context, rect: Rect, color: Color32) {
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     p.image(anilist_texture(ctx).id(), rect, uv, color);
 }
 
-pub fn draw(p: &Painter, rect: Rect, icon: Icon, color: Color32, stroke: f32) {
+/// Desenha o ícone dentro de `rect`.
+pub(crate) fn draw(p: &Painter, rect: Rect, icon: Icon, color: Color32, stroke: f32) {
     let g = Pen::new(p, rect, color, stroke);
 
     match icon {

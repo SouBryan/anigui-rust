@@ -132,6 +132,7 @@ fn card_rect(list: Rect, i: usize, scroll: f32) -> Rect {
 }
 
 impl App {
+    /// Painel de transferências, na lateral direita.
     pub(crate) fn transfer_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let action = self.transfer_draw(ui, p, rect);
         self.apply_transfer(ui.ctx(), action);

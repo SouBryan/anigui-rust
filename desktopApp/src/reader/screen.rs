@@ -19,7 +19,7 @@ use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};
 
 /// Barra do "abrindo": centrada na área do leitor e um pouco maior que a do cartão de download,
 /// porque aqui há a tela inteira sobrando.
-pub(crate) fn loading_bar_rect(body: Rect) -> Rect {
+fn loading_bar_rect(body: Rect) -> Rect {
     let w = (body.width() * 0.5).clamp(180.0, 380.0);
     Rect::from_center_size(body.center(), vec2(w, 8.0))
 }
@@ -70,6 +70,7 @@ const PILL_W: f32 = 44.0;
 const ZOOM_PILL_W: f32 = 52.0;
 
 impl App {
+    /// O leitor por cima do resto do app.
     pub(crate) fn reader_overlay(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
         let action = self.reader_draw(ui, p, full);
         self.apply_reader(ui.ctx(), action);
@@ -459,7 +460,7 @@ impl App {
 
 /// Altura de cada página na coluna contínua: `largura × proporção`. Página ainda não decodificada
 /// usa a proporção da primeira que já chegou (ou 1,4), então o layout não pula quando ela chega.
-pub(crate) fn webtoon_layout(
+fn webtoon_layout(
     pages: usize,
     width: f32,
     ratios: &std::collections::HashMap<usize, f32>,
@@ -482,7 +483,7 @@ pub(crate) fn webtoon_layout(
 }
 
 /// Página que ocupa o centro da janela — é ela que o contador e o Rich Presence mostram.
-pub(crate) fn webtoon_page_at(tops: &[f32], focus: f32) -> usize {
+fn webtoon_page_at(tops: &[f32], focus: f32) -> usize {
     // `tops` cresce: a página é a última que começa antes do foco.
     tops.iter()
         .take_while(|top| **top <= focus)
@@ -491,7 +492,7 @@ pub(crate) fn webtoon_page_at(tops: &[f32], focus: f32) -> usize {
 }
 
 /// Arrasto preso à imagem: nunca sobra vazio além da borda quando a página é maior que a janela.
-pub(crate) fn clamp_pan(pan: egui::Vec2, image: egui::Vec2, body: egui::Vec2) -> egui::Vec2 {
+fn clamp_pan(pan: egui::Vec2, image: egui::Vec2, body: egui::Vec2) -> egui::Vec2 {
     let limit = ((image - body) / 2.0).max(egui::Vec2::ZERO);
     egui::vec2(
         pan.x.clamp(-limit.x, limit.x),

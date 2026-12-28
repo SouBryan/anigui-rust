@@ -403,6 +403,7 @@ pub(crate) fn explorer_entry_name(p: &egui::Painter, spec: NameSpec) {
 }
 
 impl App {
+    /// Pasta em grade.
     pub(crate) fn grid(
         &self,
         ui: &mut egui::Ui,

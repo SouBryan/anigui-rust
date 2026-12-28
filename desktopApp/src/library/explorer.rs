@@ -20,6 +20,7 @@ use eframe::egui;
 use eframe::egui::{CornerRadius, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
 impl App {
+    /// O explorador inteiro: cabeçalho, conteúdo e rodapé.
     pub(crate) fn browser_panel(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         draw_panel(p, rect, RADIUS_CARD);
 
@@ -79,7 +80,7 @@ impl App {
     }
 
     /// Executa o que o explorador pediu. Só aqui o estado muda.
-    pub(crate) fn apply_explorer(&mut self, ctx: &egui::Context, action: ExplorerAction) {
+    fn apply_explorer(&mut self, ctx: &egui::Context, action: ExplorerAction) {
         if let Some(height) = action.content_h {
             self.explorer.content_h = height;
         }
@@ -124,7 +125,7 @@ impl App {
         }
     }
 
-    pub(crate) fn explorer_scrollbar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+    fn explorer_scrollbar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let action = self.scrollbar_draw(ui, p, rect);
         self.apply_explorer(ui.ctx(), action);
     }

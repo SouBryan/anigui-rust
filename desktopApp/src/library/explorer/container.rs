@@ -10,6 +10,7 @@ use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, Stroke, pos2, vec2};
 
 impl App {
+    /// Lista os capítulos do contêiner aberto.
     pub(crate) fn container_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let action = self.container_draw(ui, p, rect);
         self.apply_explorer(ui.ctx(), action);

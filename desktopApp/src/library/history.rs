@@ -4,7 +4,7 @@
 /// precisam entrar no histórico com a própria identidade: guardar só o caminho fazia o voltar/
 /// avançar cair na pasta errada (ou trocar de tela por trás do usuário).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Spot {
+pub(crate) enum Spot {
     Folder(String),
     Playlist(u64),
     Catalog,
@@ -16,20 +16,21 @@ pub enum Spot {
 
 /// Pilha de telas visitadas, no formato de navegador: voltar/avançar andam no índice e uma
 /// navegação nova descarta o que estava à frente.
-pub struct History {
+pub(crate) struct History {
     spots: Vec<Spot>,
     idx: usize,
 }
 
 impl History {
-    pub fn new(spot: Spot) -> Self {
+    pub(crate) fn new(spot: Spot) -> Self {
         Self {
             spots: vec![spot],
             idx: 0,
         }
     }
 
-    pub fn push(&mut self, spot: Spot) {
+    /// Entra numa tela nova; o que havia adiante é descartado.
+    pub(crate) fn push(&mut self, spot: Spot) {
         if self.spots.get(self.idx) == Some(&spot) {
             return;
         }
@@ -38,7 +39,8 @@ impl History {
         self.idx = self.spots.len() - 1;
     }
 
-    pub fn back(&mut self) -> Option<Spot> {
+    /// Volta uma tela.
+    pub(crate) fn back(&mut self) -> Option<Spot> {
         if self.idx == 0 {
             return None;
         }
@@ -46,7 +48,8 @@ impl History {
         self.spots.get(self.idx).cloned()
     }
 
-    pub fn forward(&mut self) -> Option<Spot> {
+    /// Avança uma tela.
+    pub(crate) fn forward(&mut self) -> Option<Spot> {
         if self.idx + 1 >= self.spots.len() {
             return None;
         }
@@ -54,11 +57,11 @@ impl History {
         self.spots.get(self.idx).cloned()
     }
 
-    pub fn can_back(&self) -> bool {
+    pub(crate) fn can_back(&self) -> bool {
         self.idx > 0
     }
 
-    pub fn can_forward(&self) -> bool {
+    pub(crate) fn can_forward(&self) -> bool {
         self.idx + 1 < self.spots.len()
     }
 }

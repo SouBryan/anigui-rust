@@ -11,16 +11,16 @@ use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 /// Volume pelas setas: toque muda 5%; segurando, a partir de 1 s, 10% a cada 0,25 s.
-pub(crate) const VOLUME_TAP: f64 = 5.0;
+const VOLUME_TAP: f64 = 5.0;
 
-pub(crate) const VOLUME_HOLD: f64 = 10.0;
+const VOLUME_HOLD: f64 = 10.0;
 
-pub(crate) const VOLUME_HOLD_AFTER: f64 = 1.0;
+const VOLUME_HOLD_AFTER: f64 = 1.0;
 
-pub(crate) const VOLUME_HOLD_EVERY: f64 = 0.25;
+const VOLUME_HOLD_EVERY: f64 = 0.25;
 
 /// Volume depois de um passo, preso entre 0 e 100%.
-pub(crate) fn volume_after(current: f64, delta: f64) -> f64 {
+fn volume_after(current: f64, delta: f64) -> f64 {
     (current + delta).clamp(0.0, 100.0)
 }
 

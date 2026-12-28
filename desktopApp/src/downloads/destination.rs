@@ -6,7 +6,11 @@ use crate::library::files::{Layout, safe_name};
 
 /// Destino de um job salvo em disco: reaproveita se ainda está dentro da pasta de downloads
 /// e sem `..`; senão refaz pela regra segura, na pasta do `layout` (fila pode ser editada à mão).
-pub fn queue_dest(dir: &std::path::Path, layout: Layout, i: &QueueItem) -> std::path::PathBuf {
+pub(crate) fn queue_dest(
+    dir: &std::path::Path,
+    layout: Layout,
+    i: &QueueItem,
+) -> std::path::PathBuf {
     let old = std::path::Path::new(&i.dest);
     let inside = old.starts_with(dir)
         && !old
@@ -20,7 +24,8 @@ pub fn queue_dest(dir: &std::path::Path, layout: Layout, i: &QueueItem) -> std::
     }
 }
 
-pub fn same_dest(a: &std::path::Path, b: &std::path::Path) -> bool {
+/// Os dois caminhos são o mesmo destino?
+pub(crate) fn same_dest(a: &std::path::Path, b: &std::path::Path) -> bool {
     #[cfg(target_os = "windows")]
     {
         a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
@@ -31,7 +36,8 @@ pub fn same_dest(a: &std::path::Path, b: &std::path::Path) -> bool {
     }
 }
 
-pub fn dest_taken(
+/// O destino já é usado no disco ou na fila?
+fn dest_taken(
     candidate: &std::path::Path,
     reserved: &[std::path::PathBuf],
     check_partials: bool,
@@ -41,7 +47,8 @@ pub fn dest_taken(
         || reserved.iter().any(|p| same_dest(p, candidate))
 }
 
-pub fn unique_dest_with(
+/// Destino livre em `dir` para `name`, numerando quando o nome já está em uso.
+pub(crate) fn unique_dest_with(
     dir: &std::path::Path,
     name: &str,
     reserved: &[std::path::PathBuf],

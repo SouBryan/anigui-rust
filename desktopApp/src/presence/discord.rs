@@ -18,8 +18,9 @@ const MAL_IMAGE: &str = "myanimelist_3840x3840";
 /// Rótulo do botão do cartão (o Discord aceita até 32 caracteres).
 const MAL_BUTTON: &str = "Ver no MyAnimeList";
 
+/// Tela aberta quando nada toca.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum IdleArea {
+pub(crate) enum IdleArea {
     Acervo,
     Catalogo,
     /// Catálogo de mangá, servido pela API própria.
@@ -28,8 +29,9 @@ pub enum IdleArea {
     Playlist,
 }
 
+/// O que o cartão do Discord deve mostrar.
 #[derive(Clone, PartialEq, Debug)]
-pub enum State {
+pub(crate) enum State {
     Disabled,
     Idle(IdleArea),
     /// `start` e `end` em unix seg. (para barra de progresso); `None` se pausado ou sem duração.
@@ -61,7 +63,8 @@ pub enum State {
     },
 }
 
-pub struct Presence {
+/// Ligação com o Discord, mantida por uma thread própria.
+pub(crate) struct Presence {
     tx: Sender<State>,
     last: Option<State>,
     /// Estilo "genérico": o cartão sai por outra Application (a do anime ou a do mangá) e a leitura
@@ -71,7 +74,8 @@ pub struct Presence {
 }
 
 impl Presence {
-    pub fn start() -> Self {
+    /// Sobe a thread que fala com o Discord.
+    pub(crate) fn start() -> Self {
         let generic = Arc::new(AtomicBool::new(false));
         // Nos testes não há Discord do outro lado: sem thread, o canal só descarta o que chega.
         if cfg!(test) {
@@ -94,14 +98,14 @@ impl Presence {
     }
 
     /// Troca o estilo; quando muda, o próximo `update` reenvia mesmo que o estado seja o mesmo.
-    pub fn set_generic(&mut self, on: bool) {
+    pub(crate) fn set_generic(&mut self, on: bool) {
         if self.generic.swap(on, Ordering::Relaxed) != on {
             self.last = None;
         }
     }
 
     /// Chamado todo frame; só envia quando muda (`start`/`end` toleram 3 s de deriva).
-    pub fn update(&mut self, state: State) {
+    pub(crate) fn update(&mut self, state: State) {
         if let Some(last) = &self.last {
             let same = match (last, &state) {
                 (

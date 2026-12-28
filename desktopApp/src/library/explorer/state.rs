@@ -11,20 +11,20 @@ use std::collections::BTreeSet;
 /// Estado do explorador: a pasta aberta, o que ela tem, o histórico de navegação, o que está
 /// selecionado e o quanto a lista rolou. Catálogo, mangá e playlist desenham na mesma área,
 /// então dividem `scroll` e `content_h` com o acervo.
-pub struct ExplorerState {
+pub(crate) struct ExplorerState {
     /// Grade de cards ou tabela em lista.
-    pub view: View,
+    pub(crate) view: View,
     /// Conteúdo da pasta aberta; `None` enquanto carrega ou quando a tela não é uma pasta.
-    pub listing: Option<DirectoryListing>,
+    pub(crate) listing: Option<DirectoryListing>,
     /// Caminho remoto da pasta aberta (vazio = raiz do acervo).
-    pub path: String,
-    pub history: History,
-    pub scroll: f32,
-    pub content_h: f32,
+    pub(crate) path: String,
+    pub(crate) history: History,
+    pub(crate) scroll: f32,
+    pub(crate) content_h: f32,
     /// Larguras [nome, tamanho, modificado] arrastadas no cabeçalho da lista; `None` = padrão proporcional.
-    pub table_cols: Option<[f32; 3]>,
-    pub sidebar_scroll: f32,
-    pub selected: BTreeSet<String>,
+    pub(crate) table_cols: Option<[f32; 3]>,
+    pub(crate) sidebar_scroll: f32,
+    pub(crate) selected: BTreeSet<String>,
 }
 
 impl Default for ExplorerState {
@@ -51,6 +51,7 @@ impl ExplorerState {
         }
     }
 
+    /// Pastas, arquivos e bytes da pasta aberta.
     pub(crate) fn counts(&self) -> (usize, usize, i64) {
         match &self.listing {
             Some(l) => {
@@ -67,6 +68,7 @@ impl ExplorerState {
         }
     }
 
+    /// Os arquivos marcados, prontos para uma playlist.
     pub(crate) fn selected_items(&self) -> Vec<playlist::Item> {
         let Some(listing) = &self.listing else {
             return Vec::new();
@@ -85,6 +87,7 @@ impl ExplorerState {
         items
     }
 
+    /// Os arquivos da pasta que tocam em sequência.
     pub(crate) fn folder_items(&self) -> Vec<playlist::Item> {
         let Some(listing) = &self.listing else {
             return Vec::new();
@@ -132,6 +135,7 @@ impl ExplorerState {
     }
 }
 
+/// Como a pasta aparece.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum View {
     Grid,

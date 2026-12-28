@@ -5,8 +5,8 @@
 //! de tema. O desenho das telas fica em `modals`.
 
 pub(crate) mod about;
-pub(crate) mod form;
-pub(crate) mod modals;
+mod form;
+mod modals;
 pub(crate) mod model;
 pub(crate) mod state;
 

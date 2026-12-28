@@ -2,7 +2,7 @@
 
 /// O navegador não abriu.
 #[derive(Debug)]
-pub struct OpenError(String);
+pub(crate) struct OpenError(String);
 
 impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -19,7 +19,7 @@ impl std::error::Error for OpenError {}
 /// o crate `webbrowser` executa a linha de comando da associação do protocolo `http` e não abre
 /// nada (mas devolve Ok, deixando o login parado em "Aguardando autorização"); `ShellExecuteW`
 /// daqui devolveu 42 sem abrir; e `cmd /c start` corta o URL no `&`.
-pub fn open_url(url: &str) -> Result<(), OpenError> {
+pub(crate) fn open_url(url: &str) -> Result<(), OpenError> {
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("rundll32")

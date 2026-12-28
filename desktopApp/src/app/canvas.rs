@@ -45,10 +45,12 @@ fn layout_rects(full: Rect) -> (Rect, Rect) {
 }
 
 impl App {
+    /// O cartão de conexão cobre a tela agora?
     pub(crate) fn show_connect_modal(&self) -> bool {
         self.explorer.listing.is_none() && !matches!(self.phase, Phase::Ready)
     }
 
+    /// Desenha a área principal da janela.
     pub(crate) fn canvas(&mut self, ui: &mut egui::Ui) {
         let painter = ui.painter().clone();
         let full = ui.max_rect();

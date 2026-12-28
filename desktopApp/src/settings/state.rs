@@ -7,13 +7,13 @@ use eframe::egui::Pos2;
 
 /// Estado das preferências: o que está salvo, o que o formulário está editando, o modal aberto
 /// (configurações ou sobre) e a transição de tema que o modal dispara na hora.
-pub struct SettingsState {
-    pub current: Settings,
+pub(crate) struct SettingsState {
+    pub(crate) current: Settings,
     /// Cópia do salvo quando o modal abriu: é para ela que o cancelar volta.
-    pub backup: Option<Settings>,
-    pub transition: transition::Transition,
-    pub error: Option<String>,
-    pub modal: Option<Modal>,
+    pub(crate) backup: Option<Settings>,
+    pub(crate) transition: transition::Transition,
+    pub(crate) error: Option<String>,
+    pub(crate) modal: Option<Modal>,
 }
 
 impl SettingsState {
@@ -27,6 +27,7 @@ impl SettingsState {
         }
     }
 
+    /// Grava as preferências editadas, aplica o tema e fecha a janela. Falha fica em `error`.
     pub(crate) fn save(&mut self, ctx: &egui::Context) {
         let clamped = self.current.clone().clamped();
         if let Err(e) = std::fs::create_dir_all(&clamped.download_dir) {
@@ -72,6 +73,7 @@ impl SettingsState {
     }
 }
 
+/// Janela aberta por cima do app.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Modal {
     Settings,

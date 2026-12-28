@@ -6,7 +6,7 @@ use crate::catalog::{Entry, entry};
 /// Série a que um arquivo remoto pertence. Serve ao Rich Presence: lendo
 /// `Mangás/Séries Mangás/Letra A/Abara (2005)/Abara Vol 01.rar`, a série é a pasta `Abara (2005)`.
 /// Escolhe a pasta mais funda que casa, para não pegar a série cujo nome é prefixo de outra.
-pub fn series_for<'a>(entries: &'a [Entry], remote: &str) -> Option<&'a Entry> {
+pub(crate) fn series_for<'a>(entries: &'a [Entry], remote: &str) -> Option<&'a Entry> {
     let mut best: Option<&Entry> = None;
     for entry in entries {
         let folder = entry.folder();
@@ -28,7 +28,11 @@ pub fn series_for<'a>(entries: &'a [Entry], remote: &str) -> Option<&'a Entry> {
 ///
 /// Pasta que só tem subpastas (`Versão Chrono`, `Versão Panini`) devolve `None`: ali não dá para saber
 /// quantos volumes existem sem descer um nível, e marcar como incompleto seria mentira.
-pub fn volume_gap(entries: &[Entry], folder: &str, chapters: usize) -> Option<(usize, usize)> {
+pub(crate) fn volume_gap(
+    entries: &[Entry],
+    folder: &str,
+    chapters: usize,
+) -> Option<(usize, usize)> {
     let entry = entries.iter().find(|e| e.folder() == folder)?;
     let want = entry.episodes.filter(|volumes| *volumes > 0)? as usize;
     (chapters > 0 && chapters < want).then_some((chapters, want))
@@ -36,14 +40,14 @@ pub fn volume_gap(entries: &[Entry], folder: &str, chapters: usize) -> Option<(u
 
 /// Id no AniList para o botão do leitor: só a série que veio de lá e não tem par no MAL. O
 /// `Entry::id` de mangá é negativo (ver `parse_page`), então o sinal é desfeito aqui.
-pub fn anilist_id(entry: &Entry) -> Option<i64> {
+pub(crate) fn anilist_id(entry: &Entry) -> Option<i64> {
     (entry.mal_id.is_none() && entry.source == "anilist").then_some(-entry.id)
 }
 
 /// O que está torto no `mal_id` do catálogo publicado: as séries sem id (o app não mostra o botão do
 /// MyAnimeList) e os ids que aparecem em duas séries (uma delas está com o metadado da outra). É o
 /// relatório do `--mangas`: quem mantém a API corrige em `data/overrides.json`, e não aqui.
-pub fn mal_id_issues(entries: &[Entry]) -> (Vec<String>, Vec<(i64, Vec<String>)>) {
+pub(crate) fn mal_id_issues(entries: &[Entry]) -> (Vec<String>, Vec<(i64, Vec<String>)>) {
     let sem = entries
         .iter()
         .filter(|e| e.mal_id.is_none())

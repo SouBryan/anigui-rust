@@ -31,6 +31,7 @@ fn client_or_exit(session: Value) -> cloud::Client {
     }
 }
 
+/// `--refresh`: renova a sessão salva.
 pub(crate) fn refresh_cmd() -> eframe::Result<()> {
     let session = saved_or_exit();
     match refresh_shared(&session) {
@@ -50,6 +51,7 @@ pub(crate) fn refresh_cmd() -> eframe::Result<()> {
     Ok(())
 }
 
+/// `--find`: busca no acervo e lista os resultados.
 pub(crate) fn find_cmd(q: String) -> eframe::Result<()> {
     let client = client_or_exit(saved_or_exit());
     match client.search(&q) {
@@ -63,6 +65,7 @@ pub(crate) fn find_cmd(q: String) -> eframe::Result<()> {
     Ok(())
 }
 
+/// `--ls`: lista uma pasta do acervo.
 pub(crate) fn ls_cmd(path: String) -> eframe::Result<()> {
     let client = client_or_exit(saved_or_exit());
     match client.list(&path) {
@@ -81,6 +84,7 @@ pub(crate) fn ls_cmd(path: String) -> eframe::Result<()> {
     Ok(())
 }
 
+/// `--dl`: baixa um arquivo, com opções para testar retomada e partes.
 pub(crate) fn dl_cmd(
     path: String,
     resume: bool,

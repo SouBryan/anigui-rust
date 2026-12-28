@@ -8,6 +8,7 @@ use crate::session::client::session_client;
 use eframe::egui;
 
 impl App {
+    /// Abre a página de resultados da busca atual.
     pub(crate) fn open_search_page(&mut self, ctx: &egui::Context) {
         if self.catalog.query.trim().is_empty() {
             return;

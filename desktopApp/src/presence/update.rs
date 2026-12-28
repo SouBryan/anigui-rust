@@ -9,6 +9,7 @@ use crate::presence;
 use crate::presence::resolve;
 
 impl App {
+    /// Manda ao Discord o que está na tela agora.
     pub(crate) fn update_presence(&mut self) {
         self.presence
             .set_generic(self.settings.current.discord_presence_style == "generico");

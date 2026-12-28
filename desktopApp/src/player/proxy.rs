@@ -9,21 +9,21 @@ use std::time::Duration;
 
 /// Cookie da sessão, compartilhado com o app: o proxy relê o valor a cada pedido, então
 /// renovar a sessão no meio de um filme já vale para o próximo Range do player.
-pub type CookieCell = Arc<Mutex<String>>;
+type CookieCell = Arc<Mutex<String>>;
 
 /// Proxy vivo. `denied` avisa o app que o servidor recusou o Cookie (`401`) e que a sessão
 /// precisa ser renovada; a resposta ao player fica esperando o Cookie novo.
-pub struct ProxyHandle {
-    pub cookie: CookieCell,
-    pub denied: Arc<AtomicBool>,
-    pub stream: Stream,
+pub(crate) struct ProxyHandle {
+    pub(crate) cookie: CookieCell,
+    pub(crate) denied: Arc<AtomicBool>,
+    pub(crate) stream: Stream,
 }
 
 /// Quantas vezes o pedido é repetido enquanto o app troca o Cookie recusado.
 const UNAUTHORIZED_RETRIES: u32 = 4;
 
 /// Sobe um HTTP local que repassa GET/HEAD com Cookie e Range para a nuvem.
-pub fn start_proxy(remote: &str, cookie: &str) -> Result<(String, ProxyHandle), String> {
+pub(crate) fn start_proxy(remote: &str, cookie: &str) -> Result<(String, ProxyHandle), String> {
     start_proxy_with(
         remote,
         cookie,
@@ -32,7 +32,7 @@ pub fn start_proxy(remote: &str, cookie: &str) -> Result<(String, ProxyHandle), 
 }
 
 /// Sobe um proxy local para múltiplos itens (`/<token>/<indice>`).
-pub fn start_multi_proxy(
+pub(crate) fn start_multi_proxy(
     remotes: &[String],
     cookie: &str,
 ) -> Result<(Vec<String>, ProxyHandle), String> {

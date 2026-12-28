@@ -16,7 +16,8 @@ const USER: &str = "session-key";
 /// sua thread, e dois temporários iguais poderiam se misturar no arquivo final.
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
-pub fn save(json: &str) -> Result<(), String> {
+/// Guarda a sessão cifrada.
+pub(crate) fn save(json: &str) -> Result<(), String> {
     let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let key = key()?;
     let blob = seal(&key, json.as_bytes());
@@ -32,7 +33,8 @@ pub fn save(json: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn load() -> Result<Option<String>, String> {
+/// Lê a sessão guardada.
+pub(crate) fn load() -> Result<Option<String>, String> {
     let path = file();
     let blob = match std::fs::read(&path) {
         Ok(b) => b,
@@ -45,7 +47,8 @@ pub fn load() -> Result<Option<String>, String> {
         .ok_or_else(|| "cofre ilegível ou chave trocada".to_owned())
 }
 
-pub fn clear() {
+/// Apaga a sessão guardada.
+pub(crate) fn clear() {
     let _ = std::fs::remove_file(file());
 }
 
@@ -73,7 +76,7 @@ fn key() -> Result<[u8; 32], String> {
     Ok(key)
 }
 
-pub(crate) fn seal(key: &[u8; 32], plain: &[u8]) -> Vec<u8> {
+fn seal(key: &[u8; 32], plain: &[u8]) -> Vec<u8> {
     let cipher = Aes256Gcm::new_from_slice(key).expect("chave de 32 bytes");
     let mut nonce = [0u8; 12];
     rand::rng().fill_bytes(&mut nonce);

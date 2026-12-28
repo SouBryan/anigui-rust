@@ -6,33 +6,33 @@ use eframe::egui;
 use std::sync::{Arc, Mutex};
 
 /// Açúcar para a UI: mantém o player compartilhado com o PaintCallback.
-pub type SharedPlayer = Arc<Mutex<Player>>;
+pub(crate) type SharedPlayer = Arc<Mutex<Player>>;
 
 /// Estado do player embutido: o handle do mpv, o que está tocando e o que a interface mostra.
-pub struct PlayerState {
-    pub mpv: Option<SharedPlayer>,
-    pub title: String,
-    pub remote: Option<String>,
-    pub error: Option<String>,
-    pub hidden: bool,
-    pub fullscreen: bool,
+pub(crate) struct PlayerState {
+    pub(crate) mpv: Option<SharedPlayer>,
+    pub(crate) title: String,
+    pub(crate) remote: Option<String>,
+    pub(crate) error: Option<String>,
+    pub(crate) hidden: bool,
+    pub(crate) fullscreen: bool,
     /// Instante do último movimento do mouse: é o que faz os controles aparecerem e sumirem.
-    pub controls_at: f64,
-    pub volume_drag: bool,
-    pub volume_at: f64,
-    pub volume_hint_at: f64,
-    pub vol_keys: crate::player::volume::VolumeKeys,
+    pub(crate) controls_at: f64,
+    pub(crate) volume_drag: bool,
+    pub(crate) volume_at: f64,
+    pub(crate) volume_hint_at: f64,
+    pub(crate) vol_keys: crate::player::volume::VolumeKeys,
     /// O que está tocando é só áudio (tem volume próprio nas configurações).
-    pub audio: bool,
-    pub sub_pos: f64,
-    pub chapters: Vec<Chapter>,
+    pub(crate) audio: bool,
+    pub(crate) sub_pos: f64,
+    pub(crate) chapters: Vec<Chapter>,
     /// Para qual arquivo e com que duração as trilhas foram lidas.
-    pub chapters_for: (String, f64),
-    pub video_aspect: f64,
+    pub(crate) chapters_for: (String, f64),
+    pub(crate) video_aspect: f64,
     /// Menu de trilhas aberto, se algum.
-    pub track_menu: Option<String>,
+    pub(crate) track_menu: Option<String>,
     /// Proxy local que injeta o Cookie da sessão nos pedidos do mpv.
-    pub proxy: Option<crate::player::proxy::ProxyHandle>,
+    pub(crate) proxy: Option<crate::player::proxy::ProxyHandle>,
 }
 
 impl Default for PlayerState {
@@ -61,7 +61,8 @@ impl Default for PlayerState {
 }
 
 impl PlayerState {
-    pub fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
+    /// Entra ou sai da tela cheia.
+    pub(crate) fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
         self.fullscreen = on;
         self.controls_at = ctx.input(|i| i.time);
         self.track_menu = None;
@@ -70,7 +71,7 @@ impl PlayerState {
 
     /// Fecha: sai do fullscreen e para o mpv (`stop` descarrega o arquivo, então o vídeo não
     /// continua carregando em fundo com o card escondido).
-    pub fn close(&mut self, ctx: &egui::Context) {
+    pub(crate) fn close(&mut self, ctx: &egui::Context) {
         if self.fullscreen {
             self.set_fullscreen(ctx, false);
         }

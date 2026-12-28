@@ -7,14 +7,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+/// Player externo escolhido.
 #[derive(Clone, Copy)]
-pub enum Kind {
+pub(crate) enum Kind {
     Mpv,
     Vlc,
 }
 
 impl Kind {
-    pub fn parse(s: &str) -> Option<Kind> {
+    pub(crate) fn parse(s: &str) -> Option<Kind> {
         match s {
             "mpv" => Some(Kind::Mpv),
             "vlc" => Some(Kind::Vlc),
@@ -24,15 +25,15 @@ impl Kind {
 }
 
 /// Enquanto existir, o proxy continua aceitando conexões do player.
-pub struct Stream {
+pub(crate) struct Stream {
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) addr: std::net::SocketAddr,
 }
 
 /// Processo do player externo + proxy local (quando o arquivo é remoto).
-pub struct Launch {
-    pub stream: Option<Stream>,
-    pub child: std::process::Child,
+pub(crate) struct Launch {
+    pub(crate) stream: Option<Stream>,
+    pub(crate) child: std::process::Child,
 }
 
 impl Drop for Stream {
@@ -68,7 +69,7 @@ fn exe_path(kind: &Kind, configured: &str) -> String {
 
 /// Abre o player. `remote` é o path na nuvem; `local` é um arquivo já baixado.
 /// Devolve o proxy (se houver) que precisa viver enquanto o player toca.
-pub fn launch(
+pub(crate) fn launch(
     kind: Kind,
     title: &str,
     local: Option<&str>,
@@ -103,7 +104,7 @@ pub fn launch(
 }
 
 /// Abre o player com uma fila inteira de episódios remotos (playlist ou pasta).
-pub fn launch_queue(
+pub(crate) fn launch_queue(
     kind: Kind,
     items: &[(&str, &str)],
     start: usize,

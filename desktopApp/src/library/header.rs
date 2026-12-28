@@ -1,7 +1,7 @@
 //! Cabeçalho do explorador: navegação (voltar, avançar, subir, recarregar), busca com
 //! sugestões, abas de catálogo/mangás e o chip do perfil com o menu.
 
-pub(crate) mod breadcrumbs;
+mod breadcrumbs;
 pub(crate) mod profile_menu;
 pub(crate) mod search;
 
@@ -58,6 +58,7 @@ fn mode_tab(
 }
 
 impl App {
+    /// Cabeçalho do explorador. Devolve onde a busca ficou, que ancora as sugestões.
     pub(crate) fn browser_header(
         &mut self,
         ui: &mut egui::Ui,

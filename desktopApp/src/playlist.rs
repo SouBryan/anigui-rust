@@ -2,9 +2,9 @@
 //!
 //! O item guarda só o caminho na nuvem; nada é baixado ao adicionar.
 
-pub(crate) mod actions;
+mod actions;
 pub(crate) mod model;
-pub(crate) mod pickers;
+mod pickers;
 pub(crate) mod screen;
 pub(crate) mod state;
 pub(crate) mod store;

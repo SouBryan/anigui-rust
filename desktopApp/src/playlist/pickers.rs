@@ -285,6 +285,7 @@ impl App {
         resp.clicked()
     }
 
+    /// Seletor de "adicionar à playlist".
     pub(crate) fn playlist_picker_ui(&mut self, ui: &mut egui::Ui, p: &egui::Painter) {
         let action = self.picker_draw(ui, p);
         self.apply_playlist_picker(action);

@@ -3,41 +3,45 @@
 use serde::Deserialize;
 use serde::Serialize;
 
+/// Um episódio dentro de uma playlist.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Item {
-    pub path: String,
-    pub name: String,
+pub(crate) struct Item {
+    pub(crate) path: String,
+    pub(crate) name: String,
     #[serde(default)]
-    pub size: i64,
+    pub(crate) size: i64,
 }
 
+/// Uma lista de episódios com nome e capa.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Playlist {
-    pub id: u64,
-    pub name: String,
+pub(crate) struct Playlist {
+    pub(crate) id: u64,
+    pub(crate) name: String,
     /// `anime:<id>` (capa do catálogo) ou `file:<nome>` dentro de `covers/`. Ausente = capa do primeiro anime.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cover: Option<String>,
+    pub(crate) cover: Option<String>,
     #[serde(default)]
-    pub items: Vec<Item>,
+    pub(crate) items: Vec<Item>,
 }
 
+/// Todas as playlists.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Store {
+pub(crate) struct Store {
     #[serde(default)]
-    pub playlists: Vec<Playlist>,
+    pub(crate) playlists: Vec<Playlist>,
 }
 
 impl Store {
-    pub fn get(&self, id: u64) -> Option<&Playlist> {
+    pub(crate) fn get(&self, id: u64) -> Option<&Playlist> {
         self.playlists.iter().find(|p| p.id == id)
     }
 
-    pub fn get_mut(&mut self, id: u64) -> Option<&mut Playlist> {
+    pub(crate) fn get_mut(&mut self, id: u64) -> Option<&mut Playlist> {
         self.playlists.iter_mut().find(|p| p.id == id)
     }
 
-    pub fn create(&mut self, name: &str) -> u64 {
+    /// Cria uma playlist vazia e devolve o id dela.
+    pub(crate) fn create(&mut self, name: &str) -> u64 {
         let id = self.playlists.iter().map(|p| p.id).max().unwrap_or(0) + 1;
         let name = name.trim();
         self.playlists.push(Playlist {
@@ -54,7 +58,7 @@ impl Store {
     }
 
     /// Junta os itens novos no fim, ignorando caminho repetido. Devolve quantos entraram.
-    pub fn add(&mut self, id: u64, items: Vec<Item>) -> usize {
+    pub(crate) fn add(&mut self, id: u64, items: Vec<Item>) -> usize {
         let Some(playlist) = self.get_mut(id) else {
             return 0;
         };
@@ -69,7 +73,8 @@ impl Store {
         added
     }
 
-    pub fn remove_item(&mut self, id: u64, index: usize) {
+    /// Tira um item da playlist.
+    pub(crate) fn remove_item(&mut self, id: u64, index: usize) {
         if let Some(playlist) = self.get_mut(id)
             && index < playlist.items.len()
         {
@@ -78,13 +83,13 @@ impl Store {
     }
 
     /// Apaga a playlist inteira; nenhum arquivo baixado é tocado.
-    pub fn remove(&mut self, id: u64) {
+    pub(crate) fn remove(&mut self, id: u64) {
         self.playlists.retain(|p| p.id != id);
     }
 }
 
 /// Fisher-Yates com xorshift: ordem aleatória sem dependência nova.
-pub fn shuffled(items: &[Item], seed: u64) -> Vec<Item> {
+pub(crate) fn shuffled(items: &[Item], seed: u64) -> Vec<Item> {
     let mut out = items.to_vec();
     let mut state = seed | 1;
     for i in (1..out.len()).rev() {

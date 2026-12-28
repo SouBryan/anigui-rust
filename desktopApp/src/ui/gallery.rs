@@ -5,7 +5,7 @@ use crate::ui::{gallery, theme};
 use eframe::egui::{self, Color32, pos2, vec2};
 use eframe::egui::{CornerRadius, Rect};
 
-pub fn lights(p: &egui::Painter, rect: egui::Rect) {
+fn lights(p: &egui::Painter, rect: egui::Rect) {
     let t = p.ctx().input(|i| i.time) as f32;
     let mut fade = egui::Mesh::default();
     let top = rect.bottom() - rect.height() * 0.32;
@@ -55,6 +55,7 @@ pub fn lights(p: &egui::Painter, rect: egui::Rect) {
         .request_repaint_after(std::time::Duration::from_millis(66));
 }
 
+/// Brilho em volta de um retângulo, no TWICE escuro.
 pub(crate) fn twice_glow(
     p: &egui::Painter,
     rect: Rect,
@@ -70,6 +71,7 @@ pub(crate) fn twice_glow(
     p.add(shadow.as_shape(rect, radius));
 }
 
+/// Fundo do tema TWICE.
 pub(crate) fn paint_twice_background(p: &egui::Painter, rect: Rect) {
     let clipped = p.with_clip_rect(p.clip_rect().intersect(rect));
     clipped.rect_filled(rect, CornerRadius::ZERO, BACKGROUND());

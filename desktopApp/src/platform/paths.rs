@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+/// Pasta de dados do AniGUI.
 pub(crate) fn data_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("LOCALAPPDATA")
@@ -22,6 +23,7 @@ pub(crate) fn data_dir() -> PathBuf {
     base.join("AniGUI")
 }
 
+/// Pasta padrão dos downloads.
 pub(crate) fn downloads_dir() -> std::path::PathBuf {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("USERPROFILE")

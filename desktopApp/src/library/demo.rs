@@ -2,6 +2,7 @@
 
 use crate::cloud::{DirectoryListing, FileInfo};
 
+/// Pasta de mentira do modo `--demo`.
 pub(crate) fn demo_listing() -> DirectoryListing {
     let entry = |name: &str, date: &str| FileInfo {
         name: name.to_owned(),

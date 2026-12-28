@@ -7,20 +7,23 @@ use crate::platform::paths;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+/// Um download como fica gravado na fila em disco.
 #[derive(Serialize, Deserialize)]
-pub struct QueueItem {
-    pub name: String,
-    pub remote: String,
-    pub dest: String,
-    pub done: u64,
-    pub total: u64,
+pub(crate) struct QueueItem {
+    pub(crate) name: String,
+    pub(crate) remote: String,
+    pub(crate) dest: String,
+    pub(crate) done: u64,
+    pub(crate) total: u64,
 }
 
-pub fn queue_file() -> std::path::PathBuf {
+/// Arquivo da fila em disco.
+pub(crate) fn queue_file() -> std::path::PathBuf {
     paths::data_dir().join("queue.json")
 }
 
-pub fn load_queue(dir: &std::path::Path, layout: Layout) -> Vec<Job> {
+/// Lê a fila que ficou da última vez.
+pub(crate) fn load_queue(dir: &std::path::Path, layout: Layout) -> Vec<Job> {
     let Ok(raw) = std::fs::read_to_string(queue_file()) else {
         return Vec::new();
     };
@@ -28,11 +31,8 @@ pub fn load_queue(dir: &std::path::Path, layout: Layout) -> Vec<Job> {
     dedup_loaded_queue(dir, layout, items)
 }
 
-pub fn dedup_loaded_queue(
-    dir: &std::path::Path,
-    layout: Layout,
-    items: Vec<QueueItem>,
-) -> Vec<Job> {
+/// Monta os downloads da fila lida, sem os que já estão completos nem destinos repetidos.
+fn dedup_loaded_queue(dir: &std::path::Path, layout: Layout, items: Vec<QueueItem>) -> Vec<Job> {
     let mut out = Vec::new();
     let mut reserved: Vec<std::path::PathBuf> = Vec::new();
     for i in items {

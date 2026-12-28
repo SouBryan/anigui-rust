@@ -11,6 +11,7 @@ pub(crate) enum ReaderMode {
 }
 
 impl ReaderMode {
+    /// Modo de leitura que está nas preferências.
     pub(crate) fn of(prefs: &settings::Settings) -> Self {
         match prefs.reader_mode.as_str() {
             "rtl" => Self::Rtl,
@@ -19,6 +20,7 @@ impl ReaderMode {
         }
     }
 
+    /// Nome do modo como fica gravado nas preferências.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Ltr => "ltr",
@@ -27,6 +29,7 @@ impl ReaderMode {
         }
     }
 
+    /// Nome curto do modo, no botão do leitor.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Ltr => "LTR",
