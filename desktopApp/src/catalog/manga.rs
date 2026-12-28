@@ -10,7 +10,7 @@ pub(crate) fn series_for<'a>(entries: &'a [Entry], remote: &str) -> Option<&'a E
     let mut best: Option<&Entry> = None;
     for entry in entries {
         let folder = entry.folder();
-        if folder.is_empty() || !remote.starts_with(&folder) {
+        if folder.is_empty() || !entry.holds(remote) {
             continue;
         }
         if best

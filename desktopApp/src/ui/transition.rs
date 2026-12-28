@@ -74,6 +74,11 @@ impl Transition {
         self.running = None;
     }
 
+    /// Desiste da troca que ainda esperava a captura. Diz se havia uma.
+    pub(crate) fn discard(&mut self) -> bool {
+        self.pending.take().is_some()
+    }
+
     /// Desenha um quadro da transição.
     pub(crate) fn paint(&mut self, ui: &egui::Ui, now: f64) {
         let Some(reveal) = &self.running else { return };

@@ -32,7 +32,7 @@ fn cover_options(pl: &Playlist, catalog: &[catalog::Entry]) -> Vec<catalog::Entr
     for item in &pl.items {
         let found = catalog
             .iter()
-            .find(|e| !e.image.is_empty() && item.path.starts_with(&e.folder()));
+            .find(|e| !e.image.is_empty() && e.holds(&item.path));
         if let Some(e) = found {
             if !picks.iter().any(|q| q.id == e.id) {
                 picks.push(e.clone());
@@ -381,3 +381,6 @@ impl App {
         action
     }
 }
+
+#[cfg(test)]
+mod tests;

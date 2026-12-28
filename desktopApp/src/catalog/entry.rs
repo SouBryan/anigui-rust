@@ -36,6 +36,14 @@ impl Entry {
             format!("{}/{}", self.path, self.name)
         }
     }
+
+    /// O arquivo está dentro da pasta desta obra. Exige a barra depois do nome, senão `Naruto` seria
+    /// dono do que está em `Naruto Shippuden`.
+    pub(crate) fn holds(&self, remote: &str) -> bool {
+        remote
+            .strip_prefix(&self.folder())
+            .is_some_and(|rest| rest.starts_with('/'))
+    }
 }
 
 /// `true` se o texto contém a consulta normalizada ou todas as palavras dela.

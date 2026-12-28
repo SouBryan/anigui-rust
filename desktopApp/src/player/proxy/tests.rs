@@ -4,20 +4,15 @@ use super::*;
 fn parses_range_header() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    std::thread::spawn(move || {
-        let (mut s, _) = listener.accept().unwrap();
-        s.write_all(b"GET /abc HTTP/1.1\r\nHost: x\r\nRange: bytes=0-99\r\n\r\n")
-            .unwrap();
-        let req = read_request(&mut s).unwrap();
-        assert_eq!(req.method, "GET");
-        assert_eq!(req.path, "/abc");
-        assert_eq!(req.range.as_deref(), Some("bytes=0-99"));
-    });
     let mut client = TcpStream::connect(addr).unwrap();
     client
-        .write_all(b"GET /abc HTTP/1.1\r\nHost: x\r\n\r\n")
+        .write_all(b"GET /abc HTTP/1.1\r\nHost: x\r\nRange: bytes=0-99\r\n\r\n")
         .unwrap();
-    std::thread::sleep(Duration::from_millis(50));
+    let (mut socket, _) = listener.accept().unwrap();
+    let req = read_request(&mut socket).unwrap();
+    assert_eq!(req.method, "GET");
+    assert_eq!(req.path, "/abc");
+    assert_eq!(req.range.as_deref(), Some("bytes=0-99"));
 }
 
 #[test]

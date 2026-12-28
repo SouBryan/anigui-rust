@@ -43,3 +43,20 @@ fn cancelar_desfaz_a_troca_de_tema() {
         "o tema aplicado na hora volta no cancelar"
     );
 }
+
+#[test]
+fn cancelar_desiste_do_tema_que_ainda_ia_ser_aplicado() {
+    let ctx = egui::Context::default();
+    let mut st = SettingsState::new(Settings {
+        theme: "dark".to_owned(),
+        ..Settings::default()
+    });
+    st.backup = Some(st.current.clone());
+    st.select_theme(&ctx, "light", Pos2::ZERO);
+    st.cancel(&ctx);
+    assert_eq!(st.current.theme, "dark");
+    assert!(
+        !st.transition.discard(),
+        "a troca pendente seria aplicada depois do cancelar"
+    );
+}

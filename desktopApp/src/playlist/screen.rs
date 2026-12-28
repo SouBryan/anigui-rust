@@ -179,11 +179,9 @@ impl App {
         let PlaylistSpec { rect: outer, pl } = spec;
         let chosen = if pl.cover.is_none() {
             self.catalog.anime.entries.as_ref().and_then(|c| {
-                pl.items.iter().find_map(|item| {
-                    c.iter()
-                        .find(|e| item.path.starts_with(&e.folder()))
-                        .cloned()
-                })
+                pl.items
+                    .iter()
+                    .find_map(|item| c.iter().find(|e| e.holds(&item.path)).cloned())
             })
         } else {
             cover_anime_id(pl.cover.as_deref()).and_then(|want| {
@@ -467,11 +465,12 @@ impl App {
                 );
 
                 // Cada linha usa a capa do próprio anime, não a do primeiro item.
-                let row_entry = self.catalog.anime.entries.as_ref().and_then(|c| {
-                    c.iter()
-                        .find(|e| item.path.starts_with(&e.folder()))
-                        .cloned()
-                });
+                let row_entry = self
+                    .catalog
+                    .anime
+                    .entries
+                    .as_ref()
+                    .and_then(|c| c.iter().find(|e| e.holds(&item.path)).cloned());
                 if let Some(e) = &row_entry {
                     action.covers.push(e.clone());
                 }
