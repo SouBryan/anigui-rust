@@ -1,8 +1,7 @@
 //! URLs do cliente, lidas de `client.config.json` (embutido no binário).
 
-use std::sync::OnceLock;
-
 use serde::Deserialize;
+use std::sync::OnceLock;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

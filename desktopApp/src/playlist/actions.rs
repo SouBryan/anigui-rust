@@ -6,6 +6,7 @@ use crate::platform::image_picker::pick_image;
 use crate::platform::paths;
 use crate::playlist;
 use eframe::egui;
+
 impl App {
     pub(crate) fn open_playlist(&mut self, ctx: &egui::Context, id: u64) {
         let spot = Spot::Playlist(id);

@@ -12,6 +12,7 @@ use crate::session::profile::{discord_name, fetch_avatar};
 use crate::session::{auth, vault};
 use crate::ui::images::decode_avatar;
 use eframe::egui;
+
 /// Quantas vezes a listagem inicial é tentada antes de desistir da sessão salva.
 const AUTH_ATTEMPTS: u32 = 3;
 
@@ -185,10 +186,10 @@ impl App {
         if let Some(name) = discord_name {
             self.session.discord_name = Some(name);
         }
-        if let Some(bytes) = avatar {
-            if let Some(tex) = decode_avatar(ctx, &bytes) {
-                self.session.avatar = Some(tex);
-            }
+        if let Some(bytes) = avatar
+            && let Some(tex) = decode_avatar(ctx, &bytes)
+        {
+            self.session.avatar = Some(tex);
         }
         // Antes de retomar o clique: quem abre o app direto no player (ou cai no login e volta
         // para ele) precisa do catálogo tanto quanto quem abre a tela, senão a série fica sem capa,

@@ -172,11 +172,11 @@ impl App {
             action.volume_drag = Some(false);
         }
         let track = Rect::from_center_size(panel.center(), vec2(4.0, panel.height() - 24.0));
-        if resp.dragged() || resp.clicked() {
-            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                let v = ((track.bottom() - pos.y) / track.height()).clamp(0.0, 1.0) * 100.0;
-                action.volume = Some(v as f64);
-            }
+        if (resp.dragged() || resp.clicked())
+            && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+        {
+            let v = ((track.bottom() - pos.y) / track.height()).clamp(0.0, 1.0) * 100.0;
+            action.volume = Some(v as f64);
         }
         p.rect_filled(track, CornerRadius::same(2), player_track());
         let frac = if muted {

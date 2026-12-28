@@ -1,5 +1,5 @@
 //! Catálogo e busca: a grade de capas das telas de catálogo e de mangá, e o resultado da busca
-//! (volta às pastas, grade do catálogo local ou linhas do servidor). O estado mora em `catalog.rs`.
+//! (volta às pastas, grade do catálogo local ou linhas do servidor). O estado mora em `state`.
 
 use crate::app::App;
 use crate::catalog::entry::split_hits;
@@ -14,6 +14,7 @@ use crate::ui::theme::{
 use crate::{catalog, settings};
 use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+
 /// Largura e altura do "Voltar às pastas", na direita da linha de cima da busca.
 const SEARCH_BACK_W: f32 = 132.0;
 const SEARCH_BACK_H: f32 = 30.0;
@@ -67,7 +68,7 @@ fn grid_metrics(width: f32, count: usize) -> GridMetrics {
     let cols = (((width + CARD_GAP) / CARD_MIN_W).floor() as usize).max(1);
     let card_w = (width - CARD_GAP * (cols as f32 - 1.0)) / cols as f32;
     let card_h = card_w * CARD_COVER_RATIO + CARD_INFO_H;
-    let rows = (count + cols - 1) / cols;
+    let rows = count.div_ceil(cols);
     GridMetrics {
         cols,
         card_w,
@@ -140,7 +141,8 @@ fn search_row(
 }
 
 impl App {
-    /// Grade de capas do catálogo e das telas de mangá.
+    /// Grade de capas do catálogo e das telas de mangá. `unit` é o rótulo da contagem: `eps` no
+    /// anime, `vols` no mangá.
     pub(crate) fn catalog_grid(
         &mut self,
         ui: &mut egui::Ui,

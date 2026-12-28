@@ -261,7 +261,7 @@ impl App {
             Opening {
                 id,
                 title: name.clone(),
-                remote: remote,
+                remote,
                 file: file.clone(),
                 cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             },
@@ -285,7 +285,7 @@ impl App {
                             // Zip se lê pelo diretório central, sem baixar o contêiner. Rar não tem
                             // índice remoto, então baixa uma vez para o cache e extrai dali, que é o
                             // mesmo caminho de quando o contêiner já estava em disco.
-                            if archive::kind_of(&container) == archive::Kind::Zip {
+                            if archive::kind_of(container) == archive::Kind::Zip {
                                 let mut source =
                                     RemoteZip::open(&client, container.clone(), None, None)?;
                                 archive::extract_from(&mut source, &name, &file)?;
@@ -295,7 +295,7 @@ impl App {
                                     .and_then(|n| n.to_str())
                                     .unwrap_or("container")
                                     .to_owned();
-                                let baixado = reader_cache_file(&container, &nome);
+                                let baixado = reader_cache_file(container, &nome);
                                 if !baixado.exists() {
                                     let parar = std::sync::atomic::AtomicBool::new(false);
                                     let pausa = std::sync::atomic::AtomicBool::new(false);
@@ -307,7 +307,7 @@ impl App {
                                     };
                                     client
                                         .download(
-                                            &container,
+                                            container,
                                             &baixado,
                                             &mut |done, total| note.report(done, total),
                                             &parar,
@@ -331,9 +331,6 @@ impl App {
         });
     }
 
-    /// Guarda em que página o capítulo aberto está. Só escreve quando muda de verdade: no contínuo o
-    /// índice anda enquanto rola, e regravar a cada quadro seria I/O à toa.
-
     /// Última página pediu a próxima: abre o capítulo seguinte da mesma pasta, ou o próximo capítulo
     /// guardado no contêiner aberto.
     pub(crate) fn reader_next_chapter(&mut self, ctx: &egui::Context) {
@@ -354,7 +351,7 @@ impl App {
         // lado a lado) em vez de parar no fim do primeiro.
         let mut from = name.clone();
         if let Some(container) = self.reader.container.clone()
-            && container.chapters.iter().any(|chapter| *chapter == name)
+            && container.chapters.contains(&name)
         {
             if let Some(next) = next_chapter(container.chapters.iter().map(String::as_str), &name) {
                 self.reader_open_inner(ctx, container.source.clone(), next);

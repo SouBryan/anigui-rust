@@ -91,3 +91,22 @@ fn rejects_session_without_tokens() {
     assert!(normalize(json!({"user": {}})).is_err());
     assert!(normalize(json!({"access_token": "a", "refresh_token": "r"})).is_ok());
 }
+
+fn challenge_for(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+fn session_from_cookie(cookie: &str) -> Option<Value> {
+    let mut parts: Vec<(usize, &str)> = Vec::new();
+    for piece in cookie.split(';') {
+        let piece = piece.trim();
+        let (name, value) = piece.split_once('=')?;
+        let idx = name.strip_prefix("sb-auth-auth-token.")?.parse().ok()?;
+        parts.push((idx, value));
+    }
+    parts.sort_by_key(|(i, _)| *i);
+    let joined: String = parts.into_iter().map(|(_, v)| v).collect();
+    let raw = joined.strip_prefix("base64-")?;
+    let json = URL_SAFE_NO_PAD.decode(raw).ok()?;
+    serde_json::from_slice(&json).ok()
+}

@@ -2,6 +2,9 @@
 //! O render context só pode ser criado com GL corrente; por isso é inicializado
 //! no primeiro frame do callback.
 
+pub(crate) mod ffi;
+pub(crate) mod gl;
+
 use crate::player::mpv::ffi::{
     Api, END_FILE_EOF, END_FILE_ERROR, EVENT_END_FILE, EVENT_LOG_MESSAGE, EndFile, FORMAT_DOUBLE,
     Handle, LOG_LEVEL_ERROR, LogMessage, OpenglFbo, OpenglInit, PARAM_API_TYPE,
@@ -10,15 +13,11 @@ use crate::player::mpv::ffi::{
 };
 use crate::player::mpv::gl::{Quad, Target, make_quad, make_target, proc_address};
 use crate::player::tracks::{Chapter, Track};
-pub(crate) mod ffi;
-pub(crate) mod gl;
-
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use eframe::egui;
 use eframe::glow;
 use eframe::glow::HasContext;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct RepaintSignal {
     ctx: egui::Context,
@@ -204,7 +203,7 @@ impl Player {
         let mut params = [
             RenderParam {
                 kind: PARAM_API_TYPE,
-                data: b"opengl\0".as_ptr() as *mut c_void,
+                data: c"opengl".as_ptr() as *mut c_void,
             },
             RenderParam {
                 kind: PARAM_OPENGL_INIT,

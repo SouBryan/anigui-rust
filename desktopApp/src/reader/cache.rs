@@ -2,6 +2,7 @@
 
 use crate::library::files::safe_name;
 use crate::platform::paths;
+
 /// Cache dos capítulos abertos no leitor (não é a pasta de downloads do usuário).
 pub fn reader_cache_dir() -> std::path::PathBuf {
     paths::data_dir().join("leitor")
@@ -58,7 +59,7 @@ pub(crate) fn cache_victims(
     let mut candidates: Vec<&CacheEntry> = entries
         .iter()
         .filter(|entry| {
-            !keep.contains(&entry.path) && entry.path.extension().map_or(true, |ext| ext != "part")
+            !keep.contains(&entry.path) && entry.path.extension().is_none_or(|ext| ext != "part")
         })
         .collect();
     candidates.sort_by_key(|entry| entry.used);

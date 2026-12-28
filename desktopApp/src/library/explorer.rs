@@ -1,7 +1,5 @@
 //! Explorador do acervo: o painel, a rolagem e o que cada clique pede.
 
-use crate::library::explorer::context_menu::CtxTarget;
-use crate::library::explorer::state::View;
 pub(crate) mod container;
 pub(crate) mod context_menu;
 pub(crate) mod grid;
@@ -9,6 +7,8 @@ pub(crate) mod state;
 pub(crate) mod table;
 
 use crate::app::{App, Phase};
+use crate::library::explorer::context_menu::CtxTarget;
+use crate::library::explorer::state::View;
 use crate::ui::gallery::paint_twice_background;
 use crate::ui::icons::Icon;
 use crate::ui::kit::{ButtonSpec, centered, draw_panel, secondary_button};
@@ -114,10 +114,10 @@ impl App {
         if let Some((pos, target, now)) = action.menu {
             self.ctx_menu = Some((pos, target, now));
         }
-        if let Some(name) = action.open_chapter {
-            if let Some(source) = self.reader.container.as_ref().map(|c| c.source.clone()) {
-                self.reader_open_inner(ctx, source, name);
-            }
+        if let Some(name) = action.open_chapter
+            && let Some(source) = self.reader.container.as_ref().map(|c| c.source.clone())
+        {
+            self.reader_open_inner(ctx, source, name);
         }
         if let Some(target) = action.nav {
             self.go(ctx, target);
@@ -159,12 +159,13 @@ impl App {
             ui.scope_id().with("explorer-scrollbar"),
             Sense::click_and_drag(),
         );
-        if (resp.dragged() || resp.clicked()) && track.height() > thumb_h {
-            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                let rel = ((pos.y - track.top() - thumb_h * 0.5) / (track.height() - thumb_h))
-                    .clamp(0.0, 1.0);
-                action.scroll = Some(rel * max_scroll);
-            }
+        if (resp.dragged() || resp.clicked())
+            && track.height() > thumb_h
+            && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+        {
+            let rel = ((pos.y - track.top() - thumb_h * 0.5) / (track.height() - thumb_h))
+                .clamp(0.0, 1.0);
+            action.scroll = Some(rel * max_scroll);
         }
         let active = resp.hovered() || resp.dragged();
         p.rect_filled(

@@ -11,6 +11,7 @@ use crate::ui::images::decode_cover;
 use eframe::egui;
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+
 /// O que a thread de carga manda para a tela.
 pub(crate) enum LoadMsg {
     Progress(usize, usize),

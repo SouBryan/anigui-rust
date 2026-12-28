@@ -11,14 +11,16 @@ use crate::ui::kit::confirm_card;
 use eframe::egui::{self, Rect};
 use std::sync::mpsc::TryRecvError;
 
+/// Arquivo mapeado: caminho remoto, caminho relativo à raiz e tamanho.
+pub(crate) type PlanFile = (String, String, i64);
+
 /// Pasta da nuvem mapeada, pronta para virar árvore local e fila.
 pub(crate) struct FolderPlan {
     root: String,
     /// Só cria as pastas, sem baixar os arquivos.
     dirs_only: bool,
     dirs: Vec<String>,
-    /// (caminho remoto, caminho relativo à raiz, tamanho)
-    files: Vec<(String, String, i64)>,
+    files: Vec<PlanFile>,
 }
 
 /// Segundo clique do duplo clique numa pasta: a pasta já abriu no primeiro, então o
@@ -32,7 +34,7 @@ fn scan_folder(
     client: &cloud::Client,
     root: &str,
     seen: &std::sync::atomic::AtomicUsize,
-) -> Result<(Vec<String>, Vec<(String, String, i64)>), String> {
+) -> Result<(Vec<String>, Vec<PlanFile>), String> {
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let mut pending = vec![(root.to_owned(), String::new())];

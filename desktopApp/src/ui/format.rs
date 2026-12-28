@@ -24,16 +24,15 @@ pub fn format_date(s: &str) -> String {
     ];
     let date = s.get(0..10).unwrap_or(s);
     let parts: Vec<&str> = date.split('-').collect();
-    if parts.len() == 3 {
-        if let (Ok(y), Ok(m), Ok(d)) = (
+    if parts.len() == 3
+        && let (Ok(y), Ok(m), Ok(d)) = (
             parts[0].parse::<i32>(),
             parts[1].parse::<usize>(),
             parts[2].parse::<u32>(),
-        ) {
-            if (1..=12).contains(&m) {
-                return format!("{} {}, {}", MONTHS[m - 1], d, y);
-            }
-        }
+        )
+        && (1..=12).contains(&m)
+    {
+        return format!("{} {}, {}", MONTHS[m - 1], d, y);
     }
     s.to_owned()
 }

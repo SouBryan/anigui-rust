@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::platform::paths;
+
 pub fn favorites_file() -> std::path::PathBuf {
     paths::data_dir().join("favorites.json")
 }

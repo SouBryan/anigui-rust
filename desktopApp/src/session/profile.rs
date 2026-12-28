@@ -1,6 +1,7 @@
 //! Nome e foto do perfil que vêm na sessão.
 
 use serde_json::Value;
+
 /// Nome de exibição do Discord (`global_name`), não o @.
 pub(crate) fn discord_name(session: &Value) -> Option<String> {
     let token = session["provider_token"].as_str()?;
@@ -66,10 +67,10 @@ fn avatar_url(session: &Value) -> Option<String> {
         &["user", "user_metadata", "picture"][..],
         &["user", "identities", "0", "identity_data", "avatar_url"][..],
     ] {
-        if let Some(v) = value_at(session, path) {
-            if v.starts_with("https://") {
-                return Some(v.to_owned());
-            }
+        if let Some(v) = value_at(session, path)
+            && v.starts_with("https://")
+        {
+            return Some(v.to_owned());
         }
     }
     None

@@ -37,6 +37,9 @@ fn next_folders<'a>(dirs: impl Iterator<Item = &'a str>, after: &str) -> Vec<Str
     }
 }
 
+/// Lista uma pasta: nomes das subpastas e dos arquivos.
+pub(crate) type ListFolder<'a> = &'a dyn Fn(&str) -> Result<(Vec<String>, Vec<String>), String>;
+
 /// Próximo capítulo quando a pasta atual acabou e ela é uma versão dentro do título:
 /// `Abara (2005)/Versão Chrono` esgotada continua em `Abara (2005)/Versão Panini`.
 ///
@@ -45,7 +48,7 @@ fn next_folders<'a>(dirs: impl Iterator<Item = &'a str>, after: &str) -> Vec<Str
 pub(crate) fn sibling_chapter(
     parent: &str,
     folder: &str,
-    list: &dyn Fn(&str) -> Result<(Vec<String>, Vec<String>), String>,
+    list: ListFolder,
 ) -> Result<Option<(String, String)>, String> {
     let (dirs, _) = list(parent)?;
     for next in next_folders(dirs.iter().map(String::as_str), folder) {

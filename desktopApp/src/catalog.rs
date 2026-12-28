@@ -6,7 +6,9 @@
 //! requisições e fica em cache por 4 h; a nuvem Anitsu só é tocada ao abrir uma
 //! pasta ou baixar, então não há varredura repetida no acervo.
 
+pub(crate) mod anime_api;
 pub(crate) mod covers;
+pub(crate) mod entry;
 pub(crate) mod grid;
 pub(crate) mod links;
 pub(crate) mod manga;
@@ -16,5 +18,3 @@ pub(crate) mod search;
 pub(crate) mod state;
 
 pub(crate) use entry::{Entry, normalize};
-pub(crate) mod anime_api;
-pub(crate) mod entry;

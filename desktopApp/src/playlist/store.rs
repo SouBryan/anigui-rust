@@ -2,6 +2,7 @@
 
 use crate::playlist::model::Store;
 use std::path::{Path, PathBuf};
+
 pub fn load() -> Store {
     load_from(&file()).unwrap_or_default()
 }

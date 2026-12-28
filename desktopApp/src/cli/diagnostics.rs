@@ -105,12 +105,12 @@ pub(crate) fn dl_cmd(
     let pct_last = AtomicU64::new(0);
     let report = |done: u64, total: u64| {
         done_now.store(done, Ordering::Relaxed);
-        if let Some(limit) = stop_at {
-            if done >= limit {
-                cancel.store(true, Ordering::Relaxed);
-            }
+        if let Some(limit) = stop_at
+            && done >= limit
+        {
+            cancel.store(true, Ordering::Relaxed);
         }
-        let pct = if total == 0 { 0 } else { done * 100 / total };
+        let pct = (done * 100).checked_div(total).unwrap_or(0);
         if pct >= pct_last.load(Ordering::Relaxed) + 5 {
             pct_last.store(pct, Ordering::Relaxed);
             println!("{pct}% {done}/{total}");

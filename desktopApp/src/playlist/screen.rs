@@ -1,5 +1,5 @@
 //! Playlist aberta: capa, nome editável e ações no cabeçalho, a lista de episódios, e os
-//! seletores de capa e de adicionar ao playlist. O estado da playlist mora em `main.rs`.
+//! seletores de capa e de adicionar ao playlist. O estado da playlist mora em `state`.
 
 use crate::app::App;
 use crate::catalog::entry::anime_of;
@@ -19,6 +19,7 @@ use crate::{catalog, playlist};
 use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use std::collections::BTreeSet;
+
 /// Lado da capa no cabeçalho, que também é a altura do bloco de cima.
 const PL_HEADER_H: f32 = 152.0;
 /// Altura de uma linha da lista e o respiro entre a linha de títulos e a primeira.
@@ -84,27 +85,27 @@ impl App {
         if action.rename_fresh_used {
             self.playlists.rename_fresh = false;
         }
-        if let Some(name) = action.rename_to {
-            if let Some(id) = self.playlists.active {
-                if let Some(pl) = self.playlists.store.get_mut(id) {
-                    pl.name = name;
-                }
-                self.playlists.save();
+        if let Some(name) = action.rename_to
+            && let Some(id) = self.playlists.active
+        {
+            if let Some(pl) = self.playlists.store.get_mut(id) {
+                pl.name = name;
             }
+            self.playlists.save();
         }
         if action.rename_finish {
             self.playlists.rename = None;
         }
-        if let Some(i) = action.remove_item {
-            if let Some(id) = self.playlists.active {
-                self.playlists.store.remove_item(id, i);
-                self.playlists.save();
-            }
+        if let Some(i) = action.remove_item
+            && let Some(id) = self.playlists.active
+        {
+            self.playlists.store.remove_item(id, i);
+            self.playlists.save();
         }
-        if let Some((i, shuffle)) = action.play {
-            if let Some(id) = self.playlists.active {
-                self.play_playlist(ctx, id, i, shuffle);
-            }
+        if let Some((i, shuffle)) = action.play
+            && let Some(id) = self.playlists.active
+        {
+            self.play_playlist(ctx, id, i, shuffle);
         }
         if action.leave {
             self.playlists.active = None;

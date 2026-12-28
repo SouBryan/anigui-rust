@@ -1,5 +1,12 @@
 //! O `App`: junta as funções do AniGUI, recebe as mensagens das threads e desenha cada quadro.
 
+pub(crate) mod canvas;
+pub(crate) mod messages;
+pub(crate) mod navigation;
+pub(crate) mod notices;
+pub(crate) mod screenshot;
+pub(crate) mod window;
+
 use crate::app::messages::Msg;
 use crate::catalog::state::CatalogState;
 use crate::cli::arg_value;
@@ -23,12 +30,6 @@ use crate::ui::theme::{BACKGROUND, install};
 use crate::{playlist, presence, settings};
 use eframe::egui::{self, Pos2, Rect};
 use std::sync::mpsc::Receiver;
-pub(crate) mod canvas;
-pub(crate) mod messages;
-pub(crate) mod navigation;
-pub(crate) mod notices;
-pub(crate) mod screenshot;
-pub(crate) mod window;
 
 pub(crate) enum Phase {
     Loading,
@@ -63,9 +64,6 @@ pub(crate) struct App {
     pub(crate) folder_click: Option<(f64, String, String)>,
     /// Menu de botão direito: posição, alvo e quando abriu.
     pub(crate) ctx_menu: Option<(Pos2, CtxTarget, f64)>,
-    /// Contêiner aberto no acervo: um `.zip`/`.rar` que guarda capítulos, não páginas. Os capítulos
-    /// aparecem como arquivos comuns e só eles vão para o leitor.
-    /// Página em que cada capítulo parou, por caminho remoto. Reabrir volta onde estava.
     /// Playlist aguardando confirmação de exclusão.
     pub(crate) pl_delete: Option<u64>,
     pub(crate) scan_rx: Option<Receiver<Result<FolderPlan, String>>>,

@@ -6,6 +6,7 @@ use crate::cloud::types::SearchResponse;
 use crate::library::history::Spot;
 use crate::session::client::session_client;
 use eframe::egui;
+
 impl App {
     pub(crate) fn open_search_page(&mut self, ctx: &egui::Context) {
         if self.catalog.query.trim().is_empty() {

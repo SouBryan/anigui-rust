@@ -5,10 +5,9 @@
 //! catálogo de anime e de mangá mudam juntos — o `version` subiu nos dois na mesma semana.
 
 use crate::platform::clock::now;
-use std::path::Path;
-
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 #[derive(Serialize, Deserialize)]
 struct File<T> {

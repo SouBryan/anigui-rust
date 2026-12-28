@@ -2,6 +2,7 @@
 
 use crate::catalog::entry::Entry;
 use std::time::Duration;
+
 pub const API: &str = "https://anigui.mangapi.dpdns.org";
 
 pub const CACHE_SECS: i64 = 4 * 3600;

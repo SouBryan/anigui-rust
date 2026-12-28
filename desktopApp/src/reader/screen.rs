@@ -1,6 +1,6 @@
 //! Interface do leitor de mangá: o overlay, a página única e a coluna contínua.
 //!
-//! Estado, carregamento e navegação continuam em `main.rs`; aqui fica só o desenho e a
+//! Estado, carregamento e navegação ficam em `state`, `open` e `controls`; aqui fica só o desenho e a
 //! leitura da entrada do usuário.
 
 use crate::app::App;
@@ -16,6 +16,7 @@ use crate::ui::pills::{PillSpec, reader_pill, reader_pill_anilist};
 use crate::ui::theme::{BORDER, FOREGROUND, MUTED, PRIMARY, font};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};
+
 /// Barra do "abrindo": centrada na área do leitor e um pouco maior que a do cartão de download,
 /// porque aqui há a tela inteira sobrando.
 pub(crate) fn loading_bar_rect(body: Rect) -> Rect {
@@ -79,23 +80,23 @@ impl App {
         if let Some(wheel) = action.zoom {
             self.reader_zoom_scale(wheel);
         }
-        if let Some(pan) = action.pan {
-            if let Some(reader) = &mut self.reader.current {
-                reader.pan = pan;
-            }
+        if let Some(pan) = action.pan
+            && let Some(reader) = &mut self.reader.current
+        {
+            reader.pan = pan;
         }
-        if let Some(rest) = action.webtoon {
-            if let Some(reader) = &mut self.reader.current {
-                reader.webtoon_scroll = rest.scroll;
-                reader.webtoon_step = rest.step;
-                reader.webtoon_anchor = None;
-                // Igual ao modo paginado: chegar na página que falhou limpa a marca, e a pré-busca
-                // pede ela de novo.
-                if rest.index != reader.index {
-                    reader.failed.remove(&rest.index);
-                }
-                reader.index = rest.index;
+        if let Some(rest) = action.webtoon
+            && let Some(reader) = &mut self.reader.current
+        {
+            reader.webtoon_scroll = rest.scroll;
+            reader.webtoon_step = rest.step;
+            reader.webtoon_anchor = None;
+            // Igual ao modo paginado: chegar na página que falhou limpa a marca, e a pré-busca
+            // pede ela de novo.
+            if rest.index != reader.index {
+                reader.failed.remove(&rest.index);
             }
+            reader.index = rest.index;
         }
         if action.next_chapter {
             self.reader_next_chapter(ctx);
@@ -103,19 +104,17 @@ impl App {
         if let Some(index) = action.goto {
             self.reader_goto(ctx, index);
         }
-        if action.open_mal {
-            if let Some(id) = self.reader_mal_id() {
-                if let Err(e) = browser::open_url(&mal_url(true, id)) {
-                    self.player.error = Some(format!("abrir no MyAnimeList: {e}"));
-                }
-            }
+        if action.open_mal
+            && let Some(id) = self.reader_mal_id()
+            && let Err(e) = browser::open_url(&mal_url(true, id))
+        {
+            self.player.error = Some(format!("abrir no MyAnimeList: {e}"));
         }
-        if action.open_anilist {
-            if let Some(id) = self.reader_anilist_id() {
-                if let Err(e) = browser::open_url(&anilist_url(true, id)) {
-                    self.player.error = Some(format!("abrir no AniList: {e}"));
-                }
-            }
+        if action.open_anilist
+            && let Some(id) = self.reader_anilist_id()
+            && let Err(e) = browser::open_url(&anilist_url(true, id))
+        {
+            self.player.error = Some(format!("abrir no AniList: {e}"));
         }
         if action.cycle_mode {
             self.reader_cycle_mode();
@@ -484,18 +483,11 @@ pub(crate) fn webtoon_layout(
 
 /// Página que ocupa o centro da janela — é ela que o contador e o Rich Presence mostram.
 pub(crate) fn webtoon_page_at(tops: &[f32], focus: f32) -> usize {
-    if tops.is_empty() {
-        return 0;
-    }
-    let mut page = 0;
-    for index in 0..tops.len() {
-        if tops[index] <= focus {
-            page = index;
-        } else {
-            break;
-        }
-    }
-    page
+    // `tops` cresce: a página é a última que começa antes do foco.
+    tops.iter()
+        .take_while(|top| **top <= focus)
+        .count()
+        .saturating_sub(1)
 }
 
 /// Arrasto preso à imagem: nunca sobra vazio além da borda quando a página é maior que a janela.

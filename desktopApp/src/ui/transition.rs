@@ -1,10 +1,9 @@
 //! Revela o tema novo sob uma imagem temporária do quadro anterior.
-use std::sync::{Arc, mpsc};
-
-use eframe::egui::{self, Color32, Pos2, TextureHandle, pos2};
 
 use crate::ui::theme;
 use crate::ui::theme::Mode;
+use eframe::egui::{self, Color32, Pos2, TextureHandle, pos2};
+use std::sync::{Arc, mpsc};
 
 #[derive(Default)]
 pub struct Transition {

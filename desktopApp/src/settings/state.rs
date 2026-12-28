@@ -4,6 +4,7 @@ use crate::settings::model::{Settings, save};
 use crate::ui::{theme, transition};
 use eframe::egui;
 use eframe::egui::Pos2;
+
 /// Estado das preferências: o que está salvo, o que o formulário está editando, o modal aberto
 /// (configurações ou sobre) e a transição de tema que o modal dispara na hora.
 pub struct SettingsState {

@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 use serde::Serialize;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Item {
     pub path: String,
@@ -69,10 +70,10 @@ impl Store {
     }
 
     pub fn remove_item(&mut self, id: u64, index: usize) {
-        if let Some(playlist) = self.get_mut(id) {
-            if index < playlist.items.len() {
-                playlist.items.remove(index);
-            }
+        if let Some(playlist) = self.get_mut(id)
+            && index < playlist.items.len()
+        {
+            playlist.items.remove(index);
         }
     }
 

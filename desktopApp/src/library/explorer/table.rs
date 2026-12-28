@@ -248,7 +248,6 @@ impl App {
                 hit: hdr_chk_hit,
                 visual: hdr_chk_vis,
                 id: ui.scope_id().with("tbl-chk-all"),
-                checked: all_selected,
             },
         ) {
             action.select_all = Some(if all_selected {
@@ -360,7 +359,6 @@ impl App {
                 hit: chk_hit,
                 visual: chk_vis,
                 id: ui.scope_id().with(("tbl-chk", i)),
-                checked: is_selected,
             },
         ) {
             action.select = Some((entry.name.clone(), !is_selected));

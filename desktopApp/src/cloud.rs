@@ -1,21 +1,17 @@
 //! Cliente somente leitura da nuvem Anitsu. Sem log de Cookie.
 
-#![allow(dead_code)] // ligado à UI no próximo passo (sessão + listagem)
-
-use crate::cloud::error::status_error;
-use crate::config;
 pub(crate) mod download;
 pub(crate) mod error;
 pub(crate) mod types;
 
+use crate::cloud::error::status_error;
+use crate::config;
 pub(crate) use download::{clear_parallel_parts, has_partial_files};
 pub(crate) use error::Error;
-pub(crate) use types::{DirectoryListing, FileInfo, Probe, SearchResponse, SearchResult};
-
+use serde::Deserialize;
 use std::fmt;
 use std::time::Duration;
-
-use serde::Deserialize;
+pub(crate) use types::{DirectoryListing, FileInfo, Probe, SearchResponse, SearchResult};
 
 pub fn default_base() -> &'static str {
     crate::config::nuvem_url()

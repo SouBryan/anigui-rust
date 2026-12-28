@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 use serde::Serialize;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_download_dir")]

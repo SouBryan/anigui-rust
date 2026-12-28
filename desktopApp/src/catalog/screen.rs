@@ -9,6 +9,7 @@ use crate::ui::kit::{ButtonSpec, centered, secondary_button, text, text_width_p,
 use crate::ui::theme::{FOREGROUND, PRIMARY, SECONDARY_HALF, WHITE, font};
 use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, pos2, vec2};
+
 /// Textos do aviso de carga de um catálogo.
 struct NoticeText {
     loading: &'static str,

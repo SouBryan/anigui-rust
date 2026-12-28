@@ -9,6 +9,7 @@ use crate::ui::kit::{
 use crate::ui::theme::{BORDER_HALF, FOREGROUND, MUTED, RADIUS_CARD, SECONDARY_HALF, font};
 use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Stroke, pos2, vec2};
+
 impl App {
     /// Barra de baixo do explorador: a contagem do que está aberto e as ações em lote.
     pub(crate) fn explorer_footer(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
@@ -28,29 +29,29 @@ impl App {
             Stroke::new(1.0, BORDER_HALF()),
         );
 
-        if let Some(id) = self.playlists.active {
-            if let Some(pl) = self.playlists.store.get(id) {
-                let cy = rect.center().y;
-                let mut x = rect.left() + 14.0;
-                x += draw_badge(
+        if let Some(id) = self.playlists.active
+            && let Some(pl) = self.playlists.store.get(id)
+        {
+            let cy = rect.center().y;
+            let mut x = rect.left() + 14.0;
+            x += draw_badge(
+                p,
+                pos2(x, cy - 15.0),
+                &pl.items.len().to_string(),
+                "episódios",
+                Icon::Play,
+            ) + 10.0;
+            let bytes: i64 = pl.items.iter().map(|i| i.size).sum();
+            if bytes > 0 {
+                text(
                     p,
-                    pos2(x, cy - 15.0),
-                    &pl.items.len().to_string(),
-                    "episódios",
-                    Icon::Play,
-                ) + 10.0;
-                let bytes: i64 = pl.items.iter().map(|i| i.size).sum();
-                if bytes > 0 {
-                    text(
-                        p,
-                        pos2(x, cy - 8.0),
-                        &format_size(bytes),
-                        font(12.0, 500),
-                        MUTED(),
-                    );
-                }
-                return;
+                    pos2(x, cy - 8.0),
+                    &format_size(bytes),
+                    font(12.0, 500),
+                    MUTED(),
+                );
             }
+            return;
         }
 
         if let Some(container) = &self.reader.container {

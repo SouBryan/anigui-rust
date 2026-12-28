@@ -1,5 +1,5 @@
 //! Player embutido na interface: overlay com a barra, trilho, volume, menu de áudio e
-//! legendas, e a pílula de "pular abertura". O controle do mpv fica em `player.rs`.
+//! legendas, e a pílula de "pular abertura". O controle do mpv fica em `mpv`.
 
 use crate::app::App;
 use crate::catalog::links::mal_url;
@@ -16,6 +16,7 @@ use crate::ui::theme::{DESTRUCTIVE, OVERLAY, RADIUS_CARD, WHITE, font};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};
 use std::sync::Arc;
+
 impl App {
     /// Formato do vídeo aberto, buscado uma vez antes de desenhar. Enquanto o mpv não informa
     /// (arquivo carregando), fica o último conhecido: com 16:9 de início, e depois o do vídeo que
@@ -132,30 +133,30 @@ impl App {
     fn apply_player(&mut self, ctx: &egui::Context, frame: &PlayerFrame, action: PlayerAction) {
         let player = frame.player;
         let now = frame.now;
-        if action.toggle_pause {
-            if let Ok(pl) = player.lock() {
-                pl.toggle_pause();
-            }
+        if action.toggle_pause
+            && let Ok(pl) = player.lock()
+        {
+            pl.toggle_pause();
         }
-        if action.toggle_mute {
-            if let Ok(pl) = player.lock() {
-                pl.toggle_mute();
-            }
+        if action.toggle_mute
+            && let Ok(pl) = player.lock()
+        {
+            pl.toggle_mute();
         }
-        if let Some(delta) = action.skip {
-            if let Ok(pl) = player.lock() {
-                pl.skip(delta);
-            }
+        if let Some(delta) = action.skip
+            && let Ok(pl) = player.lock()
+        {
+            pl.skip(delta);
         }
-        if let Some(time) = action.seek {
-            if let Ok(pl) = player.lock() {
-                pl.seek(time);
-            }
+        if let Some(time) = action.seek
+            && let Ok(pl) = player.lock()
+        {
+            pl.seek(time);
         }
-        if let Some(time) = action.seek_exact {
-            if let Ok(pl) = player.lock() {
-                pl.seek_exact(time);
-            }
+        if let Some(time) = action.seek_exact
+            && let Ok(pl) = player.lock()
+        {
+            pl.seek_exact(time);
         }
         if let Some(value) = action.volume {
             self.apply_player_volume(player, value, now);
@@ -163,12 +164,11 @@ impl App {
         if let Some(open) = action.fullscreen {
             self.player.set_fullscreen(ctx, open);
         }
-        if action.open_mal {
-            if let Some(id) = self.player_mal_id() {
-                if let Err(e) = browser::open_url(&mal_url(false, id)) {
-                    self.player.error = Some(format!("abrir no MyAnimeList: {e}"));
-                }
-            }
+        if action.open_mal
+            && let Some(id) = self.player_mal_id()
+            && let Err(e) = browser::open_url(&mal_url(false, id))
+        {
+            self.player.error = Some(format!("abrir no MyAnimeList: {e}"));
         }
         if let Some(step) = action.queue_step {
             self.queue_step(ctx, step);

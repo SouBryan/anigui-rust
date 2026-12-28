@@ -1,6 +1,7 @@
 //! Capas em memória, com teto: a menos usada sai primeiro.
 
 use std::collections::HashMap;
+
 pub const COVER_BUDGET: u64 = 64 * 1024 * 1024;
 
 struct CoverEntry<T> {

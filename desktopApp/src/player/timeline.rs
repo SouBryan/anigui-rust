@@ -63,47 +63,44 @@ impl App {
 
         let cursor = ui.input(|i| i.pointer.interact_pos()).map(|q| q.x);
         let hovered = hovered && cursor.is_some();
-        if hovered {
-            if let Some(x) = cursor {
-                p.circle_filled(pos2(played, rail.center().y), 7.0, player_accent());
-                p.circle_stroke(
-                    pos2(played, rail.center().y),
-                    7.0,
-                    Stroke::new(2.0, Color32::BLACK),
-                );
-                let time = (x - track.left()) / track.width();
-                let label = mmss(time.clamp(0.0, 1.0) as f64 * total);
-                let tw = text_width_p(p, &label, font(12.0, 600));
-                let cx = x.clamp(
-                    track.left() + tw / 2.0 + 8.0,
-                    track.right() - tw / 2.0 - 8.0,
-                );
-                let bubble =
-                    Rect::from_center_size(pos2(cx, rail.top() - 16.0), vec2(tw + 16.0, 22.0));
-                p.rect_filled(
-                    bubble,
-                    CornerRadius::same(11),
-                    Color32::from_black_alpha(210),
-                );
-                text(
-                    p,
-                    pos2(bubble.center().x - tw / 2.0, bubble.center().y - 8.0),
-                    &label,
-                    font(12.0, 600),
-                    WHITE(),
-                );
-            }
+        if hovered && let Some(x) = cursor {
+            p.circle_filled(pos2(played, rail.center().y), 7.0, player_accent());
+            p.circle_stroke(
+                pos2(played, rail.center().y),
+                7.0,
+                Stroke::new(2.0, Color32::BLACK),
+            );
+            let time = (x - track.left()) / track.width();
+            let label = mmss(time.clamp(0.0, 1.0) as f64 * total);
+            let tw = text_width_p(p, &label, font(12.0, 600));
+            let cx = x.clamp(
+                track.left() + tw / 2.0 + 8.0,
+                track.right() - tw / 2.0 - 8.0,
+            );
+            let bubble = Rect::from_center_size(pos2(cx, rail.top() - 16.0), vec2(tw + 16.0, 22.0));
+            p.rect_filled(
+                bubble,
+                CornerRadius::same(11),
+                Color32::from_black_alpha(210),
+            );
+            text(
+                p,
+                pos2(bubble.center().x - tw / 2.0, bubble.center().y - 8.0),
+                &label,
+                font(12.0, 600),
+                WHITE(),
+            );
         }
-        if resp.clicked() || resp.dragged() || resp.drag_stopped() {
-            if let Some(x) = cursor {
-                let time = ((x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * total;
-                // Arrastando: busca por keyframe, que responde na hora; ao soltar ou clicar, a
-                // posição exata.
-                if resp.dragged() {
-                    action.seek = Some(time);
-                } else {
-                    action.seek_exact = Some(time);
-                }
+        if (resp.clicked() || resp.dragged() || resp.drag_stopped())
+            && let Some(x) = cursor
+        {
+            let time = ((x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * total;
+            // Arrastando: busca por keyframe, que responde na hora; ao soltar ou clicar, a
+            // posição exata.
+            if resp.dragged() {
+                action.seek = Some(time);
+            } else {
+                action.seek_exact = Some(time);
             }
         }
     }

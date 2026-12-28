@@ -265,7 +265,6 @@ pub fn extract_episode(filename: &str) -> Option<String> {
 
     // 3. Padrão `- 05` ou número isolado no final (ex.: `Futari wa Pretty Cure 01`)
     for (idx, w) in words.iter().enumerate().rev() {
-        let trimmed = w.trim_end_matches(|c: char| matches!(c, 'v' | 'V' | '0'..='9'));
         let candidate = if w.to_ascii_lowercase().contains('v') {
             w.split(['v', 'V']).next().unwrap_or("")
         } else {
@@ -278,7 +277,6 @@ pub fn extract_episode(filename: &str) -> Option<String> {
         {
             // Evita pegar números colados no começo tipo `86` ou `91 Days` sem separador.
             if idx > 0 || words.get(idx + 1).is_some() {
-                let _ = trimmed;
                 return Some(format_episode_num(candidate));
             }
         }

@@ -1,5 +1,5 @@
 //! Modais do app: configurações (tema, presença, aviso do acervo, player, caminhos) e sobre
-//! (créditos e versão). O estado que eles editam mora em `SettingsState` (`settings.rs`).
+//! (créditos e versão). O estado que eles editam mora em `SettingsState` (`state`).
 
 use crate::app::App;
 use crate::settings::state::Modal;
@@ -8,6 +8,7 @@ use crate::ui::kit::{ButtonSpec, draw_panel, icon_button};
 use crate::ui::theme::{MUTED, OVERLAY, RADIUS_CARD};
 use eframe::egui;
 use eframe::egui::{CornerRadius, Pos2, Rect, pos2, vec2};
+
 /// Largura do card dos modais, antes do piso que o tamanho da janela impõe.
 const MODAL_W: f32 = 520.0;
 /// Altura de cada modal, também com piso pela janela.

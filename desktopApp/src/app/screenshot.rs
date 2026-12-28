@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::library::explorer::state::View;
 use crate::settings::state::Modal;
 use eframe::egui;
+
 impl App {
     /// Tela inicial forçada por `ANIGUI_SHOT_STATE`.
     pub(crate) fn shot_state(&mut self, ctx: &egui::Context) {

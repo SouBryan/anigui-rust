@@ -42,7 +42,7 @@ fn destino_na_fila_conta_como_ocupado() {
     let dir = std::path::Path::new("AniGUI-testes/nao-existe");
     let reservado = dir.join("a.mkv");
     assert!(
-        dest_taken(&reservado, &[reservado.clone()], false),
+        dest_taken(&reservado, std::slice::from_ref(&reservado), false),
         "a própria fila reserva o nome"
     );
     assert!(

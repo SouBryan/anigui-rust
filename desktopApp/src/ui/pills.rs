@@ -6,6 +6,7 @@ use crate::ui::kit::{ButtonSpec, text, text_width_p};
 use crate::ui::theme::{FOREGROUND, MUTED, PRIMARY_HALF, WHITE, font};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};
+
 /// Etiqueta do cabeçalho do leitor (modo, encaixe, zoom) e a do AniList: mesmo fundo redondo, com o
 /// texto ou a marca por cima.
 #[derive(Clone, Copy)]

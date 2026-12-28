@@ -16,10 +16,10 @@ impl App {
             self.presence.update(presence::State::Disabled);
             return;
         }
-        if let Some(ext) = self.external_proc.as_mut() {
-            if !matches!(ext.child.try_wait(), Ok(None)) {
-                self.external_proc = None;
-            }
+        if let Some(ext) = self.external_proc.as_mut()
+            && !matches!(ext.child.try_wait(), Ok(None))
+        {
+            self.external_proc = None;
         }
         let catalog = self.catalog.anime.entries.as_deref();
         let state = if let Some(r) = &self.reader.current {

@@ -4,6 +4,7 @@ use crate::catalog::entry;
 use crate::cloud;
 use serde::Deserialize;
 use serde::Serialize;
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub struct Entry {
     pub id: i64,

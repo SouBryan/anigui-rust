@@ -26,9 +26,7 @@ fn serve_429_then_body(
             }
             let seen = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let response = if seen < fail {
-                format!(
-                    "HTTP/1.1 429 Too Many Requests\x0d\x0aRetry-After: 0\x0d\x0aContent-Length: 0\x0d\x0aConnection: close\x0d\x0a\x0d\x0a"
-                )
+                "HTTP/1.1 429 Too Many Requests\x0d\x0aRetry-After: 0\x0d\x0aContent-Length: 0\x0d\x0aConnection: close\x0d\x0a\x0d\x0a".to_string()
             } else {
                 format!(
                     "HTTP/1.1 200 OK\x0d\x0aContent-Type: application/json\x0d\x0aContent-Length: {}\x0d\x0aConnection: close\x0d\x0a\x0d\x0a{body}",

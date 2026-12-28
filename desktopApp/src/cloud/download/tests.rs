@@ -202,7 +202,7 @@ fn parallel_resumes_each_part() {
     let client = Client::new(&base, "a=1").unwrap();
     let dest = temp_dest("parallel-resume");
     let total = data.len() as u64;
-    let half = (total + 1) / 2;
+    let half = total.div_ceil(2);
     let meta = PartMeta {
         path: "x".to_owned(),
         total,
@@ -239,7 +239,7 @@ fn big_body_14m() -> Vec<u8> {
 fn parallel_resume_discards_mismatched_parts_when_threads_decrease() {
     let data = big_body_14m();
     let total = data.len() as u64;
-    let chunk3 = (total + 2) / 3;
+    let chunk3 = total.div_ceil(3);
     let c3 = vec![
         (0, chunk3 - 1),
         (chunk3, chunk3 * 2 - 1),

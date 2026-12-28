@@ -2,16 +2,15 @@
 //! Sessão é um JSON do Supabase; o Cookie da nuvem é esse JSON em base64url, fatiado.
 
 use crate::platform::clock::now;
-use std::fmt;
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::time::{Duration, Instant};
-
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngCore;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fmt;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
 use url::Url;
 
 fn auth_base() -> &'static str {
@@ -59,11 +58,6 @@ pub fn pkce_pair() -> (String, String) {
     let verifier = URL_SAFE_NO_PAD.encode(raw);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     (verifier, challenge)
-}
-
-#[allow(dead_code)] // usado nos testes de vetor PKCE
-pub fn challenge_for(verifier: &str) -> String {
-    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
 pub fn authorize_url(challenge: &str) -> String {
@@ -246,10 +240,10 @@ pub fn merge_refresh(old: &Value, mut new: Value) -> Value {
         "provider_refresh_token",
         "token_type",
     ] {
-        if new.get(key).is_none() || new[key].is_null() {
-            if let Some(v) = old.get(key) {
-                new[key] = v.clone();
-            }
+        if (new.get(key).is_none() || new[key].is_null())
+            && let Some(v) = old.get(key)
+        {
+            new[key] = v.clone();
         }
     }
     new
@@ -272,22 +266,6 @@ pub fn cookie_from_session(session: &Value) -> Result<String, Error> {
         parts.push(format!("sb-auth-auth-token.{i}={chunk}"));
     }
     Ok(parts.join("; "))
-}
-
-#[allow(dead_code)] // usado no teste de ida e volta do Cookie
-pub fn session_from_cookie(cookie: &str) -> Option<Value> {
-    let mut parts: Vec<(usize, &str)> = Vec::new();
-    for piece in cookie.split(';') {
-        let piece = piece.trim();
-        let (name, value) = piece.split_once('=')?;
-        let idx = name.strip_prefix("sb-auth-auth-token.")?.parse().ok()?;
-        parts.push((idx, value));
-    }
-    parts.sort_by_key(|(i, _)| *i);
-    let joined: String = parts.into_iter().map(|(_, v)| v).collect();
-    let raw = joined.strip_prefix("base64-")?;
-    let json = URL_SAFE_NO_PAD.decode(raw).ok()?;
-    serde_json::from_slice(&json).ok()
 }
 
 #[cfg(test)]

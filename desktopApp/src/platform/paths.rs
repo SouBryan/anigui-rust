@@ -1,6 +1,7 @@
 //! Onde o AniGUI guarda os dados e onde os downloads caem por padrão.
 
 use std::path::PathBuf;
+
 pub(crate) fn data_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("LOCALAPPDATA")

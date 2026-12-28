@@ -115,14 +115,14 @@ impl App {
         let settings = self.settings.current.clone();
         let gate = self.downloads.gate.clone();
         let jobs = self.downloads.jobs.clone();
-        if let Ok(mut jobs) = jobs.lock() {
-            if let Some(job) = find_job_mut(&mut jobs, id) {
-                job.started = true;
-                job.waiting = true;
-                job.cancelled = false;
-                job.error = None;
-                job.reset_speed();
-            }
+        if let Ok(mut jobs) = jobs.lock()
+            && let Some(job) = find_job_mut(&mut jobs, id)
+        {
+            job.started = true;
+            job.waiting = true;
+            job.cancelled = false;
+            job.error = None;
+            job.reset_speed();
         }
         pause.store(false, std::sync::atomic::Ordering::Relaxed);
         let ctx = ctx.clone();
@@ -132,10 +132,10 @@ impl App {
             if let Some(parent) = dest.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            if let Ok(mut jobs) = jobs.lock() {
-                if let Some(job) = find_job_mut(&mut jobs, id) {
-                    job.waiting = false;
-                }
+            if let Ok(mut jobs) = jobs.lock()
+                && let Some(job) = find_job_mut(&mut jobs, id)
+            {
+                job.waiting = false;
             }
             ctx.request_repaint();
 

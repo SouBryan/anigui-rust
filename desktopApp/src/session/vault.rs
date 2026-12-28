@@ -1,14 +1,13 @@
 //! Cofre da sessão: AES-256-GCM em arquivo, chave no cofre do SO (Credential Manager/Keychain/Secret Service).
 
 use crate::platform::paths::data_dir;
-use std::path::PathBuf;
-use std::sync::Mutex;
-
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use rand::RngCore;
+use std::path::PathBuf;
+use std::sync::Mutex;
 
 const SERVICE: &str = "AniGUI";
 const USER: &str = "session-key";

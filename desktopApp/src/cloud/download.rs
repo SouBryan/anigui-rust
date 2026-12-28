@@ -5,6 +5,7 @@ use crate::cloud::{Client, parse_content_range_start};
 use serde::Deserialize;
 use serde::Serialize;
 use std::time::Duration;
+
 const MAX_PARALLEL_PARTS: usize = 8;
 
 #[derive(Serialize, Deserialize)]
@@ -45,7 +46,7 @@ struct PartsJob<'a> {
 /// e a última cortada no total.
 fn chunks_for(total: u64, ranges: u32) -> Vec<(u64, u64)> {
     let n = ranges.clamp(1, MAX_PARALLEL_PARTS as u32) as u64;
-    let chunk = ((total + n - 1) / n).max(4 * 1024 * 1024);
+    let chunk = total.div_ceil(n).max(4 * 1024 * 1024);
     let mut chunks = Vec::new();
     let mut start = 0u64;
     while start < total {
@@ -329,17 +330,17 @@ impl Client {
         let total = self.probe(path)?.total;
         let part = suffix_path(dest, ".part");
         // Ao trocar de threads > 1 para 1, aproveita `.part.0` se for do mesmo arquivo e limpa sobras.
-        if !part.exists() {
-            if let Some(meta) = read_part_meta(dest) {
-                if meta.path == path && meta.total == total {
-                    let p0 = part_path(dest, 0);
-                    if std::fs::metadata(&p0)
-                        .map(|m| m.len() <= total)
-                        .unwrap_or(false)
-                    {
-                        let _ = std::fs::rename(&p0, &part);
-                    }
-                }
+        if !part.exists()
+            && let Some(meta) = read_part_meta(dest)
+            && meta.path == path
+            && meta.total == total
+        {
+            let p0 = part_path(dest, 0);
+            if std::fs::metadata(&p0)
+                .map(|m| m.len() <= total)
+                .unwrap_or(false)
+            {
+                let _ = std::fs::rename(&p0, &part);
             }
         }
         clear_parallel_parts(dest);

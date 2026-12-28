@@ -8,11 +8,11 @@ use crate::ui::kit::{
     ButtonSpec, draw_panel, gradient_rect, primary_button, secondary_button, text, truncate,
 };
 use crate::ui::theme::{
-    DESTRUCTIVE, FOREGROUND, MUTED, OVERLAY, PRIMARY, PRIMARY_70, RADIUS_CARD, RADIUS_TILE, WHITE,
-    font,
+    DESTRUCTIVE, FOREGROUND, MUTED, OVERLAY, PRIMARY, PRIMARY_70, RADIUS_CARD, WHITE, font,
 };
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, pos2, vec2};
+
 /// Largura máxima do cartão, a folga que ele guarda da janela estreita e a altura fixa.
 const CARD_W: f32 = 440.0;
 const CARD_MARGIN: f32 = 32.0;
@@ -133,7 +133,7 @@ impl App {
         draw_panel(p, card, RADIUS_CARD);
 
         let tile = Rect::from_min_size(card.min + vec2(CARD_PAD, CARD_PAD), vec2(TILE, TILE));
-        gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
+        gradient_rect(p, tile, PRIMARY(), PRIMARY_70());
         icons::draw(
             p,
             Rect::from_center_size(tile.center(), vec2(TILE_ICON, TILE_ICON)),

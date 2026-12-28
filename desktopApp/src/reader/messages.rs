@@ -62,7 +62,7 @@ impl LoadingNote<'_> {
     /// Avisa a tela de quanto do arquivo já desceu. Só quando a porcentagem inteira muda: o canal
     /// não precisa de um recado a cada bloco de 64 KB.
     pub(crate) fn report(&mut self, done: u64, total: u64) {
-        let pct = if total > 0 { done * 100 / total } else { 0 };
+        let pct = (done * 100).checked_div(total).unwrap_or(0);
         if self.last == Some(pct) {
             return;
         }

@@ -5,6 +5,7 @@ use crate::cli::has_flag;
 use crate::library::explorer::state::View;
 use eframe::egui::{self};
 use std::sync::Arc;
+
 pub(crate) fn open(args: &[String]) -> eframe::Result<()> {
     let smoke = has_flag(args, "--smoke");
     let demo = has_flag(args, "--demo");

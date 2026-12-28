@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 use std::fmt;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum ErrorDetail {
@@ -10,7 +11,11 @@ pub enum ErrorDetail {
     Other(serde_json::Value),
 }
 
+/// Um erro de validação da API.
 #[derive(Debug, Clone, Deserialize)]
+// `kind` e `loc` não são lidos, mas são obrigatórios: é por eles que o serde separa este formato dos
+// outros de `ErrorDetail`. Sem os campos, outra resposta passaria a cair aqui.
+#[allow(dead_code)]
 pub struct ValidationItem {
     #[serde(rename = "type")]
     pub kind: String,

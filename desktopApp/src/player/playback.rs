@@ -196,7 +196,7 @@ impl App {
                 external::launch(kind, title, local, None, &configured)
             }
         } else {
-            let remote_pair = remote.and_then(|r| cookie.as_deref().map(|c| (r, c)));
+            let remote_pair = remote.zip(cookie.as_deref());
             external::launch(kind, title, local, remote_pair, &configured)
         };
         match res {
@@ -242,8 +242,6 @@ impl App {
             Err(e) => self.player.error = Some(e),
         }
     }
-
-    /// Grade de capas do catálogo. `unit` é o rótulo da contagem: `eps` no anime, `vols` no mangá.
 
     /// Volume salvo do tipo atual: vídeo e áudio têm valores próprios, ambos começam em 70%.
     fn saved_player_volume(&self) -> u32 {

@@ -95,7 +95,7 @@ fn grid_metrics(width: f32) -> GridMetrics {
 
 /// Altura que a grade ocupa, contando os respiros entre as linhas.
 fn grid_total_h(n: usize, grid: GridMetrics) -> f32 {
-    let rows = (n + grid.cols - 1) / grid.cols;
+    let rows = n.div_ceil(grid.cols);
     grid.top_pad + rows as f32 * (ROW_H + grid.row_gap)
 }
 
@@ -338,7 +338,7 @@ fn grid_card_plain(p: &egui::Painter, spec: CardSpec) {
         vec2(CARD_TILE, CARD_TILE),
     );
     if entry.is_directory {
-        gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
+        gradient_rect(p, tile, PRIMARY(), PRIMARY_70());
     } else {
         p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), SURFACE_ELEVATED());
     }
@@ -442,7 +442,6 @@ impl App {
                         hit: check_hit,
                         visual: check_visual,
                         id: ui.scope_id().with(("card-chk", i)),
-                        checked: is_selected,
                     },
                 )
             } else {

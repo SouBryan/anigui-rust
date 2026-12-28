@@ -66,7 +66,7 @@ impl App {
         };
         let current = player.lock().map(|p| p.volume()).unwrap_or(70.0);
         if let Some(v) = self.player.vol_keys.step(dir, held, now, current) {
-            self.apply_player_volume(&player, v, now);
+            self.apply_player_volume(player, v, now);
         }
         if self.player.vol_keys.pressed_at > 0.0 {
             ui.ctx()

@@ -6,9 +6,11 @@ use crate::playlist::store::{load, save};
 use crate::ui::images::decode_tex;
 use eframe::egui;
 use eframe::egui::Rect;
+
 /// Estado das playlists: o que está salvo, a playlist aberta, o seletor de destino dos botões de
-/// adicionar e o seletor de capa (com a capa local carregada). O desenho fica em `playlist_ui.rs`
+/// adicionar e o seletor de capa (com a capa local carregada). O desenho fica em `screen`
 /// e na seção de playlists da barra lateral.
+#[derive(Default)]
 pub struct PlaylistsState {
     pub store: Store,
     /// Playlist aberta na tela; é também o destino dos botões de adicionar.
@@ -29,25 +31,6 @@ pub struct PlaylistsState {
     pub cover_error: Option<String>,
 }
 
-impl Default for PlaylistsState {
-    fn default() -> Self {
-        Self {
-            store: Store::default(),
-            active: None,
-            target: None,
-            picker: false,
-            picker_anchor: None,
-            pending: Vec::new(),
-            rename: None,
-            rename_fresh: false,
-            cover_picker: false,
-            cover_anchor: None,
-            custom: None,
-            cover_error: None,
-        }
-    }
-}
-
 impl PlaylistsState {
     /// Estado inicial: as playlists salvas em disco entram agora.
     pub(crate) fn new() -> Self {
@@ -58,10 +41,10 @@ impl PlaylistsState {
     }
 
     pub(crate) fn save(&mut self) {
-        if let Err(e) = save(&self.store) {
-            if cfg!(debug_assertions) {
-                eprintln!("playlist: {e}");
-            }
+        if let Err(e) = save(&self.store)
+            && cfg!(debug_assertions)
+        {
+            eprintln!("playlist: {e}");
         }
     }
 

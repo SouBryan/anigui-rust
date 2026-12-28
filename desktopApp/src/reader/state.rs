@@ -11,6 +11,7 @@ use crate::settings::model::Settings;
 use eframe::egui::{self};
 use serde_json::Value;
 use std::sync::Arc;
+
 pub struct ReaderState {
     /// Capítulo aberto, se houver.
     pub current: Option<Reader>,
@@ -68,7 +69,8 @@ impl ReaderState {
         self.progress.get(remote).copied().unwrap_or(0)
     }
 
-    /// Guarda a página atual, sem reescrever o arquivo quando nada mudou.
+    /// Guarda a página atual. Só escreve quando muda de verdade: no contínuo o índice anda enquanto
+    /// rola, e regravar a cada quadro seria I/O à toa.
     pub fn save_progress(&mut self) {
         let (remote, index) = {
             let Some(reader) = &self.current else { return };

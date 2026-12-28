@@ -4,6 +4,7 @@ use crate::cloud;
 use crate::platform::clock;
 use crate::session::{auth, vault};
 use serde_json::Value;
+
 /// Falha ao entrar no acervo. `Session` é token recusado: limpar o vault e pedir login de novo,
 /// porque repetir com a mesma sessão salva dá sempre o mesmo erro (o usuário ficava preso no
 /// "Tentar de novo"). `Unauthorized` é o 401 da nuvem, que o cofre talvez já tenha resolvido. O

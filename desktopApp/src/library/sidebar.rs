@@ -1,5 +1,5 @@
 //! Barra lateral: a árvore de diretórios (Acervo e pastas), as playlists e os favoritos,
-//! com rolagem própria. O estado de navegação e seleção fica em `main.rs`.
+//! com rolagem própria. O estado de navegação e seleção fica em `explorer::state`.
 
 use crate::app::App;
 use crate::cloud::DirectoryListing;
@@ -13,6 +13,7 @@ use crate::ui::theme::{
 };
 use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+
 impl App {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let action = self.sidebar_draw(ui, p, rect);

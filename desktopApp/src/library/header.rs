@@ -1,13 +1,13 @@
 //! Cabeçalho do explorador: navegação (voltar, avançar, subir, recarregar), busca com
 //! sugestões, abas de catálogo/mangás e o chip do perfil com o menu.
 
-use crate::library::header::search::SEARCH_DEBOUNCE_S;
 pub(crate) mod breadcrumbs;
 pub(crate) mod profile_menu;
 pub(crate) mod search;
 
 use crate::app::App;
 use crate::library::explorer::state::View;
+use crate::library::header::search::SEARCH_DEBOUNCE_S;
 use crate::ui::gallery::twice_glow;
 use crate::ui::icons::Icon;
 use crate::ui::kit::{ButtonSpec, draw_focus_ring, gradient_rect, icon_button, text, text_width_p};
@@ -19,6 +19,7 @@ use crate::ui::theme::{
 use crate::ui::{icons, theme};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+
 /// Aba do cabeçalho (Mangás, Catálogo): acesa quando a tela dela está aberta. Devolve o clique.
 fn mode_tab(
     ui: &mut egui::Ui,
@@ -262,7 +263,7 @@ impl App {
                 pos2(x, cy - HEADER_CTRL_H / 2.0),
                 vec2(HEADER_CTRL_H, HEADER_CTRL_H),
             );
-            gradient_rect(p, logo, 10, PRIMARY(), PRIMARY_70());
+            gradient_rect(p, logo, PRIMARY(), PRIMARY_70());
             icons::draw(
                 p,
                 Rect::from_center_size(logo.center(), vec2(18.0, 18.0)),

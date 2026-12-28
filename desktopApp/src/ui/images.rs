@@ -3,6 +3,7 @@
 use crate::ui::theme::WHITE;
 use eframe::egui;
 use eframe::egui::{Rect, pos2};
+
 pub(crate) fn texture_from(
     ctx: &egui::Context,
     name: &str,

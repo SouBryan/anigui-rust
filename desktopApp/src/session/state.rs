@@ -4,6 +4,7 @@ use crate::session::client::refresh_shared;
 use eframe::egui;
 use serde_json::Value;
 use std::sync::mpsc::Receiver;
+
 /// Sessão do provedor: o JSON que vira o Cookie da nuvem, o perfil que o cabeçalho mostra e a
 /// renovação em segundo plano. As telas (login e o chip do perfil) ficam em `connect` e em
 /// `library::header`.

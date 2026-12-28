@@ -37,9 +37,11 @@ fn erro_do_catalogo_para_o_progresso_e_fica_na_tela() {
 
 #[test]
 fn mangas_que_chegam_invalidam_a_lista_filtrada() {
-    let mut st = CatalogState::default();
-    st.manga_filter_for = Some((String::new(), None, 0));
-    st.manga_filter = vec![entry(9, "velho", "velho")];
+    let mut st = CatalogState {
+        manga_filter_for: Some((String::new(), None, 0)),
+        manga_filter: vec![entry(9, "velho", "velho")],
+        ..CatalogState::default()
+    };
     let (tx, rx) = std::sync::mpsc::channel();
     st.mangas.rx = Some(rx);
     tx.send(LoadMsg::Ready(vec![entry(1, "Toutosugite", "Toutosugite")]))

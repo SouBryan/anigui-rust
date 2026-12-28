@@ -13,6 +13,7 @@ use eframe::egui;
 use eframe::egui::{
     Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
 };
+
 /// O que um botão precisa para existir: o retângulo, o id estável do clique, se ele responde e o
 /// recado que o rato mostra. O conteúdo (ícone ou rótulo) vai à parte, porque muda de botão para
 /// botão.
@@ -31,7 +32,6 @@ pub(crate) struct CheckSpec {
     pub(crate) hit: Rect,
     pub(crate) visual: Rect,
     pub(crate) id: egui::Id,
-    pub(crate) checked: bool,
 }
 
 pub(crate) fn draw_panel(p: &egui::Painter, rect: Rect, radius: u8) {
@@ -361,15 +361,9 @@ pub(crate) fn draw_badge(
 }
 
 pub(crate) fn draw_checkbox(ui: &mut egui::Ui, p: &egui::Painter, spec: CheckSpec) -> bool {
-    let CheckSpec {
-        hit,
-        visual,
-        id,
-        checked,
-    } = spec;
+    let CheckSpec { hit, visual, id } = spec;
     let resp = ui.interact(hit.intersect(p.clip_rect()), id, Sense::click());
     draw_focus_ring(p, visual, RADIUS_CHECKBOX, resp.has_focus());
-    let _ = checked;
     resp.clicked()
 }
 
@@ -491,7 +485,7 @@ pub(crate) fn confirm_card(
     None
 }
 
-pub(crate) fn gradient_rect(p: &egui::Painter, r: Rect, radius: u8, from: Color32, to: Color32) {
+pub(crate) fn gradient_rect(p: &egui::Painter, r: Rect, from: Color32, to: Color32) {
     let blend = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
     let mid = Color32::from_rgba_premultiplied(
         blend(from.r(), to.r()),
@@ -509,7 +503,6 @@ pub(crate) fn gradient_rect(p: &egui::Painter, r: Rect, radius: u8, from: Color3
     let shape = egui::Shape::mesh(mesh);
     let clip = p.clip_rect();
     p.with_clip_rect(clip.intersect(r)).add(shape);
-    let _ = radius;
 }
 
 pub(crate) fn text(p: &egui::Painter, pos: Pos2, s: &str, f: FontId, color: Color32) -> f32 {

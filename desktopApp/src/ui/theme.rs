@@ -1,11 +1,11 @@
 //! Paleta da interface. Trocável em runtime: os nomes viram funções porque o tema muda com a sessão.
 
+// As cores mudam com o tema, então são funções, mas se leem como constantes: `PRIMARY()`.
 #![allow(non_snake_case)]
 
+use eframe::egui::{self, Color32, FontFamily, FontId};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-
-use eframe::egui::{self, Color32, FontFamily, FontId};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {

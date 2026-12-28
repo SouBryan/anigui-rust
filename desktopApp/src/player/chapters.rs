@@ -1,6 +1,7 @@
 //! Reconhece os capítulos de abertura e encerramento que dá para pular.
 
 use crate::player::tracks;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum SkipKind {
     Opening,

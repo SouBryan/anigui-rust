@@ -4,9 +4,8 @@
 //! Aqui só saem bytes: decodificar é decisão de quem desenha (hoje na thread do leitor, amanhã numa
 //! fila de decode). Separá-los é o que permite testar a leitura sem GPU.
 
-use std::path::Path;
-
 use crate::library::files::{ext_of, natural_cmp};
+use std::path::Path;
 
 /// Como abrir um arquivo de capítulo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

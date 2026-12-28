@@ -8,6 +8,7 @@ use crate::playlist::model::Item;
 use crate::{catalog, playlist, settings};
 use eframe::egui::Pos2;
 use eframe::egui::{Rect, pos2, vec2};
+
 /// `App` sem janela e sem rede: no modo demo, que pula o disco, com as preferências no padrão.
 pub(crate) fn app_de_teste() -> App {
     App::base(None, View::Grid, true, settings::Settings::default())
@@ -29,12 +30,12 @@ pub(crate) fn entrada_do_catalogo(nome: &str) -> catalog::Entry {
     }
 }
 
+/// Trechos (início, fim) que o servidor de teste recebeu por `Range`.
+pub(crate) type Ranges = std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>;
+
 /// Servidor mínimo que honra `Range`, para exercitar o leitor remoto sem acervo. Devolve a base
 /// e quantos bytes entregou, que é o que prova que o arquivo inteiro não desceu.
-pub(crate) fn serve_ranges(
-    body: Vec<u8>,
-    throttle: usize,
-) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>) {
+pub(crate) fn serve_ranges(body: Vec<u8>, throttle: usize) -> (String, Ranges) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();

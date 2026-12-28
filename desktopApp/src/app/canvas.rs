@@ -110,9 +110,9 @@ impl App {
                 pos2(full.center().x, full.bottom() - 30.0),
                 vec2((full.width() - 80.0).min(760.0), 40.0),
             );
-            draw_panel(&painter, r, RADIUS_TABLE);
+            draw_panel(painter, r, RADIUS_TABLE);
             text(
-                &painter,
+                painter,
                 pos2(r.left() + 14.0, r.center().y - 9.0),
                 &truncate(&err, 96),
                 font(12.0, 400),

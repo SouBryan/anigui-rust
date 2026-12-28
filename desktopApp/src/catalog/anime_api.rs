@@ -2,6 +2,7 @@
 
 use crate::catalog::entry::Entry;
 use std::time::Duration;
+
 pub const WORKER: &str = "https://aniapi.kingvegeta.workers.dev";
 
 pub const CACHE_SECS: i64 = 4 * 3600;

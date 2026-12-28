@@ -14,6 +14,7 @@ use crate::ui::theme::{
 };
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};
+
 /// Passo das linhas do seletor de capa e o recuo lateral dele.
 const COVER_ROW_H: f32 = 44.0;
 
@@ -116,10 +117,10 @@ impl App {
         if action.close {
             self.playlists.cover_picker = false;
         }
-        if action.pick_file {
-            if let Some(id) = self.playlists.active {
-                self.pick_cover_file(id);
-            }
+        if action.pick_file
+            && let Some(id) = self.playlists.active
+        {
+            self.pick_cover_file(id);
         }
         if let Some(spec) = action.set_cover {
             if let Some(id) = self.playlists.active {
