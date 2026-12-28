@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// Servidor local que responde `429` (com `retry-after: 0`) nas `fail` primeiras requisições e
@@ -144,6 +143,7 @@ fn retry_waits_follow_the_server_and_the_ceiling() {
     assert_eq!(retry_wait(None, 3), 4);
 }
 
+#[test]
 fn parses_content_range() {
     assert_eq!(parse_content_range("bytes 0-0/52921308"), Some(52_921_308));
     assert_eq!(

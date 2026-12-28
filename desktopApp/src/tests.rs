@@ -1,4 +1,3 @@
-
 use super::*;
 
 #[test]
@@ -2207,5 +2206,202 @@ fn mensagem_de_outra_abertura_nao_mexe_no_leitor() {
     assert!(
         reader.loading.is_none(),
         "abertura antiga não escreve no leitor de agora"
+    );
+}
+
+/// Playlist com itens que não abrem em player nenhum: a fila anda sem tocar nada de verdade.
+fn playlist_de_teste(id: u64, nomes: &[&str]) -> playlist::Playlist {
+    playlist::Playlist {
+        id,
+        name: format!("Lista {id}"),
+        items: nomes
+            .iter()
+            .map(|nome| playlist::Item {
+                path: format!("Animes/Serie/{nome}"),
+                name: (*nome).to_owned(),
+                size: 1,
+            })
+            .collect(),
+        cover: None,
+    }
+}
+
+#[test]
+fn a_fila_da_playlist_anda_e_para_nas_pontas() {
+    let ctx = egui::Context::default();
+    let mut app = app_de_teste();
+    app.playlists.store.playlists = vec![playlist_de_teste(9, &["1.txt", "2.txt", "3.txt"])];
+
+    app.play_playlist(&ctx, 9, 1, false);
+    assert_eq!(app.queue.len(), 3);
+    assert_eq!(app.queue_pos, 1);
+    assert_eq!(
+        app.player.error.as_deref(),
+        Some("não abre: só vídeo, áudio e mangá .cbz/.cbr/.rar")
+    );
+
+    app.queue_step(&ctx, 1);
+    assert_eq!(app.queue_pos, 2);
+    app.queue_step(&ctx, 1);
+    assert_eq!(app.queue_pos, 2, "a última não passa do fim");
+    app.queue_step(&ctx, -5);
+    assert_eq!(app.queue_pos, 0, "voltar demais para na primeira");
+
+    app.play_playlist(&ctx, 9, 99, false);
+    assert_eq!(app.queue_pos, 2, "começo fora da lista vira a última");
+}
+
+#[test]
+fn embaralhar_comeca_pelo_escolhido_e_mantem_todos() {
+    let ctx = egui::Context::default();
+    let mut app = app_de_teste();
+    app.playlists.store.playlists =
+        vec![playlist_de_teste(9, &["1.txt", "2.txt", "3.txt", "4.txt"])];
+
+    app.play_playlist(&ctx, 9, 2, true);
+
+    assert_eq!(app.queue_pos, 0);
+    assert_eq!(app.queue[0].name, "3.txt");
+    let mut nomes: Vec<&str> = app.queue.iter().map(|i| i.name.as_str()).collect();
+    nomes.sort_unstable();
+    assert_eq!(nomes, ["1.txt", "2.txt", "3.txt", "4.txt"]);
+}
+
+#[test]
+fn playlist_vazia_ou_inexistente_nao_mexe_na_fila() {
+    let ctx = egui::Context::default();
+    let mut app = app_de_teste();
+    app.playlists.store.playlists = vec![playlist_de_teste(9, &[])];
+    app.play_playlist(&ctx, 9, 0, false);
+    app.play_playlist(&ctx, 77, 0, false);
+    assert!(app.queue.is_empty());
+    assert!(app.player.error.is_none());
+}
+
+#[test]
+fn voltar_pula_a_playlist_que_nao_existe_mais() {
+    let ctx = egui::Context::default();
+    let mut app = app_de_teste();
+    app.phase = Phase::Ready;
+    app.explorer.listing = Some(demo_listing());
+    app.explorer.history = History::new(Spot::Folder(String::new()));
+    app.playlists.store.playlists = vec![playlist_de_teste(1, &["1.txt"])];
+
+    app.open_playlist(&ctx, 1);
+    assert_eq!(app.playlists.active, Some(1));
+    app.explorer.history.push(Spot::Playlist(404));
+    app.explorer.history.push(Spot::Search("x".to_owned()));
+
+    app.go_back(&ctx);
+    assert_eq!(app.playlists.active, Some(1), "a 404 é pulada");
+
+    app.go_back(&ctx);
+    assert_eq!(app.playlists.active, None);
+    assert!(
+        matches!(&app.phase, Phase::Ready),
+        "a pasta na tela não recarrega"
+    );
+
+    app.go_forward(&ctx);
+    assert_eq!(app.playlists.active, Some(1));
+}
+
+#[test]
+fn sair_do_conteiner_fica_na_pasta_dele() {
+    let ctx = egui::Context::default();
+    let mut app = app_de_teste();
+    app.explorer.path = "Mangás/Serie".to_owned();
+    app.explorer.scroll = 50.0;
+    app.reader.container = Some(Container {
+        title: "Caps.zip".to_owned(),
+        source: ContainerSource::Remote("Mangás/Serie/Caps.zip".to_owned()),
+        chapters: vec!["1.cbz".to_owned()],
+    });
+
+    app.go_up(&ctx);
+
+    assert!(app.reader.container.is_none());
+    assert_eq!(app.explorer.path, "Mangás/Serie");
+    assert_eq!(app.explorer.scroll, 0.0);
+}
+
+#[test]
+fn favorito_liga_e_desliga_pelo_caminho() {
+    let mut app = app_de_teste();
+    app.favorites.clear();
+    app.toggle_favorite("Animes/A");
+    app.toggle_favorite("Animes/B");
+    assert!(app.is_favorite("Animes/A"));
+    app.toggle_favorite("Animes/A");
+    assert_eq!(app.favorites, ["Animes/B"]);
+}
+
+/// Responde cada requisição com o corpo cujo trecho aparece na primeira linha dela.
+fn serve_listagens(rotas: Vec<(&'static str, &'static str)>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { return };
+            let mut req = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = s.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+            }
+            let text = String::from_utf8_lossy(&req).into_owned();
+            let linha = text.lines().next().unwrap_or("");
+            let (status, corpo) = rotas
+                .iter()
+                .find(|(trecho, _)| linha.contains(trecho))
+                .map_or(("404 Not Found", "{}"), |(_, corpo)| ("200 OK", *corpo));
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                corpo.len()
+            );
+            let _ = s.write_all(head.as_bytes());
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[test]
+fn varrer_a_pasta_desce_nas_subpastas_e_ordena_os_arquivos() {
+    let base = serve_listagens(vec![
+        (
+            "Sub",
+            r#"{"path":"Raiz/Sub","files":[
+                {"name":"b.mkv","size":3,"modified":"","is_directory":false}]}"#,
+        ),
+        (
+            "Raiz",
+            r#"{"path":"Raiz","files":[
+                {"name":"ep 10.mkv","size":2,"modified":"","is_directory":false},
+                {"name":"Sub","size":0,"modified":"","is_directory":true},
+                {"name":"leia.txt","size":9,"modified":"","is_directory":false},
+                {"name":"ep 2.mkv","size":1,"modified":"","is_directory":false}]}"#,
+        ),
+    ]);
+    let client = anitsu::Client::new(&base, "a=b").unwrap();
+    let seen = std::sync::atomic::AtomicUsize::new(0);
+
+    let (dirs, files) = scan_folder(&client, "Raiz", &seen).unwrap();
+
+    assert_eq!(dirs, ["Sub"]);
+    let esperado = [
+        ("Raiz/ep 2.mkv", "ep 2.mkv", 1),
+        ("Raiz/ep 10.mkv", "ep 10.mkv", 2),
+        ("Raiz/Sub/b.mkv", "Sub/b.mkv", 3),
+    ]
+    .map(|(a, b, n)| (a.to_owned(), b.to_owned(), n));
+    assert_eq!(files, esperado, "o .txt fica de fora");
+    assert_eq!(
+        seen.load(std::sync::atomic::Ordering::Relaxed),
+        5,
+        "conta tudo o que viu"
     );
 }

@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// Uma pasta por teste: dois testes no mesmo diretório apagavam o arquivo um do outro.

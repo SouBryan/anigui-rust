@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn entry(id: i64, name: &str, title: &str) -> Entry {

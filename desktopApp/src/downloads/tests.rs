@@ -1,4 +1,3 @@
-
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -283,4 +282,38 @@ fn fila_mantem_o_destino_salvo_quando_ele_esta_na_pasta() {
         queue_dest(dir, Layout::Flat, &fora),
         dir.join("Bocchi - 01.mkv")
     );
+}
+
+#[test]
+fn o_fim_do_job_separa_pronto_cancelado_e_erro() {
+    let novo = |nome: &str| {
+        let mut job = new_job(nome.to_owned(), nome.to_owned(), nome.into(), 10);
+        job.started = true;
+        job
+    };
+    let mut jobs = vec![novo("a"), novo("b"), novo("c")];
+    let ids: Vec<u64> = jobs.iter().map(|j| j.id).collect();
+    jobs[1]
+        .pause
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+
+    finish_job(&mut jobs, ids[0], Ok(()));
+    finish_job(&mut jobs, ids[1], Err("__cancelled__".to_owned()));
+    finish_job(&mut jobs, ids[2], Err("HTTP 500".to_owned()));
+
+    assert!(jobs.iter().all(|j| !j.started && !j.is_active()));
+    assert!(jobs[0].finished);
+    assert_eq!(jobs[0].done, jobs[0].total);
+    assert!(jobs[1].cancelled);
+    assert!(jobs[1].error.is_none());
+    assert!(!jobs[1].pause.load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(jobs[2].error.as_deref(), Some("HTTP 500"));
+}
+
+#[test]
+fn o_formato_da_fila_em_disco_nao_muda() {
+    let texto =
+        r#"[{"name":"ep.mkv","remote":"Animes/ep.mkv","dest":"/d/ep.mkv","done":3,"total":9}]"#;
+    let itens: Vec<QueueItem> = serde_json::from_str(texto).unwrap();
+    assert_eq!(serde_json::to_string(&itens).unwrap(), texto);
 }

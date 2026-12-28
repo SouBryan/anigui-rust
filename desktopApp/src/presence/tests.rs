@@ -1,4 +1,3 @@
-
 use super::*;
 
 #[test]
@@ -371,4 +370,42 @@ fn texto_do_cartao_respeita_o_minimo_e_o_maximo_do_discord() {
     assert_eq!(clip("A"), "A  ");
     assert_eq!(clip("Bocchi"), "Bocchi");
     assert_eq!(clip(&"x".repeat(200)).chars().count(), 120);
+}
+
+#[test]
+fn o_presence_so_reenvia_quando_o_estado_muda() {
+    let (tx, rx) = mpsc::channel();
+    let mut presence = Presence {
+        tx,
+        last: None,
+        generic: Arc::new(AtomicBool::new(false)),
+    };
+    let tocando = |start: i64, episode: &str| State::Watching {
+        title: "Akira".to_owned(),
+        episode: Some(episode.to_owned()),
+        cover: None,
+        start: Some(start),
+        end: Some(start + 1000),
+        audio: false,
+        link: None,
+    };
+
+    presence.update(tocando(100, "Episódio 1"));
+    presence.update(tocando(103, "Episódio 1"));
+    assert_eq!(rx.try_iter().count(), 1, "3 s de deriva não reenvia");
+    presence.update(tocando(104, "Episódio 1"));
+    assert_eq!(rx.try_iter().count(), 1, "4 s é busca no vídeo");
+    presence.update(tocando(104, "Episódio 2"));
+    assert_eq!(rx.try_iter().count(), 1);
+
+    presence.set_generic(false);
+    presence.update(tocando(104, "Episódio 2"));
+    assert_eq!(rx.try_iter().count(), 0, "mesmo estilo não reenvia");
+    presence.set_generic(true);
+    presence.update(tocando(104, "Episódio 2"));
+    assert_eq!(
+        rx.try_iter().count(),
+        1,
+        "trocar o estilo reenvia o mesmo estado"
+    );
 }

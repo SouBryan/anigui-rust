@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// RAR 5 com três PNGs de 2×2 (`1.png`, `2.png`, `10.png`) e um `leia.txt`, gerado com WinRAR.

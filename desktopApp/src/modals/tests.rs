@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn full(w: f32, h: f32) -> Rect {

@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn item(path: &str, size: i64) -> playlist::Item {

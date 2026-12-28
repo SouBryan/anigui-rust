@@ -1,4 +1,3 @@
-
 /// Amostra da máscara no ponto `(x, y)` do viewBox 172 do SVG oficial.
 fn amostra(x: f32, y: f32) -> eframe::egui::Color32 {
     let img = anilist_mask();

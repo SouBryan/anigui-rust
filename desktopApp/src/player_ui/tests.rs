@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn janela(largura: f32, altura: f32) -> Rect {

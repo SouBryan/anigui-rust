@@ -1,4 +1,3 @@
-
 use super::*;
 
 #[test]
@@ -141,4 +140,20 @@ fn json_sem_os_tres_campos_antigos_nao_perde_o_resto() {
     assert_eq!(s.reader_mode, "rtl");
     assert_eq!(s.download_dir, Settings::default().download_dir);
     assert_eq!((s.threads, s.concurrency), (1, 2));
+}
+
+#[test]
+fn o_formato_das_preferencias_em_disco_nao_muda() {
+    let prefs = Settings {
+        download_dir: "/d".to_owned(),
+        ..Default::default()
+    };
+    let esperado = serde_json::json!({
+        "download_dir": "/d", "download_layout": "flat", "threads": 1, "concurrency": 2,
+        "theme": "dark", "player": "embedded", "mpv_path": "", "vlc_path": "", "catalog": false,
+        "volume_video": 70, "volume_audio": 70, "discord_presence": true,
+        "discord_presence_style": "app", "reader_mode": "ltr", "reader_fit_width": false,
+        "star_notice_hidden": false, "acervo_notice_period": "fortnight", "acervo_notice_last": 0
+    });
+    assert_eq!(serde_json::to_value(&prefs).unwrap(), esperado);
 }

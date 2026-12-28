@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn item(path: &str) -> Item {
@@ -120,4 +119,11 @@ fn shuffle_is_stable_per_seed_and_keeps_items() {
     let mut want: Vec<&str> = items.iter().map(|i| i.path.as_str()).collect();
     want.sort();
     assert_eq!(got, want);
+}
+
+#[test]
+fn o_formato_das_playlists_em_disco_nao_muda() {
+    let texto = r#"{"playlists":[{"id":1,"name":"Maratona","items":[{"path":"a/1.mkv","name":"1.mkv","size":5}]}]}"#;
+    let store: Store = serde_json::from_str(texto).unwrap();
+    assert_eq!(serde_json::to_string(&store).unwrap(), texto);
 }
