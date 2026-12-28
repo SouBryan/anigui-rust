@@ -3,7 +3,7 @@
 
 use crate::App;
 use crate::anitsu::DirectoryListing;
-use crate::media::join_path;
+use crate::library::files::join_path;
 use crate::ui::icons;
 use crate::ui::icons::Icon;
 use crate::ui::kit::{RowLine, draw_focus_ring, text, truncate};

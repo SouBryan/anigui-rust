@@ -1,0 +1,103 @@
+//! Montagem comum aos testes: o `App` sem janela e os servidores locais.
+
+use crate::library::explorer::View;
+use crate::{App, catalog, playlist, settings};
+/// `App` sem janela e sem rede: no modo demo, que pula o disco, com as preferências no padrão.
+pub(crate) fn app_de_teste() -> App {
+    App::base(None, View::Grid, true, settings::Settings::default())
+}
+
+/// Entrada de catálogo com o mínimo que a busca local olha.
+pub(crate) fn entrada_do_catalogo(nome: &str) -> catalog::Entry {
+    catalog::Entry {
+        id: 1,
+        name: nome.to_owned(),
+        path: format!("Animes/{nome}"),
+        title: nome.to_owned(),
+        year: None,
+        score: None,
+        episodes: None,
+        image: String::new(),
+        mal_id: None,
+        source: String::new(),
+    }
+}
+
+/// Servidor mínimo que honra `Range`, para exercitar o leitor remoto sem acervo. Devolve a base
+/// e quantos bytes entregou, que é o que prova que o arquivo inteiro não desceu.
+pub(crate) fn serve_ranges(
+    body: Vec<u8>,
+    throttle: usize,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let served = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut left = throttle;
+    let counter = served.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { return };
+            let mut req = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = s.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+            }
+            if left > 0 {
+                left -= 1;
+                let head = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = s.write_all(head.as_bytes());
+                continue;
+            }
+            let text = String::from_utf8_lossy(&req).to_lowercase();
+            let range = text
+                .lines()
+                .find_map(|l| l.strip_prefix("range:"))
+                .map(|v| v.trim().to_owned());
+            let total = body.len() as u64;
+            let (start, end) = match range.as_deref().and_then(|r| r.strip_prefix("bytes=")) {
+                Some(spec) => {
+                    let (a, b) = spec.split_once('-').unwrap_or((spec, ""));
+                    let start: u64 = a.parse().unwrap_or(0);
+                    let end = if b.is_empty() {
+                        total - 1
+                    } else {
+                        b.parse().unwrap_or(total - 1)
+                    };
+                    (start.min(total - 1), end.min(total - 1))
+                }
+                None => (0, total - 1),
+            };
+            let slice = &body[start as usize..=end as usize];
+            counter.lock().unwrap().push((start, end));
+            let head = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{total}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                slice.len()
+            );
+            let _ = s.write_all(head.as_bytes());
+            let _ = s.write_all(slice);
+        }
+    });
+    (format!("http://{addr}"), served)
+}
+
+/// Playlist com itens que não abrem em player nenhum: a fila anda sem tocar nada de verdade.
+pub(crate) fn playlist_de_teste(id: u64, nomes: &[&str]) -> playlist::Playlist {
+    playlist::Playlist {
+        id,
+        name: format!("Lista {id}"),
+        items: nomes
+            .iter()
+            .map(|nome| playlist::Item {
+                path: format!("Animes/Serie/{nome}"),
+                name: (*nome).to_owned(),
+                size: 1,
+            })
+            .collect(),
+        cover: None,
+    }
+}

@@ -62,3 +62,6 @@ impl History {
         self.idx + 1 < self.spots.len()
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,14 +1,12 @@
 use super::*;
-use crate::downloads::{
-    CoverCache, QueueItem, clear_done_jobs, dedup_loaded_queue, load_favorites_from, new_job,
-    save_favorites_to,
-};
-use crate::media::{SkipKind, is_video, safe_name, skip_chapter_at, skip_kind};
+use crate::downloads::{CoverCache, QueueItem, clear_done_jobs, dedup_loaded_queue, new_job};
+use crate::library::files::{SkipKind, skip_chapter_at, skip_kind};
 use crate::player_ui::{
     VOLUME_HOLD, VOLUME_TAP, VolumeKeys, player_bar_geom, sub_pos_for, volume_after,
     volume_panel_rect,
 };
 use crate::reader_ui::{clamp_pan, loading_bar_rect, webtoon_layout, webtoon_page_at};
+use crate::test_support::{app_de_teste, entrada_do_catalogo, playlist_de_teste, serve_ranges};
 use crate::ui::format::format_speed;
 
 #[test]
@@ -328,68 +326,6 @@ fn posicao_das_legendas_acompanha_a_altura_do_video() {
 }
 
 #[test]
-fn table_cols_drag_respects_minimums_and_keeps_total() {
-    let cols = [300.0, 150.0, 180.0];
-    assert_eq!(drag_col(cols, 0, 50.0), [350.0, 100.0, 180.0]);
-    assert_eq!(
-        drag_col(cols, 0, -1000.0),
-        [COL_MIN[0], 150.0 + 300.0 - COL_MIN[0], 180.0]
-    );
-    assert_eq!(
-        drag_col(cols, 1, 1000.0),
-        [300.0, 150.0 + 180.0 - COL_MIN[2], COL_MIN[2]]
-    );
-    // Sem arrastar vale o proporcional de antes; arrastando, o nome absorve o resize.
-    let fit = fit_table_cols(None, 1000.0, 48.0, 72.0);
-    assert_eq!(fit.iter().sum::<f32>(), 880.0);
-    assert_eq!(
-        fit_table_cols(Some(cols), 900.0, 48.0, 72.0),
-        [450.0, 150.0, 180.0]
-    );
-}
-
-#[test]
-fn grid_columns_follow_measured_breakpoints() {
-    assert_eq!(columns_for_width(600.0), 1);
-    assert_eq!(columns_for_width(639.9), 1);
-    assert_eq!(columns_for_width(640.0), 2);
-    assert_eq!(columns_for_width(1023.9), 2);
-    assert_eq!(columns_for_width(1024.0), 3);
-}
-
-#[test]
-fn joins_remote_paths_without_double_slash() {
-    assert_eq!(join_path("", "Animes"), "Animes");
-    assert_eq!(join_path("Animes", "Naruto"), "Animes/Naruto");
-}
-
-#[test]
-fn natural_order_puts_episode_2_before_10() {
-    let mut names = vec!["Ep 10.mkv", "Ep 2.mkv", "ep 1.mkv", "Ep 2 (2).mkv"];
-    names.sort_by(|a, b| natural_cmp(a, b));
-    // O espaço ordena antes do ponto, então a variação "(2)" vem logo depois do episódio 2.
-    assert_eq!(names, ["ep 1.mkv", "Ep 2 (2).mkv", "Ep 2.mkv", "Ep 10.mkv"]);
-}
-
-#[test]
-fn download_names_cannot_escape_or_break_windows() {
-    assert_eq!(safe_name("Anime * 01.mkv"), "Anime _ 01.mkv");
-    assert_eq!(safe_name("../../evil.mkv"), "evil.mkv");
-    assert_eq!(safe_name("C:\\Users\\x\\video.mkv"), "video.mkv");
-    assert_eq!(safe_name("CON"), "_CON");
-    assert_eq!(safe_name("nul.mkv"), "_nul.mkv");
-    assert_eq!(safe_name("ponto. "), "ponto");
-    assert_eq!(safe_name("   "), "arquivo");
-    assert_eq!(safe_name(".."), "arquivo");
-    assert_eq!(safe_name("a<b>c:d\"e|f?g*h.mkv"), "a_b_c_d_e_f_g_h.mkv");
-    let long = safe_name(&format!("{}.mkv", "a".repeat(400)));
-    assert!(
-        long.ends_with(".mkv") && long.chars().count() <= 150,
-        "{long}"
-    );
-}
-
-#[test]
 fn janela_estreita_empilha_a_fila_embaixo_do_explorador() {
     let (browser, transfer) = layout_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 800.0)));
     assert_eq!((browser.left(), browser.right()), (16.0, 884.0));
@@ -424,76 +360,6 @@ fn janela_larga_poe_a_fila_a_direita_com_a_largura_do_painel() {
 fn entre_960_e_1120_a_fila_encolhe_para_280() {
     let (_, transfer) = layout_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0)));
     assert_eq!(transfer.width(), 280.0);
-}
-
-#[test]
-fn folder_download_paths_stay_inside_the_download_dir() {
-    assert_eq!(
-        local_rel("Anime/01.mkv"),
-        std::path::PathBuf::from("Anime").join("01.mkv")
-    );
-    assert_eq!(
-        local_rel("Anime eps/01 a.mkv"),
-        std::path::PathBuf::from("Anime eps").join("01 a.mkv")
-    );
-    // `..`, caminhos absolutos e separadores alternativos não escapam da pasta.
-    for evil in [
-        "../../etc/passwd",
-        "..\\..\\x.mkv",
-        "C:/Windows/x.mkv",
-        "a/../../b.mkv",
-        "//servidor/share",
-    ] {
-        let rel = local_rel(evil);
-        assert!(
-            rel.components()
-                .all(|c| matches!(c, std::path::Component::Normal(_))),
-            "{evil} virou {rel:?}"
-        );
-        assert!(!rel.is_absolute(), "{evil} virou {rel:?}");
-    }
-    assert_eq!(
-        local_rel("Anime/*:?.mkv"),
-        std::path::PathBuf::from("Anime").join("___.mkv")
-    );
-}
-
-#[test]
-fn downloads_follow_the_chosen_layout() {
-    let path = |parts: &[&str]| parts.iter().collect::<std::path::PathBuf>();
-    let file = "Animes/Letra N/Naruto/Temporada 1/[Grupo] Naruto/01.mkv";
-    let season = "Animes/Letra N/Naruto/Temporada 1";
-    assert_eq!(Layout::Anime.file_dir(file), path(&["Naruto"]));
-    assert_eq!(Layout::Anime.folder_dir(season), path(&["Naruto"]));
-    assert_eq!(
-        Layout::Acervo.file_dir(file),
-        path(&["Naruto", "Temporada 1", "[Grupo] Naruto"])
-    );
-    assert_eq!(
-        Layout::Acervo.folder_dir(season),
-        path(&["Naruto", "Temporada 1"])
-    );
-    assert_eq!(Layout::Flat.file_dir(file), path(&[]));
-    assert_eq!(Layout::Flat.folder_dir(season), path(&["Temporada 1"]));
-    // Fora do índice por letra vale a última pasta; na raiz não há subpasta.
-    assert_eq!(
-        Layout::Anime.file_dir("Filmes/Akira/Akira.mkv"),
-        path(&["Akira"])
-    );
-    assert_eq!(
-        Layout::Anime.folder_dir("Animes/Letra N"),
-        path(&["Letra N"])
-    );
-    assert_eq!(Layout::Anime.file_dir("solto.mkv"), path(&[]));
-    // Nome inválido no Windows é limpo e `..` não escapa.
-    assert_eq!(
-        Layout::Anime.folder_dir("Animes/Letra R/Re:Zero"),
-        path(&["Re_Zero"])
-    );
-    assert_eq!(
-        Layout::Acervo.folder_dir("Animes/Letra R/../../x"),
-        path(&["x"])
-    );
 }
 
 #[test]
@@ -544,45 +410,6 @@ fn second_click_right_after_opening_a_folder_asks_to_download_it() {
 }
 
 #[test]
-fn only_video_extensions_enter_a_playlist_folder() {
-    assert!(is_video("01.mkv"));
-    assert!(is_video("02.MP4"));
-    assert!(!is_video("legenda.srt"));
-    assert!(!is_video("sem-extensao"));
-    assert_eq!(
-        anime_of("Animes/B/Naruto/01.mkv").as_deref(),
-        Some("Animes/B/Naruto")
-    );
-    assert_eq!(anime_of("solto.mkv"), None);
-}
-
-#[test]
-fn player_only_takes_video_and_audio() {
-    assert!(is_media("01 - Dive.mp3"));
-    assert!(is_media("ost.flac"));
-    assert!(is_media("ep.mkv"));
-    // Mangá não tem leitor: não pode cair no mpv (que abria lixo de dentro do zip).
-    assert!(!is_media("Vol. 11 Ch. 106.cbz"));
-    assert!(!is_media("capitulo.pdf"));
-    assert!(!is_media("volume.epub"));
-    assert_eq!(ext_of("Ep 01.MKV"), "mkv");
-    assert_eq!(ext_of("sem-extensao"), "sem-extensao");
-}
-
-#[test]
-fn folder_download_takes_media_and_chapters_only() {
-    assert!(is_downloadable("01.mkv"));
-    assert!(is_downloadable("01 - Dive.mp3"));
-    assert!(is_downloadable("Vol. 11 Ch. 106.cbz"));
-    // O acervo de mangá é quase todo .rar: sem isto "Baixar a pasta" baixava zero.
-    assert!(is_downloadable("[Chrono] Abara - Volume 01.rar"));
-    assert!(is_downloadable("Sakura CardCaptor - Volume 01.cbr"));
-    assert!(!is_downloadable("legenda.srt"));
-    assert!(!is_downloadable("capa.jpg"));
-    assert!(!is_downloadable("ANIMAX037.pdf"));
-}
-
-#[test]
 fn sessao_salva_sem_refresh_token_pede_login() {
     // Sem isso o app ficava no "Tentar de novo" para sempre com um vault quebrado.
     match session_client(serde_json::json!({ "access_token": "a" })) {
@@ -609,44 +436,6 @@ fn server_noise_goes_after_the_hits_that_match() {
     assert_eq!(matched[0].name, "Re-Zero kara Hajimeru");
     assert_eq!(others.len(), 2);
     assert_eq!(others[0].name, "Radiant", "ordem do servidor é mantida");
-}
-
-#[test]
-fn historico_volta_e_avanca_entre_pastas_playlist_e_catalogo() {
-    let root = Spot::Folder(String::new());
-    let mut h = History::new(root.clone());
-    assert!(!h.can_back(), "tela inicial não tem para onde voltar");
-    assert!(!h.can_forward());
-
-    h.push(root.clone());
-    assert!(!h.can_back(), "entrar de novo na mesma tela não cria passo");
-
-    h.push(Spot::Playlist(7));
-    h.push(Spot::Catalog);
-    assert!(h.can_back());
-    assert_eq!(h.back(), Some(Spot::Playlist(7)));
-    assert_eq!(h.back(), Some(root.clone()));
-    assert_eq!(h.back(), None, "não passa do começo");
-
-    assert!(h.can_forward());
-    assert_eq!(h.forward(), Some(Spot::Playlist(7)));
-    assert_eq!(h.forward(), Some(Spot::Catalog));
-    assert_eq!(h.forward(), None, "não passa do fim");
-}
-
-#[test]
-fn historico_corta_o_futuro_ao_abrir_outra_tela() {
-    let mut h = History::new(Spot::Folder("Animes".to_owned()));
-    h.push(Spot::Playlist(1));
-    h.push(Spot::Search("naruto".to_owned()));
-    h.back();
-    h.back();
-    assert!(h.can_forward());
-
-    h.push(Spot::Catalog);
-    assert!(!h.can_forward(), "navegar descarta o que estava à frente");
-    assert_eq!(h.back(), Some(Spot::Folder("Animes".to_owned())));
-    assert_eq!(h.forward(), Some(Spot::Catalog));
 }
 
 #[test]
@@ -991,68 +780,6 @@ fn webtoon_pages_land_in_the_cache_instead_of_the_current_slot() {
         |n, i| tex(&ctx, n, i),
     ));
     assert!(!reader.cache.contains_key(&5));
-}
-
-/// Servidor mínimo que honra `Range`, para exercitar o leitor remoto sem acervo. Devolve a base
-/// e quantos bytes entregou, que é o que prova que o arquivo inteiro não desceu.
-fn serve_ranges(
-    body: Vec<u8>,
-    throttle: usize,
-) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>) {
-    use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let served = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let mut left = throttle;
-    let counter = served.clone();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut s) = stream else { return };
-            let mut req = Vec::new();
-            let mut buf = [0u8; 1024];
-            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
-                let n = s.read(&mut buf).unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                req.extend_from_slice(&buf[..n]);
-            }
-            if left > 0 {
-                left -= 1;
-                let head = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                let _ = s.write_all(head.as_bytes());
-                continue;
-            }
-            let text = String::from_utf8_lossy(&req).to_lowercase();
-            let range = text
-                .lines()
-                .find_map(|l| l.strip_prefix("range:"))
-                .map(|v| v.trim().to_owned());
-            let total = body.len() as u64;
-            let (start, end) = match range.as_deref().and_then(|r| r.strip_prefix("bytes=")) {
-                Some(spec) => {
-                    let (a, b) = spec.split_once('-').unwrap_or((spec, ""));
-                    let start: u64 = a.parse().unwrap_or(0);
-                    let end = if b.is_empty() {
-                        total - 1
-                    } else {
-                        b.parse().unwrap_or(total - 1)
-                    };
-                    (start.min(total - 1), end.min(total - 1))
-                }
-                None => (0, total - 1),
-            };
-            let slice = &body[start as usize..=end as usize];
-            counter.lock().unwrap().push((start, end));
-            let head = format!(
-                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{total}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
-                slice.len()
-            );
-            let _ = s.write_all(head.as_bytes());
-            let _ = s.write_all(slice);
-        }
-    });
-    (format!("http://{addr}"), served)
 }
 
 #[test]
@@ -1968,19 +1695,6 @@ fn cache_keeps_only_five_pages_near_the_current_one() {
 }
 
 #[test]
-fn favorites_roundtrip_and_corrupt_file_is_empty() {
-    let dir = std::env::temp_dir().join(format!("anigui-fav-test-{}", rand::random::<u64>()));
-    let file = dir.join("favorites.json");
-    let list = vec!["Animes/A".to_owned(), "Animes/B".to_owned()];
-    save_favorites_to(&file, &list).unwrap();
-    assert_eq!(load_favorites_from(&file), list);
-
-    std::fs::write(&file, "{json quebrado").unwrap();
-    assert!(load_favorites_from(&file).is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn download_speed_ignores_resume_offset_and_measures_real_rate() {
     let mut job = new_job(
         "a.mkv".into(),
@@ -2015,27 +1729,6 @@ fn cover_cache_evicts_lru_above_budget() {
     assert_eq!(cache.get(1), Some(&"a"));
     assert_eq!(cache.get(2), None);
     assert_eq!(cache.get(3), Some(&"c"));
-}
-
-/// `App` sem janela e sem rede: no modo demo, que pula o disco, com as preferências no padrão.
-fn app_de_teste() -> App {
-    App::base(None, View::Grid, true, settings::Settings::default())
-}
-
-/// Entrada de catálogo com o mínimo que a busca local olha.
-fn entrada_do_catalogo(nome: &str) -> catalog::Entry {
-    catalog::Entry {
-        id: 1,
-        name: nome.to_owned(),
-        path: format!("Animes/{nome}"),
-        title: nome.to_owned(),
-        year: None,
-        score: None,
-        episodes: None,
-        image: String::new(),
-        mal_id: None,
-        source: String::new(),
-    }
 }
 
 #[test]
@@ -2198,23 +1891,6 @@ fn mensagem_de_outra_abertura_nao_mexe_no_leitor() {
     );
 }
 
-/// Playlist com itens que não abrem em player nenhum: a fila anda sem tocar nada de verdade.
-fn playlist_de_teste(id: u64, nomes: &[&str]) -> playlist::Playlist {
-    playlist::Playlist {
-        id,
-        name: format!("Lista {id}"),
-        items: nomes
-            .iter()
-            .map(|nome| playlist::Item {
-                path: format!("Animes/Serie/{nome}"),
-                name: (*nome).to_owned(),
-                size: 1,
-            })
-            .collect(),
-        cover: None,
-    }
-}
-
 #[test]
 fn a_fila_da_playlist_anda_e_para_nas_pontas() {
     let ctx = egui::Context::default();
@@ -2312,17 +1988,6 @@ fn sair_do_conteiner_fica_na_pasta_dele() {
     assert!(app.reader.container.is_none());
     assert_eq!(app.explorer.path, "Mangás/Serie");
     assert_eq!(app.explorer.scroll, 0.0);
-}
-
-#[test]
-fn favorito_liga_e_desliga_pelo_caminho() {
-    let mut app = app_de_teste();
-    app.favorites.clear();
-    app.toggle_favorite("Animes/A");
-    app.toggle_favorite("Animes/B");
-    assert!(app.is_favorite("Animes/A"));
-    app.toggle_favorite("Animes/A");
-    assert_eq!(app.favorites, ["Animes/B"]);
 }
 
 /// Responde cada requisição com o corpo cujo trecho aparece na primeira linha dela.

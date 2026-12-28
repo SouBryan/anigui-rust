@@ -3,28 +3,30 @@
 
 use crate::downloads::{
     DownloadsState, acquire, apply_job_progress, enqueue_download, enqueue_plan_files,
-    find_job_mut, finish_job, load_favorites, release, save_favorites,
+    find_job_mut, finish_job, release,
 };
-use crate::history::{History, Spot};
-use crate::media::{
+use crate::library::demo::demo_listing;
+use crate::library::explorer::{CtxTarget, ExplorerState, View};
+use crate::library::favorites::load_favorites;
+use crate::library::files::{
     Layout, chapter_note, ext_of, is_audio, is_downloadable, is_media, join_path, local_rel,
     natural_cmp, reader_cache_dir, reader_cache_file,
 };
+use crate::library::history::{History, Spot};
 use crate::platform::image_picker::pick_image;
 use crate::platform::{browser, json_cache, paths};
 use crate::reader::ReaderState;
-use crate::ui::format::format_size;
 use crate::ui::gallery::paint_twice_background;
 use crate::ui::images::{decode_avatar, texture_from};
 use crate::ui::kit::{
-    ButtonSpec, centered, confirm_card, draw_badge, draw_panel, notice_button, primary_button,
-    secondary_button, text, text_width_p, truncate, truncate_w,
+    ButtonSpec, centered, confirm_card, draw_panel, notice_button, secondary_button, text,
+    text_width_p, truncate, truncate_w,
 };
+use crate::ui::theme;
 use crate::ui::theme::{
-    BACKGROUND, BORDER_HALF, DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, RADIUS_CARD, RADIUS_TABLE,
-    SECONDARY_HALF, TRANSFER_PANEL_WIDTH, WHITE, font, install,
+    BACKGROUND, DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, RADIUS_CARD, RADIUS_TABLE, SECONDARY_HALF,
+    TRANSFER_PANEL_WIDTH, WHITE, font, install,
 };
-use crate::ui::{icons, theme};
 mod anitsu;
 mod auth;
 mod catalog;
@@ -33,12 +35,9 @@ mod chapter;
 mod config;
 mod connect_ui;
 mod downloads;
-mod explorer;
 mod external;
-mod header;
-mod history;
+mod library;
 mod manga;
-mod media;
 mod modals;
 mod platform;
 mod player;
@@ -50,7 +49,8 @@ mod progress;
 mod reader;
 mod reader_ui;
 mod settings;
-mod sidebar;
+#[cfg(test)]
+mod test_support;
 mod transfer;
 mod ui;
 mod vault;
@@ -61,20 +61,13 @@ use std::sync::{Arc, Mutex};
 use crate::ui::icons::Icon;
 use auth::SessionState;
 use catalog::CatalogState;
-use eframe::egui::{self, CornerRadius, Pos2, Rect, Sense, Stroke, pos2, vec2};
-use explorer::ExplorerState;
+use eframe::egui::{self, CornerRadius, Pos2, Rect, Sense, pos2, vec2};
 use player::PlayerState;
 use playlist::PlaylistsState;
 use serde_json::Value;
 use settings::SettingsState;
 
-use anitsu::{DirectoryListing, FileInfo, ParallelSpec, SearchResponse};
-
-#[derive(Clone, Copy, PartialEq)]
-enum View {
-    Grid,
-    List,
-}
+use anitsu::{DirectoryListing, ParallelSpec, SearchResponse};
 
 enum Phase {
     Loading,
@@ -120,20 +113,6 @@ enum Msg {
         dirs_only: bool,
         dirs: Vec<String>,
         files: Vec<(String, String, i64)>,
-    },
-}
-
-/// Alvo do menu de botão direito.
-#[derive(Clone)]
-enum CtxTarget {
-    File {
-        remote: String,
-        name: String,
-        size: i64,
-    },
-    Folder {
-        path: String,
-        name: String,
     },
 }
 
@@ -1311,21 +1290,6 @@ impl App {
         true
     }
 
-    fn toggle_favorite(&mut self, path: &str) {
-        if let Some(pos) = self.favorites.iter().position(|f| f == path) {
-            self.favorites.remove(pos);
-        } else {
-            self.favorites.push(path.to_owned());
-        }
-        if !self.demo {
-            let _ = save_favorites(&self.favorites);
-        }
-    }
-
-    fn is_favorite(&self, path: &str) -> bool {
-        self.favorites.iter().any(|f| f == path)
-    }
-
     /// Busca no Anitsu: é a única fonte que sabe o que existe de verdade no acervo. O catálogo
     /// local (nomes do Jikan) só entra quando o servidor não responde ou não acha nada.
     fn run_search(&mut self, ctx: &egui::Context) {
@@ -1846,104 +1810,6 @@ impl App {
             self.settings.current.acervo_notice_last = json_cache::now();
             let _ = settings::save(&self.settings.current);
         }
-    }
-
-    fn explorer_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        let inner = rect.shrink(16.0);
-        if inner.width() <= 40.0 || inner.height() <= 40.0 {
-            return;
-        }
-
-        match &self.phase {
-            Phase::Loading => {
-                self.explorer.content_h = 0.0;
-                centered(p, inner.center().x, inner.center().y - 10.0, "Carregando…");
-                return;
-            }
-            Phase::Error(e) => {
-                self.explorer.content_h = 0.0;
-                let msg = format!("Falhou: {e}");
-                centered(p, inner.center().x, inner.center().y - 30.0, &msg);
-                let btn = Rect::from_center_size(
-                    pos2(inner.center().x, inner.center().y + 18.0),
-                    vec2(160.0, 36.0),
-                );
-                if secondary_button(
-                    ui,
-                    p,
-                    ButtonSpec {
-                        rect: btn,
-                        id: ui.scope_id().with("inline-retry"),
-                        enabled: true,
-                        tooltip: "Recarregar pasta",
-                    },
-                    "Tentar de novo",
-                )
-                .clicked()
-                {
-                    self.refresh(ui.ctx());
-                }
-                return;
-            }
-            _ => {}
-        }
-
-        if self.playlists.active.is_some() {
-            self.playlist_view(ui, p, inner);
-            self.pl_cover_picker_ui(ui, p);
-            self.explorer_scrollbar(ui, p, inner);
-            return;
-        }
-        if self.catalog.search_page {
-            self.search_results(ui, p, inner);
-            self.explorer_scrollbar(ui, p, inner);
-            return;
-        }
-        if self.catalog.catalog_mode {
-            self.catalog_content(ui, p, inner);
-            self.explorer_scrollbar(ui, p, inner);
-            return;
-        }
-        if self.catalog.mangas_mode {
-            self.mangas_content(ui, p, inner);
-            self.explorer_scrollbar(ui, p, inner);
-            return;
-        }
-        if self.reader.container.is_some() {
-            self.container_view(ui, p, inner);
-            self.explorer_scrollbar(ui, p, inner);
-            return;
-        }
-
-        if let Some(listing) = self.explorer.listing.take() {
-            if listing.files.is_empty() {
-                self.explorer.content_h = 0.0;
-                icons::draw(
-                    p,
-                    Rect::from_center_size(
-                        pos2(inner.center().x, inner.center().y - 24.0),
-                        vec2(32.0, 32.0),
-                    ),
-                    Icon::Folder,
-                    MUTED(),
-                    2.0,
-                );
-                centered(
-                    p,
-                    inner.center().x,
-                    inner.center().y + 4.0,
-                    "Esta pasta está vazia",
-                );
-            } else {
-                let action = match self.explorer.view {
-                    View::Grid => self.grid(ui, p, inner, &listing.files),
-                    View::List => self.table(ui, p, inner, &listing.files),
-                };
-                self.apply_explorer(ui.ctx(), action);
-            }
-            self.explorer.listing = Some(listing);
-        }
-        self.explorer_scrollbar(ui, p, inner);
     }
 
     fn catalog_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
@@ -2796,265 +2662,6 @@ impl App {
 
     /// Grade de capas do catálogo. `unit` é o rótulo da contagem: `eps` no anime, `vols` no mangá.
 
-    /// Barra de baixo do explorador: a contagem do que está aberto e as ações em lote.
-    fn explorer_footer(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        p.rect_filled(
-            rect,
-            CornerRadius {
-                nw: 0,
-                ne: 0,
-                sw: RADIUS_CARD,
-                se: RADIUS_CARD,
-            },
-            SECONDARY_HALF(),
-        );
-        p.hline(
-            rect.left()..=rect.right(),
-            rect.top(),
-            Stroke::new(1.0, BORDER_HALF()),
-        );
-
-        if let Some(id) = self.playlists.active {
-            if let Some(pl) = self.playlists.store.get(id) {
-                let cy = rect.center().y;
-                let mut x = rect.left() + 14.0;
-                x += draw_badge(
-                    p,
-                    pos2(x, cy - 15.0),
-                    &pl.items.len().to_string(),
-                    "episódios",
-                    Icon::Play,
-                ) + 10.0;
-                let bytes: i64 = pl.items.iter().map(|i| i.size).sum();
-                if bytes > 0 {
-                    text(
-                        p,
-                        pos2(x, cy - 8.0),
-                        &format_size(bytes),
-                        font(12.0, 500),
-                        MUTED(),
-                    );
-                }
-                return;
-            }
-        }
-
-        if let Some(container) = &self.reader.container {
-            let cy = rect.center().y;
-            let count = container.chapters.len().to_string();
-            draw_badge(
-                p,
-                pos2(rect.left() + 14.0, cy - 15.0),
-                &count,
-                "capítulos",
-                Icon::File,
-            );
-            return;
-        }
-
-        let stacked = rect.height() > 44.0;
-        let mut x = self.footer_counts(p, rect, rect.top() + 22.0);
-        if stacked {
-            x = rect.left() + 14.0;
-        }
-        let cy = rect.bottom() - 22.0;
-
-        // Selo de incompleto: o catálogo de mangá diz quantos volumes a série tem; a pasta aberta mostra
-        // menos capítulos que isso.
-        if let Some((have, want)) = self.manga_volume_gap() {
-            x += draw_badge(
-                p,
-                pos2(x, cy - 15.0),
-                &format!("{have}/{want}"),
-                "volumes",
-                Icon::Info,
-            ) + 12.0;
-        }
-
-        self.footer_folder_buttons(ui, p, x, cy);
-        self.footer_selection(ui, p, rect, cy, stacked);
-    }
-
-    /// Contagem da pasta aberta: pastas, arquivos e o tamanho somado. Devolve o x livre à direita.
-    fn footer_counts(&self, p: &egui::Painter, rect: Rect, cy: f32) -> f32 {
-        let (folders, files, bytes) = self.explorer.counts();
-        let mut x = rect.left() + 14.0;
-
-        x += draw_badge(
-            p,
-            pos2(x, cy - 15.0),
-            &folders.to_string(),
-            "pastas",
-            Icon::Folder,
-        ) + 8.0;
-        x += draw_badge(
-            p,
-            pos2(x, cy - 15.0),
-            &files.to_string(),
-            "arquivos",
-            Icon::File,
-        ) + 12.0;
-        if bytes > 0 {
-            let bw = text_width_p(p, &format_size(bytes), font(12.0, 500));
-            text(
-                p,
-                pos2(x, cy - 8.0),
-                &format_size(bytes),
-                font(12.0, 500),
-                MUTED(),
-            );
-            x += bw + 12.0;
-        }
-        x
-    }
-
-    /// Os dois botões da pasta aberta: mandar a pasta inteira para a playlist ou streamar em sequência.
-    fn footer_folder_buttons(&mut self, ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32) {
-        // Pasta inteira para a playlist ou streaming direto em sequência.
-        let folder_items = self.explorer.folder_items();
-        let folder_btn = Rect::from_min_size(pos2(x, cy - 16.0), vec2(150.0, 32.0));
-        if secondary_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: folder_btn,
-                id: ui.scope_id().with("pl-add-folder"),
-                enabled: !folder_items.is_empty(),
-                tooltip: "Adicionar todos os vídeos desta pasta à playlist",
-            },
-            "Adicionar pasta",
-        )
-        .clicked()
-        {
-            self.playlists.picker_anchor = Some(folder_btn);
-            self.add_to_playlist(folder_items.clone());
-        }
-        if self.explorer.selected.is_empty() && !folder_items.is_empty() {
-            let stream_btn =
-                Rect::from_min_size(pos2(folder_btn.right() + 8.0, cy - 16.0), vec2(138.0, 32.0));
-            if secondary_button(
-                ui,
-                p,
-                ButtonSpec {
-                    rect: stream_btn,
-                    id: ui.scope_id().with("folder-stream"),
-                    enabled: true,
-                    tooltip: "Reproduzir todos os episódios desta pasta em sequência",
-                },
-                "Streamar pasta",
-            )
-            .clicked()
-            {
-                self.queue = folder_items;
-                self.queue_pos = 0;
-                self.play_queue_current(ui.ctx());
-            }
-        }
-    }
-
-    /// Ações dos itens marcados, à direita: baixar em lote, adicionar à playlist e limpar a seleção.
-    fn footer_selection(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        rect: Rect,
-        cy: f32,
-        stacked: bool,
-    ) {
-        // Ações de seleção à direita (download em lote ainda não existe no núcleo: botão desabilitado).
-        let sel_count = self.explorer.selected.len();
-        let mut rx = rect.right() - 14.0;
-        let dl_w = 160.0;
-        rx -= dl_w;
-        let dl_rect = Rect::from_min_size(pos2(rx, cy - 18.0), vec2(dl_w, 36.0));
-        let dl_tip = if sel_count > 0 {
-            "Baixar os marcados: entram na fila de downloads"
-        } else {
-            "Marque itens no checkbox para baixar em lote"
-        };
-        if primary_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: dl_rect,
-                id: ui.scope_id().with("bulk-dl"),
-                enabled: sel_count > 0,
-                tooltip: dl_tip,
-            },
-            "Baixar selecionados",
-        )
-        .clicked()
-        {
-            let items = self.explorer.selected_items();
-            for item in items {
-                self.start_download(ui.ctx(), item.path, item.name, item.size);
-            }
-        }
-
-        if sel_count > 0 {
-            let items = self.explorer.selected_items();
-
-            rx -= 8.0;
-            let add_w = 168.0;
-            rx -= add_w;
-            let add_rect = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(add_w, 32.0));
-            if secondary_button(
-                ui,
-                p,
-                ButtonSpec {
-                    rect: add_rect,
-                    id: ui.scope_id().with("pl-add-selected"),
-                    enabled: true,
-                    tooltip: "Adicionar os marcados à playlist",
-                },
-                "Adicionar à playlist",
-            )
-            .clicked()
-            {
-                self.playlists.picker_anchor = Some(add_rect);
-                self.add_to_playlist(items);
-            }
-
-            rx -= 8.0;
-            let clr_w = 72.0;
-            rx -= clr_w;
-            let clr_rect = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(clr_w, 32.0));
-            if secondary_button(
-                ui,
-                p,
-                ButtonSpec {
-                    rect: clr_rect,
-                    id: ui.scope_id().with("bulk-clear"),
-                    enabled: true,
-                    tooltip: "Limpar seleção",
-                },
-                "Limpar",
-            )
-            .clicked()
-            {
-                self.explorer.selected.clear();
-            }
-            let sel_label = if sel_count == 1 {
-                "1 selecionado".to_owned()
-            } else {
-                format!("{sel_count} selecionados")
-            };
-            let sw = text_width_p(p, &sel_label, font(12.0, 500));
-            let label_right = if stacked {
-                rect.right() - 14.0
-            } else {
-                rx - 12.0
-            };
-            text(
-                p,
-                pos2(label_right - sw, rect.top() + 14.0),
-                &sel_label,
-                font(12.0, 500),
-                FOREGROUND(),
-            );
-        }
-    }
-
     /// Volume salvo do tipo atual: vídeo e áudio têm valores próprios, ambos começam em 70%.
     fn saved_player_volume(&self) -> u32 {
         if self.player.audio {
@@ -3342,29 +2949,6 @@ fn session_client(session: Value) -> Result<(Value, anitsu::Client), Failure> {
     let client = anitsu::Client::new(anitsu::default_base(), &cookie)
         .map_err(|e| Failure::Other(e.to_string()))?;
     Ok((session, client))
-}
-
-fn demo_listing() -> DirectoryListing {
-    let entry = |name: &str, date: &str| FileInfo {
-        name: name.to_owned(),
-        is_directory: true,
-        size: 0,
-        modified: date.to_owned(),
-        extension: None,
-    };
-    DirectoryListing {
-        path: String::new(),
-        parent: None,
-        files: vec![
-            entry("[#Temp]", "2026-09-15T20:35:28"),
-            entry("AniGUI (Downloader Oficial)", "2026-10-13T20:09:42"),
-            entry("Animes", "2026-11-16T10:00:00"),
-            entry("Desenhos", "2026-05-25T10:00:00"),
-            entry("Doramas", "2026-04-28T10:00:00"),
-            entry("Mangás", "2026-10-12T10:00:00"),
-            entry("OSTs", "2026-07-21T10:00:00"),
-        ],
-    }
 }
 
 fn remote_url(path: &str) -> String {
@@ -4365,45 +3949,6 @@ fn window_icon() -> Option<Arc<egui::IconData>> {
         width,
         height,
     }))
-}
-
-fn columns_for_width(width: f32) -> usize {
-    if width >= 1024.0 {
-        3
-    } else if width >= 640.0 {
-        2
-    } else {
-        1
-    }
-}
-
-/// Larguras mínimas de [nome, tamanho, modificado] ao arrastar a divisória.
-const COL_MIN: [f32; 3] = [100.0, 64.0, 90.0];
-
-/// Larguras efetivas da lista: o padrão proporcional de sempre, ou as arrastadas — nestas o
-/// nome absorve o resize da janela para tamanho/modificado ficarem onde o usuário deixou.
-/// shortcut: janela menor que a soma dos mínimos deixa estourar (o recorte corta, como hoje).
-fn fit_table_cols(stored: Option<[f32; 3]>, inner_w: f32, check_w: f32, action_w: f32) -> [f32; 3] {
-    let avail = (inner_w - check_w - action_w).max(0.0);
-    let mut cols = stored.unwrap_or_else(|| {
-        let size_w = (inner_w * 0.18).clamp(90.0, 187.0);
-        let date_w = (inner_w * 0.22).clamp(110.0, 237.0);
-        [(avail - size_w - date_w).max(120.0), size_w, date_w]
-    });
-    cols[0] = (avail - cols[1] - cols[2]).max(COL_MIN[0]);
-    cols
-}
-
-/// Arrasta a divisória entre a coluna `idx` e a próxima, sem deixar nenhuma abaixo do mínimo.
-fn drag_col(cols: [f32; 3], idx: usize, dx: f32) -> [f32; 3] {
-    let applied = dx.clamp(
-        -(cols[idx] - COL_MIN[idx]),
-        cols[idx + 1] - COL_MIN[idx + 1],
-    );
-    let mut out = cols;
-    out[idx] += applied;
-    out[idx + 1] -= applied;
-    out
 }
 
 fn arg_value(args: &[String], key: &str) -> Option<String> {

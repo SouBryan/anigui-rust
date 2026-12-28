@@ -69,12 +69,12 @@ fn kinds_cover_the_acervo_formats() {
         assert_eq!(kind_of(name), Kind::Unsupported, "{name}");
         assert!(!is_chapter(name), "{name}");
         assert!(
-            crate::media::chapter_note(name).is_some(),
+            crate::library::files::chapter_note(name).is_some(),
             "{name} deveria ter mensagem própria"
         );
     }
     assert_eq!(kind_of("episodio.mkv"), Kind::Unsupported);
-    assert_eq!(crate::media::chapter_note("episodio.mkv"), None);
+    assert_eq!(crate::library::files::chapter_note("episodio.mkv"), None);
     // Contêiner guarda capítulos; imagem solta e texto não.
     assert!(is_inner_chapter("Cap. 101.zip"));
     assert!(is_inner_chapter("volume.CBR"));

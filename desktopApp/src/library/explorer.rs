@@ -3,13 +3,14 @@
 //! navegação entre telas continua em `main.rs`.
 
 use crate::anitsu::{DirectoryListing, FileInfo};
-use crate::media::{is_media, join_path, natural_cmp};
+use crate::library::files::{is_media, join_path, natural_cmp};
+use crate::library::measures::{columns_for_width, drag_col, fit_table_cols};
 use crate::ui::format::{format_date, format_size};
 use crate::ui::gallery::{paint_twice_background, twice_glow};
 use crate::ui::icons::Icon;
 use crate::ui::kit::{
-    ButtonSpec, CheckSpec, draw_checkbox, draw_focus_ring, draw_panel, gradient_rect, icon_button,
-    paint_checkbox, text, truncate,
+    ButtonSpec, CheckSpec, centered, draw_checkbox, draw_focus_ring, draw_panel, gradient_rect,
+    icon_button, paint_checkbox, secondary_button, text, truncate,
 };
 use crate::ui::theme::{
     BORDER, BORDER_HALF, BORDER_THIRD, FOREGROUND, MUTED, PRIMARY, PRIMARY_70, PRIMARY_THIRTY,
@@ -17,16 +18,14 @@ use crate::ui::theme::{
     SURFACE, SURFACE_ELEVATED, WHITE, font, is_twice_dark,
 };
 use crate::ui::{icons, theme};
-use crate::{
-    App, CtxTarget, PLAY_CLICK_DELAY, View, columns_for_width, drag_col, fit_table_cols, playlist,
-};
+use crate::{App, PLAY_CLICK_DELAY, Phase, playlist};
 use eframe::egui;
 use eframe::egui::{
     Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
 };
 use std::collections::BTreeSet;
 
-use crate::history::{History, Spot};
+use crate::library::history::{History, Spot};
 
 /// Estado do explorador: a pasta aberta, o que ela tem, o histórico de navegação, o que está
 /// selecionado e o quanto a lista rolou. Catálogo, mangá e playlist desenham na mesma área,
@@ -1499,6 +1498,126 @@ impl App {
                 }
             }
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum View {
+    Grid,
+    List,
+}
+
+/// Alvo do menu de botão direito.
+#[derive(Clone)]
+pub(crate) enum CtxTarget {
+    File {
+        remote: String,
+        name: String,
+        size: i64,
+    },
+    Folder {
+        path: String,
+        name: String,
+    },
+}
+
+impl App {
+    fn explorer_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
+        let inner = rect.shrink(16.0);
+        if inner.width() <= 40.0 || inner.height() <= 40.0 {
+            return;
+        }
+
+        match &self.phase {
+            Phase::Loading => {
+                self.explorer.content_h = 0.0;
+                centered(p, inner.center().x, inner.center().y - 10.0, "Carregando…");
+                return;
+            }
+            Phase::Error(e) => {
+                self.explorer.content_h = 0.0;
+                let msg = format!("Falhou: {e}");
+                centered(p, inner.center().x, inner.center().y - 30.0, &msg);
+                let btn = Rect::from_center_size(
+                    pos2(inner.center().x, inner.center().y + 18.0),
+                    vec2(160.0, 36.0),
+                );
+                if secondary_button(
+                    ui,
+                    p,
+                    ButtonSpec {
+                        rect: btn,
+                        id: ui.scope_id().with("inline-retry"),
+                        enabled: true,
+                        tooltip: "Recarregar pasta",
+                    },
+                    "Tentar de novo",
+                )
+                .clicked()
+                {
+                    self.refresh(ui.ctx());
+                }
+                return;
+            }
+            _ => {}
+        }
+
+        if self.playlists.active.is_some() {
+            self.playlist_view(ui, p, inner);
+            self.pl_cover_picker_ui(ui, p);
+            self.explorer_scrollbar(ui, p, inner);
+            return;
+        }
+        if self.catalog.search_page {
+            self.search_results(ui, p, inner);
+            self.explorer_scrollbar(ui, p, inner);
+            return;
+        }
+        if self.catalog.catalog_mode {
+            self.catalog_content(ui, p, inner);
+            self.explorer_scrollbar(ui, p, inner);
+            return;
+        }
+        if self.catalog.mangas_mode {
+            self.mangas_content(ui, p, inner);
+            self.explorer_scrollbar(ui, p, inner);
+            return;
+        }
+        if self.reader.container.is_some() {
+            self.container_view(ui, p, inner);
+            self.explorer_scrollbar(ui, p, inner);
+            return;
+        }
+
+        if let Some(listing) = self.explorer.listing.take() {
+            if listing.files.is_empty() {
+                self.explorer.content_h = 0.0;
+                icons::draw(
+                    p,
+                    Rect::from_center_size(
+                        pos2(inner.center().x, inner.center().y - 24.0),
+                        vec2(32.0, 32.0),
+                    ),
+                    Icon::Folder,
+                    MUTED(),
+                    2.0,
+                );
+                centered(
+                    p,
+                    inner.center().x,
+                    inner.center().y + 4.0,
+                    "Esta pasta está vazia",
+                );
+            } else {
+                let action = match self.explorer.view {
+                    View::Grid => self.grid(ui, p, inner, &listing.files),
+                    View::List => self.table(ui, p, inner, &listing.files),
+                };
+                self.apply_explorer(ui.ctx(), action);
+            }
+            self.explorer.listing = Some(listing);
+        }
+        self.explorer_scrollbar(ui, p, inner);
     }
 }
 

@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::media::{ext_of, natural_cmp};
+use crate::library::files::{ext_of, natural_cmp};
 
 /// Como abrir um arquivo de capítulo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,7 +96,7 @@ pub fn pages(path: &Path) -> Result<Vec<String>, String> {
         Kind::Rar => rar_pages(path)?,
         Kind::Image => vec![name],
         Kind::Unsupported => {
-            return Err(crate::media::chapter_note(&name)
+            return Err(crate::library::files::chapter_note(&name)
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("formato não suportado: {name}")));
         }

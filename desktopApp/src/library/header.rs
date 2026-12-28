@@ -1,6 +1,7 @@
 //! Cabeçalho do explorador: navegação (voltar, avançar, subir, recarregar), busca com
 //! sugestões, abas de catálogo/mangás e o chip do perfil com o menu.
 
+use crate::library::explorer::View;
 use crate::ui::gallery::twice_glow;
 use crate::ui::icons::Icon;
 use crate::ui::kit::{
@@ -13,7 +14,7 @@ use crate::ui::theme::{
     SURFACE_ELEVATED, WHITE, font, is_twice_dark,
 };
 use crate::ui::{icons, theme};
-use crate::{App, Modal, View, display_name, split_hits};
+use crate::{App, Modal, display_name, split_hits};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 impl App {
@@ -34,7 +35,7 @@ impl App {
         if !theme::is_twice() || self.twice_logo.is_some() {
             return;
         }
-        if let Ok(img) = image::load_from_memory(include_bytes!("../assets/twice.png")) {
+        if let Ok(img) = image::load_from_memory(include_bytes!("../../assets/twice.png")) {
             let rgba = img.to_rgba8();
             let size = [rgba.width() as usize, rgba.height() as usize];
             let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
