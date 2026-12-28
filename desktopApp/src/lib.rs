@@ -20,6 +20,7 @@ use crate::platform::{browser, json_cache};
 use crate::reader::ReaderState;
 use crate::session::client::{load_saved, refresh_shared, session_client};
 use crate::session::{auth, vault};
+use crate::settings::state::{Modal, SettingsState};
 use crate::ui::gallery::paint_twice_background;
 use crate::ui::images::texture_from;
 use crate::ui::kit::{
@@ -37,7 +38,6 @@ mod config;
 mod downloads;
 mod external;
 mod library;
-mod modals;
 mod platform;
 mod player;
 mod player_ui;
@@ -60,7 +60,6 @@ use crate::catalog::state::CatalogState;
 use crate::player::PlayerState;
 use crate::playlist::state::PlaylistsState;
 use crate::session::state::SessionState;
-use crate::settings::SettingsState;
 use crate::ui::icons::Icon;
 use eframe::egui::{self, CornerRadius, Pos2, Rect, Sense, pos2, vec2};
 use serde_json::Value;
@@ -71,12 +70,6 @@ enum Phase {
     LoggingIn,
     Ready,
     Error(String),
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Modal {
-    Settings,
-    About,
 }
 
 /// O que um login bem-sucedido traz de volta: a sessão, a listagem da raiz, o caminho em que ela
