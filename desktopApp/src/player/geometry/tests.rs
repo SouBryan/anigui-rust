@@ -1,12 +1,51 @@
 use super::*;
+use crate::test_support::{janela, perto};
 
-fn janela(largura: f32, altura: f32) -> Rect {
-    Rect::from_min_size(pos2(0.0, 0.0), vec2(largura, altura))
+#[test]
+fn barra_do_player_segue_as_medidas_do_player_de_referencia() {
+    // Player de 1889x816: barra de 116 px, margem de 20 px, tempos de 100 px e trilho entre eles.
+    let g = player_bar_geom(Rect::from_min_size(pos2(0.0, 0.0), vec2(1889.0, 816.0)));
+    assert_eq!(g.bar.top(), 700.0);
+    assert_eq!(g.row.top(), 720.0);
+    assert_eq!(g.row.left(), 20.0);
+    assert_eq!(g.row.width(), 1849.0);
+    assert_eq!(g.time_l.left(), 20.0);
+    assert_eq!(g.time_l.width(), 100.0);
+    assert!((g.track.left() - 130.0).abs() < 0.01);
+    assert!((g.track.width() - 1629.0).abs() < 0.01);
+    assert!((g.track.center().y - 780.5).abs() < 0.01);
+    assert!((g.time_r.right() - 1869.0).abs() < 0.01);
+    assert!((g.time_r.left() - 1769.0).abs() < 0.01);
 }
 
-/// Medida calculada em f32 nunca fecha igual no último bit; para geometria, um centésimo basta.
-fn perto(a: f32, b: f32) -> bool {
-    (a - b).abs() < 0.01
+#[test]
+fn barra_do_player_cabe_em_janela_pequena() {
+    let g = player_bar_geom(Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 236.0)));
+    assert!(g.track.width() > 0.0);
+    assert!(g.track.left() >= g.time_l.right());
+    assert!(g.track.right() <= g.time_r.left());
+    assert!(g.track.top() >= g.bar.top() && g.track.bottom() <= g.bar.bottom());
+}
+
+#[test]
+fn painel_do_volume_fica_inteiro_acima_do_icone() {
+    let icon = Rect::from_min_size(pos2(100.0, 500.0), vec2(44.0, 44.0));
+    let panel = volume_panel_rect(icon);
+    assert_eq!(panel.width(), 44.0);
+    assert_eq!(panel.height(), 100.0);
+    assert_eq!(panel.bottom(), icon.top() - 8.0);
+    assert_eq!(panel.center().x, icon.center().x);
+    // O mouse sobre o painel (e não sobre o ícone) mantém o controle aberto.
+    assert!(panel.contains(pos2(icon.center().x, panel.center().y)));
+}
+
+#[test]
+fn posicao_das_legendas_acompanha_a_altura_do_video() {
+    // 618,8 px de vídeo (o player na janela) pede ~85%; 1080 px pede ~93,5%.
+    assert!((84.0..=86.0).contains(&sub_pos_for(618.8)));
+    assert!((93.0..=94.5).contains(&sub_pos_for(1080.0)));
+    // Vídeo muito baixo não empurra a legenda para fora do topo.
+    assert_eq!(sub_pos_for(100.0), 50.0);
 }
 
 #[test]
@@ -70,28 +109,6 @@ fn formato_estranho_vira_16_por_9_e_area_vazia_nao_zera_o_card() {
 
     let vazio = fit_aspect(janela(0.0, 0.0), ASPECT_16_9);
     assert!(vazio.width() >= 1.0 && vazio.height() >= 1.0);
-}
-#[test]
-fn o_menu_do_player_cai_acima_da_engrenagem_e_dentro_do_video() {
-    let video = janela(1889.0, 816.0);
-    let anchor = player_gear_rect(player_bar_geom(video));
-    let painel = menu_panel(anchor, video, 5);
-
-    assert_eq!(painel.width(), MENU_W);
-    assert_eq!(painel.height(), 5.0 * MENU_ROW_H);
-    assert_eq!(painel.bottom(), anchor.top(), "nasce acima da engrenagem");
-    assert_eq!(painel.right(), anchor.right(), "alinhado com ela");
-    assert!(video.contains_rect(painel));
-}
-
-#[test]
-fn menu_colado_no_topo_do_video_encosta_no_respiro_de_oito() {
-    let video = janela(800.0, 400.0);
-    let anchor = Rect::from_min_size(pos2(700.0, 4.0), vec2(44.0, 44.0));
-    let painel = menu_panel(anchor, video, 6);
-
-    assert_eq!(painel.top(), video.top() + 8.0, "não sai por cima");
-    assert!(video.contains_rect(painel));
 }
 
 #[test]

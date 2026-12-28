@@ -1,57 +1,6 @@
 //! Utilitários puros de mídia, ordenação natural, capítulos OP/ED e nomes seguros.
 
 use crate::platform::paths;
-use crate::player;
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum SkipKind {
-    Opening,
-    Ending,
-}
-
-/// Capítulo de abertura/encerramento que cobre `pos` e o instante para onde pular (o começo do
-/// próximo capítulo, ou o fim do arquivo quando é o último).
-pub fn skip_chapter_at(
-    chapters: &[player::Chapter],
-    duration: f64,
-    pos: f64,
-) -> Option<(SkipKind, f64)> {
-    if duration <= 0.0 {
-        return None;
-    }
-    chapters.iter().enumerate().find_map(|(i, ch)| {
-        let kind = skip_kind(&ch.title)?;
-        let end = chapters
-            .get(i + 1)
-            .map_or(duration, |next| next.start)
-            .min(duration);
-        // De 15 s a 7 min: fora disso é marcação de cena, não abertura/encerramento.
-        if !(15.0..=420.0).contains(&(end - ch.start)) || pos < ch.start || pos >= end {
-            return None;
-        }
-        Some((kind, end))
-    })
-}
-
-/// Título de capítulo que indica abertura ou encerramento; cada fonte escreve de um jeito, então
-/// vale a palavra (`OP 1`, `Opening`, `Abertura`, `ED`, `Ending`, `Encerramento`, `Créditos`...).
-pub fn skip_kind(title: &str) -> Option<SkipKind> {
-    for word in title
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(|w| w.trim_end_matches(|c: char| c.is_ascii_digit()))
-    {
-        match word {
-            "op" | "opening" | "intro" | "introducao" | "introdução" | "abertura"
-            | "オープニング" => return Some(SkipKind::Opening),
-            "ed" | "ending" | "outro" | "encerramento" | "creditos" | "créditos" | "credits"
-            | "エンディング" => return Some(SkipKind::Ending),
-            _ => {}
-        }
-    }
-    None
-}
 
 pub fn join_path(base: &str, name: &str) -> String {
     if base.is_empty() {

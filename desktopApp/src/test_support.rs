@@ -4,6 +4,7 @@ use crate::catalog::entry::Entry;
 use crate::library::explorer::View;
 use crate::playlist::model::Item;
 use crate::{App, catalog, playlist, settings};
+use eframe::egui::{Rect, pos2, vec2};
 /// `App` sem janela e sem rede: no modo demo, que pula o disco, com as preferências no padrão.
 pub(crate) fn app_de_teste() -> App {
     App::base(None, View::Grid, true, settings::Settings::default())
@@ -137,4 +138,13 @@ pub(crate) fn item_de_playlist(path: &str) -> Item {
         name: path.rsplit('/').next().unwrap().to_owned(),
         size: 1,
     }
+}
+
+pub(crate) fn janela(largura: f32, altura: f32) -> Rect {
+    Rect::from_min_size(pos2(0.0, 0.0), vec2(largura, altura))
+}
+
+/// Medida calculada em f32 nunca fecha igual no último bit; para geometria, um centésimo basta.
+pub(crate) fn perto(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
 }
