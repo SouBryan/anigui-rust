@@ -1,9 +1,11 @@
 //! Montagem comum aos testes: o `App` sem janela e os servidores locais.
 
 use crate::catalog::entry::Entry;
-use crate::library::explorer::View;
+use crate::cloud::types::FileInfo;
+use crate::library::explorer::state::View;
 use crate::playlist::model::Item;
 use crate::{App, catalog, playlist, settings};
+use eframe::egui::Pos2;
 use eframe::egui::{Rect, pos2, vec2};
 /// `App` sem janela e sem rede: no modo demo, que pula o disco, com as preferências no padrão.
 pub(crate) fn app_de_teste() -> App {
@@ -147,4 +149,28 @@ pub(crate) fn janela(largura: f32, altura: f32) -> Rect {
 /// Medida calculada em f32 nunca fecha igual no último bit; para geometria, um centésimo basta.
 pub(crate) fn perto(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.01
+}
+
+pub(crate) fn arquivo(nome: &str, size: i64) -> FileInfo {
+    FileInfo {
+        name: nome.to_owned(),
+        is_directory: false,
+        size,
+        modified: "2026-12-16T03:00:00Z".to_owned(),
+        extension: Some("mkv".to_owned()),
+    }
+}
+
+pub(crate) fn pasta(nome: &str) -> FileInfo {
+    FileInfo {
+        name: nome.to_owned(),
+        is_directory: true,
+        size: 0,
+        modified: "2026-11-04T03:00:00Z".to_owned(),
+        extension: None,
+    }
+}
+
+pub(crate) fn tela(w: f32, h: f32) -> Rect {
+    Rect::from_min_size(Pos2::ZERO, vec2(w, h))
 }

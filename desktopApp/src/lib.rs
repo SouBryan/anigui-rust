@@ -7,7 +7,7 @@ use crate::cli::arg_value;
 use crate::cli::diagnostics::{
     dl_cmd, find_cmd, live_check, live_data, ls_cmd, net_check, refresh_cmd,
 };
-use crate::library::explorer::View;
+use crate::library::explorer::state::View;
 mod app;
 mod catalog;
 mod cli;

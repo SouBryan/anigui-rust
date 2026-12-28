@@ -4,25 +4,17 @@
 use crate::app::App;
 use crate::catalog::links::mal_url;
 use crate::platform::browser;
-use crate::player::chapters::{SkipKind, skip_chapter_at};
 use crate::player::geometry::{
-    CTRL_BOX, PlayerBar, fit_aspect, player_area, player_bar_geom, player_gear_rect, sub_pos_for,
-    volume_panel_rect,
+    PlayerBar, fit_aspect, player_area, player_bar_geom, player_gear_rect, sub_pos_for,
 };
 use crate::player::menu::{MenuAction, MenuSpec};
 use crate::player::state;
-use crate::player::style::{
-    player_accent, player_buffer, player_icon, player_panel, player_panel_border, player_track,
-    vgradient,
-};
-use crate::player::volume::{BalloonSpec, VolumeSpec, volume_popup};
-use crate::ui::format::mmss;
-use crate::ui::icons::Icon;
-use crate::ui::kit::{ButtonSpec, text, text_width_p, truncate};
-use crate::ui::pills::{PillSpec, player_button, player_num, reader_pill};
-use crate::ui::theme::{DESTRUCTIVE, OVERLAY, RADIUS_CARD, SURFACE_ELEVATED, WHITE, font};
+use crate::player::style::vgradient;
+use crate::ui::kit::{text, text_width_p, truncate};
+use crate::ui::pills::{PillSpec, reader_pill};
+use crate::ui::theme::{DESTRUCTIVE, OVERLAY, RADIUS_CARD, WHITE, font};
 use eframe::egui;
-use eframe::egui::{Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};
 use std::sync::Arc;
 impl App {
     /// Formato do vídeo aberto, buscado uma vez antes de desenhar. Enquanto o mpv não informa
@@ -221,75 +213,6 @@ impl App {
         controls_visible
     }
 
-    /// Teclado do player: espaço, setas, Esc, F, M e o volume que sobe segurando a seta.
-    fn player_keys(
-        &mut self,
-        ui: &mut egui::Ui,
-        player: &state::SharedPlayer,
-        fullscreen: bool,
-        now: f64,
-    ) {
-        let (space, left, right, esc, f, m) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::Space),
-                i.key_pressed(egui::Key::ArrowLeft),
-                i.key_pressed(egui::Key::ArrowRight),
-                i.key_pressed(egui::Key::Escape),
-                i.key_pressed(egui::Key::F),
-                i.key_pressed(egui::Key::M),
-            )
-        });
-        if let Ok(pl) = player.lock() {
-            if space {
-                pl.toggle_pause();
-            }
-            if left {
-                pl.skip(-10.0);
-            }
-            if right {
-                pl.skip(10.0);
-            }
-            if m {
-                pl.toggle_mute();
-            }
-        }
-        if f {
-            self.player.set_fullscreen(ui.ctx(), !fullscreen);
-        }
-        if esc && fullscreen {
-            self.player.set_fullscreen(ui.ctx(), false);
-        }
-        // Volume pelas setas: toque = 5%; segurando mais de 1 s, 10% a cada 0,25 s.
-        let (up_pressed, down_pressed, up_held, down_held) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::ArrowUp),
-                i.key_pressed(egui::Key::ArrowDown),
-                i.key_down(egui::Key::ArrowUp),
-                i.key_down(egui::Key::ArrowDown),
-            )
-        });
-        let dir = if up_pressed {
-            1.0
-        } else if down_pressed {
-            -1.0
-        } else {
-            0.0
-        };
-        let held = if self.player.vol_keys.dir > 0.0 {
-            up_held
-        } else {
-            down_held
-        };
-        let current = player.lock().map(|p| p.volume()).unwrap_or(70.0);
-        if let Some(v) = self.player.vol_keys.step(dir, held, now, current) {
-            self.apply_player_volume(&player, v, now);
-        }
-        if self.player.vol_keys.pressed_at > 0.0 {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(150));
-        }
-    }
-
     /// Clique no fundo escuro, fora do card, fecha o player.
     fn player_backdrop_closes(&self, ui: &mut egui::Ui, full: Rect, card: Rect) -> bool {
         let backdrop = ui.interact(full, ui.scope_id().with("player-backdrop"), Sense::click());
@@ -421,411 +344,6 @@ impl App {
             );
         }
     }
-
-    /// Barra de baixo: horários, trilho da linha do tempo e o gradiente que dá contraste.
-    fn player_bar_draw(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        view: &BarView,
-        action: &mut PlayerAction,
-    ) {
-        let bars = view.bars;
-        let snap = &view.frame.snapshot;
-        vgradient(p, bars.bar, Color32::TRANSPARENT, Color32::BLACK);
-
-        text(
-            p,
-            pos2(bars.time_l.left(), bars.time_l.top()),
-            &mmss(snap.pos),
-            font(14.0, 700),
-            WHITE(),
-        );
-        let total = mmss(snap.dur);
-        let tw = text_width_p(p, &total, font(14.0, 700));
-        text(
-            p,
-            pos2(bars.time_r.right() - tw, bars.time_r.top()),
-            &total,
-            font(14.0, 700),
-            WHITE(),
-        );
-        self.player_timeline(ui, p, view, action);
-    }
-
-    /// Transporte à esquerda: play/pausa, próximo episódio, volume com o painel e os 10 segundos.
-    fn player_transport(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        view: &BarView,
-        action: &mut PlayerAction,
-    ) {
-        let bars = view.bars;
-        let player = view.frame.player;
-        let video = view.frame.video;
-        let now = view.frame.now;
-        let snap = &view.frame.snapshot;
-        let live = player.lock().is_ok();
-        let box_at =
-            |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
-
-        let play_r = box_at(bars.row.left());
-        if player_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: play_r,
-                id: ui.scope_id().with("player-play"),
-                enabled: live,
-                tooltip: if snap.paused {
-                    "Reproduzir (espaço)"
-                } else {
-                    "Pausar (espaço)"
-                },
-            },
-            if snap.paused { Icon::Play } else { Icon::Pause },
-            20.0,
-        )
-        .clicked()
-        {
-            action.toggle_pause = true;
-        }
-        let next_r = box_at(bars.row.left() + CTRL_BOX);
-        let has_next = self.queue_pos + 1 < self.queue.len();
-        if player_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: next_r,
-                id: ui.scope_id().with("player-next"),
-                enabled: has_next,
-                tooltip: "Próximo episódio",
-            },
-            Icon::Next,
-            22.0,
-        )
-        .clicked()
-        {
-            action.queue_step = Some(1 as isize);
-        }
-        let vol_r = box_at(bars.row.left() + CTRL_BOX * 2.0);
-        let vol_panel = volume_panel_rect(vol_r);
-        // Aberto enquanto o mouse estiver no ícone **ou no próprio controle**: antes ele fechava
-        // no meio do caminho, porque o ícone deixa de estar em hover quando o mouse sobe.
-        let pointer_over = ui
-            .input(|i| i.pointer.hover_pos())
-            .is_some_and(|q| vol_r.contains(q) || vol_panel.contains(q));
-        let vol_resp = ui
-            .interact(vol_r, ui.scope_id().with("player-volume"), Sense::click())
-            .on_hover_text("Mudo (M) · volume com ↑ ↓");
-        if vol_resp.clicked() {
-            action.toggle_mute = true;
-        }
-        let vol_color = if vol_resp.hovered() {
-            WHITE()
-        } else {
-            Color32::from_white_alpha(235)
-        };
-        player_icon(
-            p,
-            vol_r,
-            if snap.muted {
-                Icon::VolumeX
-            } else {
-                Icon::Volume
-            },
-            vol_color,
-            22.0,
-        );
-        let volume_open =
-            pointer_over || self.player.volume_drag || now - self.player.volume_at < 0.4;
-        if volume_open {
-            self.player_volume_ui(
-                ui,
-                p,
-                VolumeSpec {
-                    panel: vol_panel,
-                    volume: snap.volume,
-                    muted: snap.muted,
-                },
-                action,
-            );
-        }
-        if now - self.player.volume_hint_at < 1.6 {
-            let balao = BalloonSpec {
-                anchor: vol_r,
-                panel: vol_panel,
-                video,
-                volume: snap.volume,
-                open: volume_open,
-            };
-            volume_popup(p, balao);
-        }
-        for (slot, icon, label, delta) in [
-            (3usize, Icon::Back10, "Voltar 10s", -10.0),
-            (4, Icon::Fwd10, "Avançar 10s", 10.0),
-        ] {
-            let r = box_at(bars.row.left() + CTRL_BOX * slot as f32);
-            if player_button(
-                ui,
-                p,
-                ButtonSpec {
-                    rect: r,
-                    id: ui.scope_id().with(("player-skip", label)),
-                    enabled: live,
-                    tooltip: label,
-                },
-                icon,
-                22.0,
-            )
-            .clicked()
-            {
-                action.skip = Some(delta);
-            }
-            player_num(p, r, "10");
-        }
-    }
-
-    /// Transporte à direita: tela cheia, engrenagem das trilhas e fechar. Devolve `true` quando o
-    /// player foi fechado e o resto do quadro não deve ser desenhado.
-    fn player_view_buttons(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        view: &BarView,
-        action: &mut PlayerAction,
-    ) {
-        let bars = view.bars;
-        let fullscreen = view.frame.fullscreen;
-        let box_at =
-            |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
-        let fs_r = box_at(bars.row.right() - CTRL_BOX);
-        if player_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: fs_r,
-                id: ui.scope_id().with("player-fs"),
-                enabled: true,
-                tooltip: if fullscreen {
-                    "Sair da tela cheia (F)"
-                } else {
-                    "Tela cheia (F)"
-                },
-            },
-            if fullscreen {
-                Icon::Minimize
-            } else {
-                Icon::Maximize
-            },
-            20.0,
-        )
-        .clicked()
-        {
-            action.fullscreen = Some(!fullscreen);
-        }
-        let gear_r = box_at(bars.row.right() - CTRL_BOX * 2.0);
-        if player_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: gear_r,
-                id: ui.scope_id().with("player-gear"),
-                enabled: true,
-                tooltip: "Configurações do player",
-            },
-            Icon::Settings,
-            20.0,
-        )
-        .clicked()
-        {
-            action.menu = MenuAction::Alternar;
-        }
-        if self.player.track_menu.is_some() {
-            p.circle_filled(gear_r.center(), 20.0, Color32::from_white_alpha(26));
-        }
-        let close_r = box_at(bars.row.right() - CTRL_BOX * 3.0);
-        if player_button(
-            ui,
-            p,
-            ButtonSpec {
-                rect: close_r,
-                id: ui.scope_id().with("player-close"),
-                enabled: true,
-                tooltip: "Fechar player",
-            },
-            Icon::X,
-            20.0,
-        )
-        .clicked()
-        {
-            action.close = true;
-        }
-    }
-
-    /// Pular abertura/encerramento: o capítulo do arquivo diz onde começa e termina.
-    fn player_skip_chapter(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        view: &BarView,
-        action: &mut PlayerAction,
-    ) {
-        let bars = view.bars;
-        let now = view.frame.now;
-        let (dur, pos) = (view.frame.snapshot.dur, view.frame.snapshot.pos);
-        // Pular abertura/encerramento: o capítulo do arquivo diz onde começa e termina.
-        if let Some((kind, target)) = skip_chapter_at(&self.player.chapters, dur, pos) {
-            let label = match kind {
-                SkipKind::Opening => "Pular abertura",
-                SkipKind::Ending => "Pular encerramento",
-            };
-            let tw = text_width_p(p, label, font(13.0, 700));
-            let pill = Rect::from_min_size(
-                pos2(
-                    (bars.row.right() - tw - 26.0).max(bars.row.left()),
-                    bars.bar.top() - 40.0,
-                ),
-                vec2(tw + 26.0, 28.0),
-            );
-            let resp = ui
-                .interact(
-                    pill,
-                    ui.scope_id().with("player-skip-chapter"),
-                    Sense::click(),
-                )
-                .on_hover_text("Pular o capítulo");
-            p.rect_filled(
-                pill,
-                CornerRadius::same(6),
-                if resp.hovered() {
-                    SURFACE_ELEVATED()
-                } else {
-                    player_panel()
-                },
-            );
-            p.rect_stroke(
-                pill,
-                CornerRadius::same(6),
-                Stroke::new(1.0, player_panel_border()),
-                StrokeKind::Inside,
-            );
-            text(
-                p,
-                pos2(pill.left() + 13.0, pill.center().y - 8.0),
-                label,
-                font(13.0, 700),
-                if resp.hovered() {
-                    player_accent()
-                } else {
-                    WHITE()
-                },
-            );
-            if resp.clicked() {
-                action.seek_exact = Some(target);
-                action.controls_at = Some(now);
-            }
-        }
-    }
-
-    /// Linha do tempo: trilho de 4 px (laranja = tocado, cinza claro = em cache, cinza = resto),
-    /// bolinha só com o mouse em cima, e clique/arraste busca.
-    fn player_timeline(
-        &self,
-        ui: &mut egui::Ui,
-        p: &egui::Painter,
-        view: &BarView,
-        action: &mut PlayerAction,
-    ) {
-        let track = view.bars.track;
-        let snap = &view.frame.snapshot;
-        let hit = Rect::from_min_max(
-            pos2(track.left(), track.center().y - 22.0),
-            pos2(track.right(), track.center().y + 22.0),
-        );
-        let resp = ui.interact(
-            hit,
-            ui.scope_id().with("player-timeline"),
-            Sense::click_and_drag(),
-        );
-        let hovered = resp.hovered() || resp.dragged();
-        let total = snap.dur.max(0.001);
-        let frac = (snap.pos / total).clamp(0.0, 1.0) as f32;
-        // Arquivo local (ou remoto já todo em cache) não tem trecho "carregando" para mostrar.
-        let buffered = snap.pos + snap.cache;
-        let cache = if buffered >= total - 0.5 {
-            0.0
-        } else {
-            (buffered / total).clamp(0.0, 1.0) as f32
-        };
-        let h = if hovered { 6.0 } else { 4.0 };
-        let radius = CornerRadius::same((h / 2.0) as u8);
-        let rail = Rect::from_center_size(track.center(), vec2(track.width(), h));
-        p.rect_filled(rail, radius, player_track());
-        if cache > frac {
-            p.rect_filled(
-                Rect::from_min_max(
-                    pos2(track.left() + track.width() * frac, rail.top()),
-                    pos2(track.left() + track.width() * cache, rail.bottom()),
-                ),
-                radius,
-                player_buffer(),
-            );
-        }
-        let played = track.left() + track.width() * frac;
-        p.rect_filled(
-            Rect::from_min_max(rail.min, pos2(played, rail.bottom())),
-            radius,
-            player_accent(),
-        );
-
-        let cursor = ui.input(|i| i.pointer.interact_pos()).map(|q| q.x);
-        let hovered = hovered && cursor.is_some();
-        if hovered {
-            if let Some(x) = cursor {
-                p.circle_filled(pos2(played, rail.center().y), 7.0, player_accent());
-                p.circle_stroke(
-                    pos2(played, rail.center().y),
-                    7.0,
-                    Stroke::new(2.0, Color32::BLACK),
-                );
-                let time = (x - track.left()) / track.width();
-                let label = mmss(time.clamp(0.0, 1.0) as f64 * total);
-                let tw = text_width_p(p, &label, font(12.0, 600));
-                let cx = x.clamp(
-                    track.left() + tw / 2.0 + 8.0,
-                    track.right() - tw / 2.0 - 8.0,
-                );
-                let bubble =
-                    Rect::from_center_size(pos2(cx, rail.top() - 16.0), vec2(tw + 16.0, 22.0));
-                p.rect_filled(
-                    bubble,
-                    CornerRadius::same(11),
-                    Color32::from_black_alpha(210),
-                );
-                text(
-                    p,
-                    pos2(bubble.center().x - tw / 2.0, bubble.center().y - 8.0),
-                    &label,
-                    font(12.0, 600),
-                    WHITE(),
-                );
-            }
-        }
-        if resp.clicked() || resp.dragged() || resp.drag_stopped() {
-            if let Some(x) = cursor {
-                let time = ((x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * total;
-                // Arrastando: busca por keyframe, que responde na hora; ao soltar ou clicar, a
-                // posição exata.
-                if resp.dragged() {
-                    action.seek = Some(time);
-                } else {
-                    action.seek_exact = Some(time);
-                }
-            }
-        }
-    }
 }
 
 /// Entrega o vídeo ao mpv: ele desenha direto no contexto OpenGL do egui, dentro do retângulo do
@@ -847,62 +365,62 @@ fn player_render_video(ui: &egui::Ui, player: &state::SharedPlayer, video: Rect)
 #[derive(Default)]
 pub(crate) struct PlayerAction {
     /// Fechar o player (fundo escuro ou o X da barra).
-    close: bool,
+    pub(crate) close: bool,
     /// Alternar pausa e mudo, que o mpv guarda.
-    toggle_pause: bool,
-    toggle_mute: bool,
+    pub(crate) toggle_pause: bool,
+    pub(crate) toggle_mute: bool,
     /// Entrar ou sair da tela cheia.
-    fullscreen: Option<bool>,
+    pub(crate) fullscreen: Option<bool>,
     /// Pular N segundos: os 10 s dos botões e das setas.
-    skip: Option<f64>,
+    pub(crate) skip: Option<f64>,
     /// Buscar no keyframe (arraste da linha do tempo) ou na posição exata (clique solto).
-    seek: Option<f64>,
-    seek_exact: Option<f64>,
+    pub(crate) seek: Option<f64>,
+    pub(crate) seek_exact: Option<f64>,
     /// Volume novo, em 0-100.
     pub(crate) volume: Option<f64>,
     /// Passo na fila: 1 próximo episódio, -1 anterior.
-    queue_step: Option<isize>,
+    pub(crate) queue_step: Option<isize>,
     /// Abrir o anime no MyAnimeList.
     open_mal: bool,
     /// Instante do último movimento: é ele que conta os 3 s até esconder os controles.
-    controls_at: Option<f64>,
+    pub(crate) controls_at: Option<f64>,
     /// Balão do volume aberto por último.
     pub(crate) volume_at: Option<f64>,
     /// Arraste do controle de volume em andamento.
     pub(crate) volume_drag: Option<bool>,
     /// O que o menu da engrenagem pediu.
-    menu: MenuAction,
+    pub(crate) menu: MenuAction,
 }
 
 /// O quadro do player: geometria, estado do mpv e instantes, para o desenho não buscar nada.
-struct PlayerFrame<'a> {
-    player: &'a state::SharedPlayer,
-    video: Rect,
-    fullscreen: bool,
+pub(crate) struct PlayerFrame<'a> {
+    pub(crate) player: &'a state::SharedPlayer,
+    pub(crate) video: Rect,
+    pub(crate) fullscreen: bool,
     controls_visible: bool,
-    snapshot: PlayerSnapshot,
-    now: f64,
+    pub(crate) snapshot: PlayerSnapshot,
+    pub(crate) now: f64,
 }
 
 /// A barra do player num quadro: onde cada pedaço dela está e a foto do mpv que ela desenha. Existe
 /// para as peças da barra não receberem posição, duração, volume e pausa soltos — e para a foto não
 /// ser copiada por parâmetro.
 #[derive(Clone, Copy)]
-struct BarView<'a> {
-    frame: &'a PlayerFrame<'a>,
-    bars: PlayerBar,
+pub(crate) struct BarView<'a> {
+    pub(crate) frame: &'a PlayerFrame<'a>,
+    pub(crate) bars: PlayerBar,
 }
 
 /// Foto do mpv num quadro: uma leitura só do cadeado, com o recado de erro quando ele não responde.
 #[derive(Clone)]
-struct PlayerSnapshot {
-    pos: f64,
-    dur: f64,
-    paused: bool,
+pub(crate) struct PlayerSnapshot {
+    pub(crate) pos: f64,
+    pub(crate) dur: f64,
+    pub(crate) paused: bool,
     err: Option<String>,
-    volume: f64,
-    muted: bool,
-    cache: f64,
+    pub(crate) volume: f64,
+    pub(crate) muted: bool,
+    pub(crate) cache: f64,
 }
 
 fn player_snapshot(player: &state::SharedPlayer) -> PlayerSnapshot {
