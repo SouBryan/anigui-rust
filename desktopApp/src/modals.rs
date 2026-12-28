@@ -71,9 +71,21 @@ fn three_cols(card: Rect) -> f32 {
 }
 
 /// Campo de texto com moldura: o destino dos downloads e os caminhos dos players.
-fn field_box(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, valor: &mut String, size: f32, pad: egui::Vec2) {
+fn field_box(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    r: Rect,
+    valor: &mut String,
+    size: f32,
+    pad: egui::Vec2,
+) {
     p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-    p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+    p.rect_stroke(
+        r,
+        CornerRadius::same(RADIUS_CONTROL),
+        Stroke::new(1.0, BORDER_HALF()),
+        StrokeKind::Inside,
+    );
     ui.put(
         r.shrink2(pad),
         egui::TextEdit::singleline(valor)
@@ -98,13 +110,24 @@ struct ChipSpec<'a> {
 /// Chip de escolha de um grupo: preenchido quando é o ativo, contornado quando não. O tema tem
 /// desenho próprio na Galeria TWICE, por isso não passa por aqui.
 fn chip(ui: &mut egui::Ui, p: &egui::Painter, spec: ChipSpec) -> egui::Response {
-    let ChipSpec { rect: r, id, label, active, size } = spec;
+    let ChipSpec {
+        rect: r,
+        id,
+        label,
+        active,
+        size,
+    } = spec;
     let resp = ui.interact(r, id, Sense::click());
     if active {
         p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), PRIMARY());
     } else {
         p.rect_filled(r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-        p.rect_stroke(r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+        p.rect_stroke(
+            r,
+            CornerRadius::same(RADIUS_CONTROL),
+            Stroke::new(1.0, BORDER_HALF()),
+            StrokeKind::Inside,
+        );
     }
     let tw = text_width_p(p, label, font(size, 500));
     text(
@@ -121,20 +144,45 @@ fn chip(ui: &mut egui::Ui, p: &egui::Painter, spec: ChipSpec) -> egui::Response 
 fn about_credits(p: &egui::Painter, card: Rect) -> f32 {
     let mut y = card.top() + 86.0;
     let width = card.width() - PAD * 2.0;
-    text(p, pos2(card.left() + PAD, y), "Créditos:", font(15.0, 700), FOREGROUND());
+    text(
+        p,
+        pos2(card.left() + PAD, y),
+        "Créditos:",
+        font(15.0, 700),
+        FOREGROUND(),
+    );
     y += 26.0;
 
-    text(p, pos2(card.left() + PAD, y), "AniGUI Legado:", font(13.0, 700), PRIMARY());
+    text(
+        p,
+        pos2(card.left() + PAD, y),
+        "AniGUI Legado:",
+        font(13.0, 700),
+        PRIMARY(),
+    );
     y += 20.0;
     for line in [
         "Mahakali — Primeira Ideia, Streaming e desenvolvimento das primeiras versões.",
         "ViniciusXL & ZLKing — Sistema de busca, integração com a JikanAPI e renovação de sessão.",
         "KingVegeta — Sistema de Login, Interface e Modo Catálogo.",
     ] {
-        y += paragraph(p, pos2(card.left() + PAD, y), width, line, font(12.0, 400), FOREGROUND()) + 6.0;
+        y += paragraph(
+            p,
+            pos2(card.left() + PAD, y),
+            width,
+            line,
+            font(12.0, 400),
+            FOREGROUND(),
+        ) + 6.0;
     }
     y += 6.0;
-    text(p, pos2(card.left() + PAD, y), "AniGUI Rust:", font(13.0, 700), PRIMARY());
+    text(
+        p,
+        pos2(card.left() + PAD, y),
+        "AniGUI Rust:",
+        font(13.0, 700),
+        PRIMARY(),
+    );
     y += 20.0;
     y += paragraph(
         p,
@@ -162,12 +210,24 @@ fn about_footer(p: &egui::Painter, card: Rect, y: f32) {
         PRIMARY(),
         1.6,
     );
-    text(p, pos2(start + pw + 16.0, y), suffix, font(12.0, 500), MUTED());
+    text(
+        p,
+        pos2(start + pw + 16.0, y),
+        suffix,
+        font(12.0, 500),
+        MUTED(),
+    );
 }
 
 impl App {
     /// Fundo escurecido, card, botão de fechar e o corpo do modal escolhido.
-    pub(crate) fn other_modal(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect, modal: Modal) {
+    pub(crate) fn other_modal(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        full: Rect,
+        modal: Modal,
+    ) {
         let action = self.modal_draw(ui, p, full, modal);
         self.apply_modal(ui.ctx(), action);
     }
@@ -220,13 +280,22 @@ impl App {
 
     /// Fundo escurecido, card, botão de fechar e o corpo do modal escolhido. Só lê estado e devolve
     /// o que os cliques pediram.
-    fn modal_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect, modal: Modal) -> ModalAction {
+    fn modal_draw(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        full: Rect,
+        modal: Modal,
+    ) -> ModalAction {
         let mut action = ModalAction::default();
         p.rect_filled(full, CornerRadius::ZERO, OVERLAY());
         let card = modal_card(modal, full);
         draw_panel(p, card, RADIUS_CARD);
 
-        let close_btn = Rect::from_min_size(pos2(card.right() - 48.0, card.top() + 16.0), vec2(32.0, 32.0));
+        let close_btn = Rect::from_min_size(
+            pos2(card.right() - 48.0, card.top() + 16.0),
+            vec2(32.0, 32.0),
+        );
         if icon_button(
             ui,
             p,
@@ -238,7 +307,9 @@ impl App {
             },
             Icon::X,
             MUTED(),
-        ).clicked() {
+        )
+        .clicked()
+        {
             action.cancel = true;
             return action;
         }
@@ -252,16 +323,32 @@ impl App {
     }
 
     /// Configurações, de cima para baixo, na ordem em que o formulário é preenchido.
-    fn settings_modal(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, action: &mut ModalAction) {
-        text(p, pos2(card.left() + PAD, card.top() + 20.0), "Configurações", font(20.0, 600), FOREGROUND());
+    fn settings_modal(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        action: &mut ModalAction,
+    ) {
+        text(
+            p,
+            pos2(card.left() + PAD, card.top() + 20.0),
+            "Configurações",
+            font(20.0, 600),
+            FOREGROUND(),
+        );
         self.settings_footer(ui, p, card, action);
 
         // O corpo rola quando a janela é baixa demais; título e botões ficam fixos.
-        let body = Rect::from_min_max(pos2(card.left(), card.top() + 56.0), pos2(card.right(), card.bottom() - 64.0));
+        let body = Rect::from_min_max(
+            pos2(card.left(), card.top() + 56.0),
+            pos2(card.right(), card.bottom() - 64.0),
+        );
         let scroll_id = ui.scope_id().with("settings-scroll");
         let max_scroll = (card.top() + SETTINGS_BODY_END - body.bottom()).max(0.0);
         let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-        let scroll = (ui.data(|d| d.get_temp::<f32>(scroll_id)).unwrap_or(0.0) - wheel).clamp(0.0, max_scroll);
+        let scroll = (ui.data(|d| d.get_temp::<f32>(scroll_id)).unwrap_or(0.0) - wheel)
+            .clamp(0.0, max_scroll);
         ui.data_mut(|d| d.insert_temp(scroll_id, scroll));
         let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
         body_ui.set_clip_rect(body.intersect(ui.clip_rect()));
@@ -270,7 +357,11 @@ impl App {
         if max_scroll > 0.0 {
             let thumb = body.height() * body.height() / (body.height() + max_scroll);
             let top = body.top() + (body.height() - thumb) * scroll / max_scroll;
-            p.rect_filled(Rect::from_min_size(pos2(card.right() - 10.0, top), vec2(4.0, thumb)), CornerRadius::same(2), BORDER());
+            p.rect_filled(
+                Rect::from_min_size(pos2(card.right() - 10.0, top), vec2(4.0, thumb)),
+                CornerRadius::same(2),
+                BORDER(),
+            );
         }
         let card = card.translate(vec2(0.0, -scroll));
 
@@ -285,13 +376,28 @@ impl App {
         let y = self.settings_paths(ui, p, card, y, action);
 
         if let Some(err) = &self.settings.error {
-            text(p, pos2(card.left() + PAD, y), &truncate(err, 60), font(12.0, 400), DESTRUCTIVE());
+            text(
+                p,
+                pos2(card.left() + PAD, y),
+                &truncate(err, 60),
+                font(12.0, 400),
+                DESTRUCTIVE(),
+            );
         }
     }
 
     /// Cancelar e Salvar, presos ao pé do card.
-    fn settings_footer(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, action: &mut ModalAction) {
-        let cancel_btn = Rect::from_min_size(pos2(card.right() - 236.0, card.bottom() - MODAL_FOOTER), vec2(MODAL_BTN_W, MODAL_BTN_H));
+    fn settings_footer(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        action: &mut ModalAction,
+    ) {
+        let cancel_btn = Rect::from_min_size(
+            pos2(card.right() - 236.0, card.bottom() - MODAL_FOOTER),
+            vec2(MODAL_BTN_W, MODAL_BTN_H),
+        );
         if secondary_button(
             ui,
             p,
@@ -302,10 +408,15 @@ impl App {
                 tooltip: "Descartar",
             },
             "Cancelar",
-        ).clicked() {
+        )
+        .clicked()
+        {
             action.cancel = true;
         }
-        let save_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - MODAL_FOOTER), vec2(MODAL_BTN_W, MODAL_BTN_H));
+        let save_btn = Rect::from_min_size(
+            pos2(card.right() - 124.0, card.bottom() - MODAL_FOOTER),
+            vec2(MODAL_BTN_W, MODAL_BTN_H),
+        );
         if primary_button(
             ui,
             p,
@@ -316,15 +427,33 @@ impl App {
                 tooltip: "Salvar preferências",
             },
             "Salvar",
-        ).clicked() {
+        )
+        .clicked()
+        {
             action.save = true;
         }
     }
 
     /// Onde os downloads vão parar.
-    fn settings_dest(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
-        text(p, pos2(card.left() + PAD, y), "Destino dos downloads", font(13.0, 500), FOREGROUND());
-        let r = Rect::from_min_size(pos2(card.left() + PAD, y + MODAL_LABEL_GAP), vec2(card.width() - PAD * 2.0, FIELD_H));
+    fn settings_dest(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        y: f32,
+        action: &mut ModalAction,
+    ) -> f32 {
+        text(
+            p,
+            pos2(card.left() + PAD, y),
+            "Destino dos downloads",
+            font(13.0, 500),
+            FOREGROUND(),
+        );
+        let r = Rect::from_min_size(
+            pos2(card.left() + PAD, y + MODAL_LABEL_GAP),
+            vec2(card.width() - PAD * 2.0, FIELD_H),
+        );
         // O campo desenha o texto que está digitando; quem guarda é o apply.
         let mut dir = self.settings.current.download_dir.clone();
         field_box(ui, p, r, &mut dir, 13.0, vec2(10.0, 7.0));
@@ -335,21 +464,61 @@ impl App {
     }
 
     /// Quantas pastas cada download cria dentro do destino.
-    fn settings_layout(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
-        text(p, pos2(card.left() + PAD, y), "Organização dos downloads", font(13.0, 500), FOREGROUND());
+    fn settings_layout(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        y: f32,
+        action: &mut ModalAction,
+    ) -> f32 {
+        text(
+            p,
+            pos2(card.left() + PAD, y),
+            "Organização dos downloads",
+            font(13.0, 500),
+            FOREGROUND(),
+        );
         let lw = three_cols(card);
         for (i, (label, value, tip)) in [
             ("Pasta do anime", "anime", "Naruto/01.mkv"),
-            ("Como no acervo", "acervo", "Naruto/Temporada 1/[Grupo] Naruto/01.mkv"),
-            ("Sem pasta", "flat", "01.mkv solto no destino; pasta baixada inteira mantém as subpastas"),
+            (
+                "Como no acervo",
+                "acervo",
+                "Naruto/Temporada 1/[Grupo] Naruto/01.mkv",
+            ),
+            (
+                "Sem pasta",
+                "flat",
+                "01.mkv solto no destino; pasta baixada inteira mantém as subpastas",
+            ),
         ]
         .into_iter()
         .enumerate()
         {
-            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (lw + 10.0), y + MODAL_LABEL_GAP), vec2(lw, CHIP_H));
+            let r = Rect::from_min_size(
+                pos2(
+                    card.left() + PAD + i as f32 * (lw + 10.0),
+                    y + MODAL_LABEL_GAP,
+                ),
+                vec2(lw, CHIP_H),
+            );
             let active = self.settings.current.download_layout == value;
             let id = ui.scope_id().with(("download-layout", value));
-            if chip(ui, p, ChipSpec { rect: r, id, label, active, size: 12.0 }).on_hover_text(tip).clicked() {
+            if chip(
+                ui,
+                p,
+                ChipSpec {
+                    rect: r,
+                    id,
+                    label,
+                    active,
+                    size: 12.0,
+                },
+            )
+            .on_hover_text(tip)
+            .clicked()
+            {
                 action.download_layout = Some(value.to_owned());
             }
         }
@@ -357,11 +526,28 @@ impl App {
     }
 
     /// Threads por arquivo e downloads simultâneos, com menos e mais em cada um.
-    fn settings_limits(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
+    fn settings_limits(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        y: f32,
+        action: &mut ModalAction,
+    ) -> f32 {
         let col_w = two_cols(card);
         for (i, (label, value, min, slot)) in [
-            ("Threads por arquivo", self.settings.current.threads, 1u32, &mut action.threads),
-            ("Downloads simultâneos", self.settings.current.concurrency, 1u32, &mut action.concurrency),
+            (
+                "Threads por arquivo",
+                self.settings.current.threads,
+                1u32,
+                &mut action.threads,
+            ),
+            (
+                "Downloads simultâneos",
+                self.settings.current.concurrency,
+                1u32,
+                &mut action.concurrency,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -370,17 +556,40 @@ impl App {
             text(p, pos2(x, y), label, font(13.0, 500), FOREGROUND());
             let box_r = Rect::from_min_size(pos2(x, y + MODAL_LABEL_GAP), vec2(col_w, FIELD_H));
             p.rect_filled(box_r, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
-            p.rect_stroke(box_r, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
-            text(p, pos2(box_r.left() + 12.0, box_r.center().y - 9.0), &value.to_string(), font(14.0, 500), FOREGROUND());
-            let minus = Rect::from_min_size(pos2(box_r.right() - 64.0, box_r.top() + 4.0), vec2(28.0, 28.0));
-            let plus = Rect::from_min_size(pos2(box_r.right() - 34.0, box_r.top() + 4.0), vec2(28.0, 28.0));
+            p.rect_stroke(
+                box_r,
+                CornerRadius::same(RADIUS_CONTROL),
+                Stroke::new(1.0, BORDER_HALF()),
+                StrokeKind::Inside,
+            );
+            text(
+                p,
+                pos2(box_r.left() + 12.0, box_r.center().y - 9.0),
+                &value.to_string(),
+                font(14.0, 500),
+                FOREGROUND(),
+            );
+            let minus = Rect::from_min_size(
+                pos2(box_r.right() - 64.0, box_r.top() + 4.0),
+                vec2(28.0, 28.0),
+            );
+            let plus = Rect::from_min_size(
+                pos2(box_r.right() - 34.0, box_r.top() + 4.0),
+                vec2(28.0, 28.0),
+            );
             for (rect, sym, delta) in [(minus, "-", -1i32), (plus, "+", 1)] {
                 let resp = ui.interact(rect, ui.scope_id().with(("step", i, sym)), Sense::click());
                 if resp.hovered() {
                     p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), SURFACE_ELEVATED());
                 }
                 let sw = text_width_p(p, sym, font(14.0, 600));
-                text(p, pos2(rect.center().x - sw / 2.0, rect.center().y - 9.0), sym, font(14.0, 600), FOREGROUND());
+                text(
+                    p,
+                    pos2(rect.center().x - sw / 2.0, rect.center().y - 9.0),
+                    sym,
+                    font(14.0, 600),
+                    FOREGROUND(),
+                );
                 if resp.clicked() {
                     *slot = Some((value as i32 + delta).clamp(min as i32, 4) as u32);
                 }
@@ -390,8 +599,21 @@ impl App {
     }
 
     /// Tema: os dois padrão e as duas variantes da Galeria TWICE.
-    fn settings_themes(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
-        text(p, pos2(card.left() + PAD, y), "Tema", font(13.0, 500), FOREGROUND());
+    fn settings_themes(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        y: f32,
+        action: &mut ModalAction,
+    ) -> f32 {
+        text(
+            p,
+            pos2(card.left() + PAD, y),
+            "Tema",
+            font(13.0, 500),
+            FOREGROUND(),
+        );
         let themes = [
             ("Escuro", "dark"),
             ("Claro", "light"),
@@ -400,40 +622,119 @@ impl App {
         ];
         let pw = (card.width() - PAD * 2.0 + 10.0) / themes.len() as f32 - 10.0;
         for (i, (label, value)) in themes.into_iter().enumerate() {
-            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (pw + 10.0), y + MODAL_LABEL_GAP), vec2(pw, CHIP_H));
+            let r = Rect::from_min_size(
+                pos2(
+                    card.left() + PAD + i as f32 * (pw + 10.0),
+                    y + MODAL_LABEL_GAP,
+                ),
+                vec2(pw, CHIP_H),
+            );
             let active = self.settings.current.theme == value;
             let resp = ui.interact(r, ui.scope_id().with(("theme", value)), Sense::click());
-            let rad = if theme::is_twice() { 17 } else { RADIUS_CONTROL };
+            let rad = if theme::is_twice() {
+                17
+            } else {
+                RADIUS_CONTROL
+            };
             if active {
                 p.rect_filled(r, CornerRadius::same(rad), PRIMARY());
                 if theme::is_twice() {
-                    p.rect_stroke(r, CornerRadius::same(rad), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+                    p.rect_stroke(
+                        r,
+                        CornerRadius::same(rad),
+                        Stroke::new(2.0, BORDER()),
+                        StrokeKind::Inside,
+                    );
                 }
             } else {
-                p.rect_filled(r, CornerRadius::same(rad), if theme::is_twice() { SURFACE() } else { SECONDARY_HALF() });
-                p.rect_stroke(r, CornerRadius::same(rad), Stroke::new(if theme::is_twice() { 2.0 } else { 1.0 }, if theme::is_twice() { BORDER() } else { BORDER_HALF() }), StrokeKind::Inside);
+                p.rect_filled(
+                    r,
+                    CornerRadius::same(rad),
+                    if theme::is_twice() {
+                        SURFACE()
+                    } else {
+                        SECONDARY_HALF()
+                    },
+                );
+                p.rect_stroke(
+                    r,
+                    CornerRadius::same(rad),
+                    Stroke::new(
+                        if theme::is_twice() { 2.0 } else { 1.0 },
+                        if theme::is_twice() {
+                            BORDER()
+                        } else {
+                            BORDER_HALF()
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
             }
             let tw = text_width_p(p, label, font(13.0, 500));
-            text(p, pos2(r.center().x - tw / 2.0, r.center().y - 9.0), label, font(13.0, 500), if active { WHITE() } else { FOREGROUND() });
+            text(
+                p,
+                pos2(r.center().x - tw / 2.0, r.center().y - 9.0),
+                label,
+                font(13.0, 500),
+                if active { WHITE() } else { FOREGROUND() },
+            );
             if resp.clicked() {
-                action.theme = Some((value.to_owned(), resp.interact_pointer_pos().unwrap_or(r.center())));
+                action.theme = Some((
+                    value.to_owned(),
+                    resp.interact_pointer_pos().unwrap_or(r.center()),
+                ));
             }
         }
         y + 66.0
     }
 
     /// De quanto em quanto tempo o aviso para abrir o acervo volta.
-    fn settings_notice(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
-        text(p, pos2(card.left() + PAD, y), "Aviso do acervo", font(13.0, 500), FOREGROUND());
+    fn settings_notice(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        y: f32,
+        action: &mut ModalAction,
+    ) -> f32 {
+        text(
+            p,
+            pos2(card.left() + PAD, y),
+            "Aviso do acervo",
+            font(13.0, 500),
+            FOREGROUND(),
+        );
         let nw = three_cols(card);
-        for (i, (label, value)) in [("1 semana", "week"), ("2 semanas", "fortnight"), ("1 mês", "month")]
-            .into_iter()
-            .enumerate()
+        for (i, (label, value)) in [
+            ("1 semana", "week"),
+            ("2 semanas", "fortnight"),
+            ("1 mês", "month"),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (nw + 10.0), y + MODAL_LABEL_GAP), vec2(nw, CHIP_H));
+            let r = Rect::from_min_size(
+                pos2(
+                    card.left() + PAD + i as f32 * (nw + 10.0),
+                    y + MODAL_LABEL_GAP,
+                ),
+                vec2(nw, CHIP_H),
+            );
             let active = self.settings.current.acervo_notice_period == value;
             let id = ui.scope_id().with(("acervo-notice", value));
-            if chip(ui, p, ChipSpec { rect: r, id, label, active, size: 12.0 }).clicked() {
+            if chip(
+                ui,
+                p,
+                ChipSpec {
+                    rect: r,
+                    id,
+                    label,
+                    active,
+                    size: 12.0,
+                },
+            )
+            .clicked()
+            {
                 action.notice_period = Some(value.to_owned());
             }
         }
@@ -441,23 +742,75 @@ impl App {
     }
 
     /// Discord Rich Presence (ligado por padrão) e o estilo do cartão.
-    fn settings_presence(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
+    fn settings_presence(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        y: f32,
+        action: &mut ModalAction,
+    ) -> f32 {
         let col_w = two_cols(card);
-        text(p, pos2(card.left() + PAD, y), "Discord Rich Presence", font(13.0, 500), FOREGROUND());
-        for (i, (label, value)) in [("Ligado", true), ("Desligado", false)].into_iter().enumerate() {
-            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (col_w + 12.0), y + MODAL_LABEL_GAP), vec2(col_w, CHIP_H));
+        text(
+            p,
+            pos2(card.left() + PAD, y),
+            "Discord Rich Presence",
+            font(13.0, 500),
+            FOREGROUND(),
+        );
+        for (i, (label, value)) in [("Ligado", true), ("Desligado", false)]
+            .into_iter()
+            .enumerate()
+        {
+            let r = Rect::from_min_size(
+                pos2(
+                    card.left() + PAD + i as f32 * (col_w + 12.0),
+                    y + MODAL_LABEL_GAP,
+                ),
+                vec2(col_w, CHIP_H),
+            );
             let active = self.settings.current.discord_presence == value;
             let id = ui.scope_id().with(("discord-rpc", value));
-            if chip(ui, p, ChipSpec { rect: r, id, label, active, size: 13.0 }).clicked() {
+            if chip(
+                ui,
+                p,
+                ChipSpec {
+                    rect: r,
+                    id,
+                    label,
+                    active,
+                    size: 13.0,
+                },
+            )
+            .clicked()
+            {
                 action.presence = Some(value);
             }
         }
         // Com a marca do AniGUI ou só o que está tocando.
-        for (i, (label, value)) in [("AniGUI", "app"), ("Genérico", "generico")].into_iter().enumerate() {
-            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (col_w + 12.0), y + 60.0), vec2(col_w, CHIP_H));
+        for (i, (label, value)) in [("AniGUI", "app"), ("Genérico", "generico")]
+            .into_iter()
+            .enumerate()
+        {
+            let r = Rect::from_min_size(
+                pos2(card.left() + PAD + i as f32 * (col_w + 12.0), y + 60.0),
+                vec2(col_w, CHIP_H),
+            );
             let active = self.settings.current.discord_presence_style == value;
             let id = ui.scope_id().with(("discord-style", value));
-            if chip(ui, p, ChipSpec { rect: r, id, label, active, size: 13.0 }).clicked() {
+            if chip(
+                ui,
+                p,
+                ChipSpec {
+                    rect: r,
+                    id,
+                    label,
+                    active,
+                    size: 13.0,
+                },
+            )
+            .clicked()
+            {
                 action.presence_style = Some(value.to_owned());
             }
         }
@@ -465,17 +818,52 @@ impl App {
     }
 
     /// Player: embutido (libmpv) ou executáveis externos.
-    fn settings_player(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
-        text(p, pos2(card.left() + PAD, y), "Player", font(13.0, 500), FOREGROUND());
+    fn settings_player(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        y: f32,
+        action: &mut ModalAction,
+    ) -> f32 {
+        text(
+            p,
+            pos2(card.left() + PAD, y),
+            "Player",
+            font(13.0, 500),
+            FOREGROUND(),
+        );
         let pw = three_cols(card);
-        for (i, (label, value)) in [("Embutido", "embedded"), ("MPV externo", "mpv"), ("VLC", "vlc")]
-            .into_iter()
-            .enumerate()
+        for (i, (label, value)) in [
+            ("Embutido", "embedded"),
+            ("MPV externo", "mpv"),
+            ("VLC", "vlc"),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let r = Rect::from_min_size(pos2(card.left() + PAD + i as f32 * (pw + 10.0), y + MODAL_LABEL_GAP), vec2(pw, CHIP_H));
+            let r = Rect::from_min_size(
+                pos2(
+                    card.left() + PAD + i as f32 * (pw + 10.0),
+                    y + MODAL_LABEL_GAP,
+                ),
+                vec2(pw, CHIP_H),
+            );
             let active = self.settings.current.player == value;
             let id = ui.scope_id().with(("player", value));
-            if chip(ui, p, ChipSpec { rect: r, id, label, active, size: 12.0 }).clicked() {
+            if chip(
+                ui,
+                p,
+                ChipSpec {
+                    rect: r,
+                    id,
+                    label,
+                    active,
+                    size: 12.0,
+                },
+            )
+            .clicked()
+            {
                 action.player = Some(value.to_owned());
             }
         }
@@ -483,11 +871,26 @@ impl App {
     }
 
     /// Caminhos dos executáveis externos (vazio = procurar no PATH).
-    fn settings_paths(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, y: f32, action: &mut ModalAction) -> f32 {
+    fn settings_paths(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        y: f32,
+        action: &mut ModalAction,
+    ) -> f32 {
         let col_w = two_cols(card);
         for (i, (label, value, slot)) in [
-            ("Executável do MPV (vazio = PATH)", self.settings.current.mpv_path.clone(), &mut action.mpv_path),
-            ("Executável do VLC (vazio = padrão)", self.settings.current.vlc_path.clone(), &mut action.vlc_path),
+            (
+                "Executável do MPV (vazio = PATH)",
+                self.settings.current.mpv_path.clone(),
+                &mut action.mpv_path,
+            ),
+            (
+                "Executável do VLC (vazio = padrão)",
+                self.settings.current.vlc_path.clone(),
+                &mut action.vlc_path,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -506,10 +909,28 @@ impl App {
     }
 
     /// Sobre: marca, versão, créditos e a assinatura do Anitsu Cloud.
-    fn about_modal(&self, ui: &mut egui::Ui, p: &egui::Painter, card: Rect, action: &mut ModalAction) {
+    fn about_modal(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        action: &mut ModalAction,
+    ) {
         let mut bx = card.left() + PAD;
-        bx += text(p, pos2(bx, card.top() + 20.0), "Ani", font(22.0, 700), FOREGROUND());
-        text(p, pos2(bx, card.top() + 20.0), "GUI", font(22.0, 700), PRIMARY());
+        bx += text(
+            p,
+            pos2(bx, card.top() + 20.0),
+            "Ani",
+            font(22.0, 700),
+            FOREGROUND(),
+        );
+        text(
+            p,
+            pos2(bx, card.top() + 20.0),
+            "GUI",
+            font(22.0, 700),
+            PRIMARY(),
+        );
         text(
             p,
             pos2(card.left() + PAD, card.top() + 50.0),
@@ -521,7 +942,10 @@ impl App {
         let y = about_credits(p, card);
         about_footer(p, card, y);
 
-        let ok_btn = Rect::from_min_size(pos2(card.right() - 124.0, card.bottom() - MODAL_FOOTER), vec2(MODAL_BTN_W, MODAL_BTN_H));
+        let ok_btn = Rect::from_min_size(
+            pos2(card.right() - 124.0, card.bottom() - MODAL_FOOTER),
+            vec2(MODAL_BTN_W, MODAL_BTN_H),
+        );
         if primary_button(
             ui,
             p,
@@ -532,7 +956,9 @@ impl App {
                 tooltip: "Fechar",
             },
             "Fechar",
-        ).clicked() {
+        )
+        .clicked()
+        {
             action.close = true;
         }
     }
@@ -569,7 +995,10 @@ mod tests {
     #[test]
     fn o_sobre_e_mais_baixo_que_as_configuracoes() {
         let janela = full(1296.0, 886.0);
-        assert!(modal_card(Modal::About, janela).height() < modal_card(Modal::Settings, janela).height());
+        assert!(
+            modal_card(Modal::About, janela).height()
+                < modal_card(Modal::Settings, janela).height()
+        );
     }
 
     #[test]

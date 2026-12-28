@@ -8,8 +8,8 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
-use eframe::egui;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use eframe::egui;
 use rand::RngCore;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -91,7 +91,9 @@ pub fn authorize_url(challenge: &str) -> String {
 /// Prepara o login: porta do callback, URL de autorização e verifier do PKCE.
 pub fn login_begin() -> Result<(TcpListener, String, String), Error> {
     let listener = TcpListener::bind("127.0.0.1:3000").map_err(|_| Error::PortBusy)?;
-    listener.set_nonblocking(true).map_err(|e| Error::Net(e.to_string()))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| Error::Net(e.to_string()))?;
     let (verifier, challenge) = pkce_pair();
     let url = authorize_url(&challenge);
     Ok((listener, url, verifier))
@@ -131,7 +133,9 @@ pub fn open_url(url: &str) -> Result<(), Error> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        webbrowser::open(url).map(|_| ()).map_err(|e| Error::Browser(e.to_string()))
+        webbrowser::open(url)
+            .map(|_| ())
+            .map_err(|e| Error::Browser(e.to_string()))
     }
 }
 
@@ -179,7 +183,11 @@ fn wait_for_code(listener: &TcpListener) -> Result<String, Error> {
                     return Err(Error::Denied(reason));
                 }
                 if let Some(code) = code {
-                    respond(&mut stream, "200 OK", "Login concluído. Pode fechar esta aba.");
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "Login concluído. Pode fechar esta aba.",
+                    );
                     return Ok(code);
                 }
                 respond(&mut stream, "400 Bad Request", "callback sem código");
@@ -233,7 +241,10 @@ pub fn refresh(session: &Value) -> Result<Value, Error> {
         .ok_or_else(|| Error::Shape("sessão sem refresh_token".to_owned()))?;
     let http = reqwest::blocking::Client::new();
     let resp = http
-        .post(format!("{}/auth/v1/token?grant_type=refresh_token", auth_base()))
+        .post(format!(
+            "{}/auth/v1/token?grant_type=refresh_token",
+            auth_base()
+        ))
         .header("apikey", ANON_KEY)
         .header("Authorization", format!("Bearer {ANON_KEY}"))
         .json(&json!({ "refresh_token": token }))
@@ -268,7 +279,12 @@ fn normalize(mut v: Value) -> Result<Value, Error> {
 
 /// Refresh pode não devolver `user`/provedor; preserva o que a sessão antiga tinha.
 pub fn merge_refresh(old: &Value, mut new: Value) -> Value {
-    for key in ["user", "provider_token", "provider_refresh_token", "token_type"] {
+    for key in [
+        "user",
+        "provider_token",
+        "provider_refresh_token",
+        "token_type",
+    ] {
         if new.get(key).is_none() || new[key].is_null() {
             if let Some(v) = old.get(key) {
                 new[key] = v.clone();
@@ -312,7 +328,6 @@ pub fn session_from_cookie(cookie: &str) -> Option<Value> {
     let json = URL_SAFE_NO_PAD.decode(raw).ok()?;
     serde_json::from_slice(&json).ok()
 }
-
 
 /// Sessão do provedor: o JSON que vira o Cookie da nuvem, o perfil que o cabeçalho mostra e a
 /// renovação em segundo plano. As telas (login e o chip do perfil) ficam em `main.rs` e
@@ -361,7 +376,9 @@ impl SessionState {
         if now < self.retry_at {
             return;
         }
-        let Some(session) = self.value.clone() else { return };
+        let Some(session) = self.value.clone() else {
+            return;
+        };
         self.retry_at = now + 30.0;
         let (tx, rx) = std::sync::mpsc::channel();
         self.rx = Some(rx);
@@ -375,7 +392,6 @@ impl SessionState {
             ctx.request_repaint();
         });
     }
-
 }
 
 #[cfg(test)]
@@ -392,7 +408,9 @@ mod tests {
         let browser = std::thread::spawn(move || {
             let mut client = std::net::TcpStream::connect(addr).unwrap();
             std::thread::sleep(Duration::from_millis(500));
-            client.write_all(b"GET /auth/callback?code=abc HTTP/1.1\r\n\r\n").unwrap();
+            client
+                .write_all(b"GET /auth/callback?code=abc HTTP/1.1\r\n\r\n")
+                .unwrap();
             let mut resp = String::new();
             client.read_to_string(&mut resp).unwrap();
             resp
@@ -404,7 +422,10 @@ mod tests {
 
     #[test]
     fn pkce_known_vector() {
-        assert_eq!(challenge_for("test"), "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg");
+        assert_eq!(
+            challenge_for("test"),
+            "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg"
+        );
         let (v, c) = pkce_pair();
         assert_eq!(v.len(), 64);
         assert_eq!(c, challenge_for(&v));
@@ -480,7 +501,10 @@ mod tests {
     #[test]
     fn renovar_respeita_a_espera_entre_tentativas() {
         let ctx = egui::Context::default();
-        let mut st = SessionState { value: Some(json!({"access_token": "a"})), ..Default::default() };
+        let mut st = SessionState {
+            value: Some(json!({"access_token": "a"})),
+            ..Default::default()
+        };
         st.retry_at = ctx.input(|i| i.time) + 30.0;
         st.refresh(&ctx);
         assert!(st.rx.is_none(), "a espera vale mesmo com sessão na mão");
@@ -497,6 +521,9 @@ mod tests {
         };
         st.refresh(&ctx);
         assert!(st.rx.is_some());
-        assert_eq!(st.retry_at, 0.0, "não reinicia a espera por cima de uma renovação em curso");
+        assert_eq!(
+            st.retry_at, 0.0,
+            "não reinicia a espera por cima de uma renovação em curso"
+        );
     }
 }

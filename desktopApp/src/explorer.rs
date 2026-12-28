@@ -46,14 +46,22 @@ impl Default for ExplorerState {
 
 impl ExplorerState {
     pub(crate) fn new(view: View) -> Self {
-        Self { view, ..Default::default() }
+        Self {
+            view,
+            ..Default::default()
+        }
     }
 
     pub(crate) fn counts(&self) -> (usize, usize, i64) {
         match &self.listing {
             Some(l) => {
                 let folders = l.files.iter().filter(|f| f.is_directory).count();
-                let bytes: i64 = l.files.iter().filter(|f| !f.is_directory).map(|f| f.size.max(0)).sum();
+                let bytes: i64 = l
+                    .files
+                    .iter()
+                    .filter(|f| !f.is_directory)
+                    .map(|f| f.size.max(0))
+                    .sum();
                 (folders, l.files.len() - folders, bytes)
             }
             None => (0, 0, 0),
@@ -61,24 +69,36 @@ impl ExplorerState {
     }
 
     pub(crate) fn selected_items(&self) -> Vec<playlist::Item> {
-        let Some(listing) = &self.listing else { return Vec::new() };
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
         let mut items: Vec<playlist::Item> = listing
             .files
             .iter()
             .filter(|f| !f.is_directory && self.selected.contains(&f.name))
-            .map(|f| playlist::Item { path: join_path(&self.path, &f.name), name: f.name.clone(), size: f.size })
+            .map(|f| playlist::Item {
+                path: join_path(&self.path, &f.name),
+                name: f.name.clone(),
+                size: f.size,
+            })
             .collect();
         items.sort_by(|a, b| natural_cmp(&a.name, &b.name));
         items
     }
 
     pub(crate) fn folder_items(&self) -> Vec<playlist::Item> {
-        let Some(listing) = &self.listing else { return Vec::new() };
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
         let mut items: Vec<playlist::Item> = listing
             .files
             .iter()
             .filter(|f| !f.is_directory && is_media(&f.name))
-            .map(|f| playlist::Item { path: join_path(&self.path, &f.name), name: f.name.clone(), size: f.size })
+            .map(|f| playlist::Item {
+                path: join_path(&self.path, &f.name),
+                name: f.name.clone(),
+                size: f.size,
+            })
             .collect();
         items.sort_by(|a, b| natural_cmp(&a.name, &b.name));
         items
@@ -121,10 +141,18 @@ impl App {
         let rect = rect.shrink(if theme::is_twice() { 2.0 } else { 1.0 });
         let header_h = if rect.width() < 910.0 { 100.0 } else { 60.0 };
         let stacked = self.playlists.active.is_none()
-            && rect.width() < if self.explorer.selected.is_empty() { 820.0 } else { 1080.0 };
+            && rect.width()
+                < if self.explorer.selected.is_empty() {
+                    820.0
+                } else {
+                    1080.0
+                };
         let footer_h = if stacked { 84.0 } else { 44.0 };
         let header_rect = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
-        let footer_rect = Rect::from_min_size(pos2(rect.left(), rect.bottom() - footer_h), vec2(rect.width(), footer_h));
+        let footer_rect = Rect::from_min_size(
+            pos2(rect.left(), rect.bottom() - footer_h),
+            vec2(rect.width(), footer_h),
+        );
         let body_rect = Rect::from_min_max(
             pos2(rect.left(), header_rect.bottom()),
             pos2(rect.right(), footer_rect.top()),
@@ -134,14 +162,18 @@ impl App {
 
         let show_sidebar = body_rect.width() >= 680.0;
         let explorer_rect = if show_sidebar {
-            let sidebar_rect = Rect::from_min_size(body_rect.min, vec2(SIDEBAR_WIDTH, body_rect.height()));
+            let sidebar_rect =
+                Rect::from_min_size(body_rect.min, vec2(SIDEBAR_WIDTH, body_rect.height()));
             self.sidebar(ui, p, sidebar_rect);
             p.vline(
                 sidebar_rect.right(),
                 body_rect.top()..=body_rect.bottom(),
                 Stroke::new(1.0, BORDER_HALF()),
             );
-            Rect::from_min_max(pos2(sidebar_rect.right() + 1.0, body_rect.top()), body_rect.max)
+            Rect::from_min_max(
+                pos2(sidebar_rect.right() + 1.0, body_rect.top()),
+                body_rect.max,
+            )
         } else {
             body_rect
         };
@@ -225,26 +257,46 @@ impl App {
             pos2(rect.right() - 8.0, rect.top() + 2.0),
             pos2(rect.right() - 2.0, rect.bottom() - 2.0),
         );
-        let thumb_h = (view / self.explorer.content_h * track.height()).clamp(30.0_f32.min(track.height()), track.height());
+        let thumb_h = (view / self.explorer.content_h * track.height())
+            .clamp(30.0_f32.min(track.height()), track.height());
         let ratio = (self.explorer.scroll / max_scroll).clamp(0.0, 1.0);
         let thumb = Rect::from_min_size(
-            pos2(track.left(), track.top() + ratio * (track.height() - thumb_h)),
+            pos2(
+                track.left(),
+                track.top() + ratio * (track.height() - thumb_h),
+            ),
             vec2(track.width(), thumb_h),
         );
         let hit = Rect::from_min_max(pos2(rect.right() - 14.0, rect.top()), rect.max);
-        let resp = ui.interact(hit, ui.scope_id().with("explorer-scrollbar"), Sense::click_and_drag());
+        let resp = ui.interact(
+            hit,
+            ui.scope_id().with("explorer-scrollbar"),
+            Sense::click_and_drag(),
+        );
         if (resp.dragged() || resp.clicked()) && track.height() > thumb_h {
             if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                let rel = ((pos.y - track.top() - thumb_h * 0.5) / (track.height() - thumb_h)).clamp(0.0, 1.0);
+                let rel = ((pos.y - track.top() - thumb_h * 0.5) / (track.height() - thumb_h))
+                    .clamp(0.0, 1.0);
                 action.scroll = Some(rel * max_scroll);
             }
         }
         let active = resp.hovered() || resp.dragged();
-        p.rect_filled(track, CornerRadius::same(3), if active { SURFACE_ELEVATED() } else { SECONDARY_HALF() });
-        p.rect_filled(thumb, CornerRadius::same(3), if active { FOREGROUND() } else { MUTED() });
+        p.rect_filled(
+            track,
+            CornerRadius::same(3),
+            if active {
+                SURFACE_ELEVATED()
+            } else {
+                SECONDARY_HALF()
+            },
+        );
+        p.rect_filled(
+            thumb,
+            CornerRadius::same(3),
+            if active { FOREGROUND() } else { MUTED() },
+        );
         action
     }
-
 
     pub(crate) fn container_view(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let action = self.container_draw(ui, p, rect);
@@ -254,20 +306,43 @@ impl App {
     /// Capítulos guardados no contêiner aberto: só desenha e devolve o capítulo clicado.
     fn container_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> ExplorerAction {
         let mut action = ExplorerAction::default();
-        let Some(container) = self.reader.container.as_ref() else { return action };
+        let Some(container) = self.reader.container.as_ref() else {
+            return action;
+        };
         let header_h = 58.0;
         let row_h = 44.0;
         let height = header_h + container.chapters.len() as f32 * row_h + 8.0;
-        let scroll = self.explorer.scrolled(ui, rect, (height - rect.height()).max(0.0));
+        let scroll = self
+            .explorer
+            .scrolled(ui, rect, (height - rect.height()).max(0.0));
         action.content_h = Some(height);
         action.scroll = Some(scroll);
-        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - scroll), vec2(rect.width(), height));
+        let outer = Rect::from_min_size(
+            pos2(rect.left(), rect.top() - scroll),
+            vec2(rect.width(), height),
+        );
 
-        text(p, pos2(outer.left(), outer.top()), &container.title, font(15.0, 600), FOREGROUND());
+        text(
+            p,
+            pos2(outer.left(), outer.top()),
+            &container.title,
+            font(15.0, 600),
+            FOREGROUND(),
+        );
         let count = container.chapters.len();
         let hint = format!("{count} capítulos dentro deste arquivo — clique para abrir");
-        text(p, pos2(outer.left(), outer.top() + 22.0), &hint, font(12.0, 400), MUTED());
-        p.hline(outer.left()..=outer.right(), outer.top() + header_h - 8.0, Stroke::new(1.0, BORDER_HALF()));
+        text(
+            p,
+            pos2(outer.left(), outer.top() + 22.0),
+            &hint,
+            font(12.0, 400),
+            MUTED(),
+        );
+        p.hline(
+            outer.left()..=outer.right(),
+            outer.top() + header_h - 8.0,
+            Stroke::new(1.0, BORDER_HALF()),
+        );
 
         for (index, name) in container.chapters.iter().enumerate() {
             let row = Rect::from_min_size(
@@ -277,18 +352,31 @@ impl App {
             if !rect.intersects(row) {
                 continue;
             }
-            let resp = ui.interact(row.intersect(rect), ui.scope_id().with(("container-row", index)), Sense::click());
+            let resp = ui.interact(
+                row.intersect(rect),
+                ui.scope_id().with(("container-row", index)),
+                Sense::click(),
+            );
             if resp.hovered() {
                 p.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
             }
             icons::draw(
                 p,
-                Rect::from_min_size(pos2(row.left() + 6.0, row.center().y - 9.0), vec2(18.0, 18.0)),
+                Rect::from_min_size(
+                    pos2(row.left() + 6.0, row.center().y - 9.0),
+                    vec2(18.0, 18.0),
+                ),
                 Icon::File,
                 MUTED(),
                 2.0,
             );
-            text(p, pos2(row.left() + 34.0, row.center().y - 9.0), name, font(14.5, 500), FOREGROUND());
+            text(
+                p,
+                pos2(row.left() + 34.0, row.center().y - 9.0),
+                name,
+                font(14.5, 500),
+                FOREGROUND(),
+            );
             if resp.clicked() {
                 action.open_chapter = Some(name.clone());
             }
@@ -296,11 +384,18 @@ impl App {
         action
     }
 
-
-    pub(crate) fn grid(&self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) -> ExplorerAction {
+    pub(crate) fn grid(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        clip: Rect,
+        files: &[FileInfo],
+    ) -> ExplorerAction {
         let grid = grid_metrics(clip.width());
         let content_h = grid_total_h(files.len(), grid) + 8.0;
-        let scroll = self.explorer.scrolled(ui, clip, (content_h - clip.height()).max(0.0));
+        let scroll = self
+            .explorer
+            .scrolled(ui, clip, (content_h - clip.height()).max(0.0));
         let mut action = ExplorerAction {
             content_h: Some(content_h),
             scroll: Some(scroll),
@@ -341,14 +436,22 @@ impl App {
                 card
             };
             // Recorte no `clip`: card fora da área visível não pode roubar o clique do cabeçalho.
-            let resp = ui.interact(card_hit.intersect(clip), ui.scope_id().with(("card", i)), Sense::click());
+            let resp = ui.interact(
+                card_hit.intersect(clip),
+                ui.scope_id().with(("card", i)),
+                Sense::click(),
+            );
 
             if check_clicked {
                 action.select = Some((entry.name.clone(), !is_selected));
             } else if resp.double_clicked() && !entry.is_directory {
                 // Duplo clique em episódio: baixar (e cancela o play do primeiro clique).
                 action.clear_play = true;
-                action.download = Some((join_path(&self.explorer.path, &entry.name), entry.name.clone(), entry.size));
+                action.download = Some((
+                    join_path(&self.explorer.path, &entry.name),
+                    entry.name.clone(),
+                    entry.size,
+                ));
             } else if resp.clicked() {
                 let remote = join_path(&self.explorer.path, &entry.name);
                 if entry.is_directory {
@@ -359,21 +462,40 @@ impl App {
                 }
             }
             if resp.secondary_clicked() {
-                let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(card.center());
+                let pos = ui
+                    .input(|i| i.pointer.interact_pos())
+                    .unwrap_or(card.center());
                 let path = join_path(&self.explorer.path, &entry.name);
                 action.menu = Some((
                     pos,
                     if entry.is_directory {
-                        CtxTarget::Folder { path, name: entry.name.clone() }
+                        CtxTarget::Folder {
+                            path,
+                            name: entry.name.clone(),
+                        }
                     } else {
-                        CtxTarget::File { remote: path, name: entry.name.clone(), size: entry.size }
+                        CtxTarget::File {
+                            remote: path,
+                            name: entry.name.clone(),
+                            size: entry.size,
+                        }
                     },
                     now,
                 ));
             }
 
-            let state = CardState { hovered, selected: is_selected, focused: resp.has_focus() };
-            let spec = CardSpec { rect: card, check: check_visual, entry, index: i, state };
+            let state = CardState {
+                hovered,
+                selected: is_selected,
+                focused: resp.has_focus(),
+            };
+            let spec = CardSpec {
+                rect: card,
+                check: check_visual,
+                entry,
+                index: i,
+                state,
+            };
             if theme::is_twice() {
                 grid_card_twice(p, spec);
             } else {
@@ -384,16 +506,26 @@ impl App {
         action
     }
 
-
-    pub(crate) fn table(&self, ui: &mut egui::Ui, p: &egui::Painter, clip: Rect, files: &[FileInfo]) -> ExplorerAction {
+    pub(crate) fn table(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        clip: Rect,
+        files: &[FileInfo],
+    ) -> ExplorerAction {
         let height = table_height(files.len());
-        let scroll = self.explorer.scrolled(ui, clip, (height - clip.height()).max(0.0));
+        let scroll = self
+            .explorer
+            .scrolled(ui, clip, (height - clip.height()).max(0.0));
         let mut action = ExplorerAction {
             content_h: Some(height),
             scroll: Some(scroll),
             ..ExplorerAction::default()
         };
-        let outer = Rect::from_min_size(pos2(clip.left(), clip.top() - scroll), vec2(clip.width(), height));
+        let outer = Rect::from_min_size(
+            pos2(clip.left(), clip.top() - scroll),
+            vec2(clip.width(), height),
+        );
         let clipped = p.with_clip_rect(p.clip_rect().intersect(clip));
         let p = &clipped;
 
@@ -410,7 +542,17 @@ impl App {
         let inner_w = outer.right() - 1.0 - inner_left;
         let cols = table_cols(self.explorer.table_cols, inner_w);
         let head = Rect::from_min_size(pos2(inner_left, outer.top()), vec2(inner_w, TABLE_HEAD_H));
-        self.table_head(ui, p, HeadSpec { files, rect: head, cols, clip }, &mut action);
+        self.table_head(
+            ui,
+            p,
+            HeadSpec {
+                files,
+                rect: head,
+                cols,
+                clip,
+            },
+            &mut action,
+        );
 
         let now = ui.input(|i| i.time);
 
@@ -419,7 +561,17 @@ impl App {
             if !clip.intersects(row) {
                 continue;
             }
-            match self.table_row(ui, p, RowSpec { row, entry, index: i, cols }, &mut action) {
+            match self.table_row(
+                ui,
+                p,
+                RowSpec {
+                    row,
+                    entry,
+                    index: i,
+                    cols,
+                },
+                &mut action,
+            ) {
                 RowAction::None => {}
                 RowAction::Open => action.nav = Some(join_path(&self.explorer.path, &entry.name)),
                 RowAction::OpenClick => {
@@ -428,18 +580,27 @@ impl App {
                     action.nav = Some(remote);
                 }
                 RowAction::Download => {
-                    action.download =
-                        Some((join_path(&self.explorer.path, &entry.name), entry.name.clone(), entry.size))
+                    action.download = Some((
+                        join_path(&self.explorer.path, &entry.name),
+                        entry.name.clone(),
+                        entry.size,
+                    ))
                 }
                 RowAction::Play => {
-                    action.play =
-                        Some((now + PLAY_CLICK_DELAY, join_path(&self.explorer.path, &entry.name), entry.name.clone()))
+                    action.play = Some((
+                        now + PLAY_CLICK_DELAY,
+                        join_path(&self.explorer.path, &entry.name),
+                        entry.name.clone(),
+                    ))
                 }
                 RowAction::Menu(pos) => {
                     action.menu = Some((
                         pos,
                         if entry.is_directory {
-                            CtxTarget::Folder { path: join_path(&self.explorer.path, &entry.name), name: entry.name.clone() }
+                            CtxTarget::Folder {
+                                path: join_path(&self.explorer.path, &entry.name),
+                                name: entry.name.clone(),
+                            }
                         } else {
                             CtxTarget::File {
                                 remote: join_path(&self.explorer.path, &entry.name),
@@ -457,10 +618,27 @@ impl App {
     }
 
     /// Faixa de títulos da lista: marcar todos, nome das colunas e as divisórias arrastáveis.
-    fn table_head(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: HeadSpec, action: &mut ExplorerAction) {
-        let HeadSpec { files, rect: head, cols, clip } = spec;
-        let all_selected = !files.is_empty() && files.iter().all(|f| self.explorer.selected.contains(&f.name));
-        let hdr_chk_hit = Rect::from_min_size(pos2(head.left() + 8.0, head.center().y - HIT_BOX / 2.0), vec2(HIT_BOX, HIT_BOX));
+    fn table_head(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        spec: HeadSpec,
+        action: &mut ExplorerAction,
+    ) {
+        let HeadSpec {
+            files,
+            rect: head,
+            cols,
+            clip,
+        } = spec;
+        let all_selected = !files.is_empty()
+            && files
+                .iter()
+                .all(|f| self.explorer.selected.contains(&f.name));
+        let hdr_chk_hit = Rect::from_min_size(
+            pos2(head.left() + 8.0, head.center().y - HIT_BOX / 2.0),
+            vec2(HIT_BOX, HIT_BOX),
+        );
         let hdr_chk_vis = Rect::from_center_size(hdr_chk_hit.center(), vec2(CHK_VIS, CHK_VIS));
         if draw_checkbox(
             ui,
@@ -488,10 +666,20 @@ impl App {
         ];
         let mut hx = head.left() + cols.check_w;
         for (label, cw) in headers {
-            text(p, pos2(hx + 8.0, head.center().y - 9.0), label, font(14.0, 500), MUTED());
+            text(
+                p,
+                pos2(hx + 8.0, head.center().y - 9.0),
+                label,
+                font(14.0, 500),
+                MUTED(),
+            );
             hx += cw;
         }
-        p.hline(head.left()..=head.right(), head.bottom(), Stroke::new(1.0, BORDER_THIRD()));
+        p.hline(
+            head.left()..=head.right(),
+            head.bottom(),
+            Stroke::new(1.0, BORDER_THIRD()),
+        );
 
         // Divisórias arrastáveis (estilo Explorer): 8 px sobre a borda, cursor de resize.
         // A última (Modificado|Ações) fica fixa: a largura de Ações vem da direita.
@@ -499,7 +687,8 @@ impl App {
         let mut bx = head.left() + cols.check_w;
         for i in 0..2 {
             bx += widths[i];
-            let hit = Rect::from_min_size(pos2(bx - 4.0, head.top()), vec2(8.0, head.height())).intersect(clip);
+            let hit = Rect::from_min_size(pos2(bx - 4.0, head.top()), vec2(8.0, head.height()))
+                .intersect(clip);
             let resp = ui.interact(hit, ui.scope_id().with(("col-resize", i)), Sense::drag());
             if resp.hovered() || resp.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -512,23 +701,54 @@ impl App {
     }
 
     /// Uma linha da lista: marcação, ícone, nome, tamanho, data e o botão de ação.
-    fn table_row(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: RowSpec, action: &mut ExplorerAction) -> RowAction {
-        let RowSpec { row, entry, index: i, cols } = spec;
+    fn table_row(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        spec: RowSpec,
+        action: &mut ExplorerAction,
+    ) -> RowAction {
+        let RowSpec {
+            row,
+            entry,
+            index: i,
+            cols,
+        } = spec;
         let is_selected = self.explorer.selected.contains(&entry.name);
-        let chk_hit = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - HIT_BOX / 2.0), vec2(HIT_BOX, HIT_BOX));
+        let chk_hit = Rect::from_min_size(
+            pos2(row.left() + 8.0, row.center().y - HIT_BOX / 2.0),
+            vec2(HIT_BOX, HIT_BOX),
+        );
         let chk_vis = Rect::from_center_size(chk_hit.center(), vec2(CHK_VIS, CHK_VIS));
-        let act_btn = Rect::from_min_size(pos2(row.right() - cols.action_w + 16.0, row.center().y - HIT_BOX / 2.0), vec2(HIT_BOX, HIT_BOX));
-        let row_hit = Rect::from_min_max(pos2(chk_hit.right(), row.top()), pos2(act_btn.left(), row.bottom()));
+        let act_btn = Rect::from_min_size(
+            pos2(
+                row.right() - cols.action_w + 16.0,
+                row.center().y - HIT_BOX / 2.0,
+            ),
+            vec2(HIT_BOX, HIT_BOX),
+        );
+        let row_hit = Rect::from_min_max(
+            pos2(chk_hit.right(), row.top()),
+            pos2(act_btn.left(), row.bottom()),
+        );
         let clip = p.clip_rect();
 
         // Recorte no `clip`: linha fora da área visível não pode roubar o clique do cabeçalho.
-        let resp = ui.interact(row_hit.intersect(clip), ui.scope_id().with(("row", i)), Sense::click());
+        let resp = ui.interact(
+            row_hit.intersect(clip),
+            ui.scope_id().with(("row", i)),
+            Sense::click(),
+        );
         let hovered = ui.rect_contains_pointer(row.intersect(clip));
         if hovered || is_selected {
             p.rect_filled(row, CornerRadius::same(0), SECONDARY_HALF());
         }
         if i > 0 {
-            p.hline(row.left()..=row.right(), row.top(), Stroke::new(1.0, BORDER_THIRD()));
+            p.hline(
+                row.left()..=row.right(),
+                row.top(),
+                Stroke::new(1.0, BORDER_THIRD()),
+            );
         }
         draw_focus_ring(p, row, 0, resp.has_focus());
 
@@ -548,9 +768,20 @@ impl App {
 
         icons::draw(
             p,
-            Rect::from_min_size(pos2(row.left() + cols.check_w + 8.0, row.center().y - 10.0), vec2(20.0, 20.0)),
-            if entry.is_directory { Icon::Folder } else { Icon::File },
-            if entry.is_directory { PRIMARY() } else { MUTED() },
+            Rect::from_min_size(
+                pos2(row.left() + cols.check_w + 8.0, row.center().y - 10.0),
+                vec2(20.0, 20.0),
+            ),
+            if entry.is_directory {
+                Icon::Folder
+            } else {
+                Icon::File
+            },
+            if entry.is_directory {
+                PRIMARY()
+            } else {
+                MUTED()
+            },
             2.0,
         );
         let nome = NameSpec {
@@ -563,21 +794,35 @@ impl App {
         explorer_entry_name(p, nome);
         text(
             p,
-            pos2(row.left() + cols.check_w + cols.name_w + 8.0, row.center().y - 9.0),
+            pos2(
+                row.left() + cols.check_w + cols.name_w + 8.0,
+                row.center().y - 9.0,
+            ),
             &table_size_label(entry),
             font(14.0, 400),
             MUTED(),
         );
         text(
             p,
-            pos2(row.left() + cols.check_w + cols.name_w + cols.size_w + 8.0, row.center().y - 9.0),
+            pos2(
+                row.left() + cols.check_w + cols.name_w + cols.size_w + 8.0,
+                row.center().y - 9.0,
+            ),
             &format_date(&entry.modified),
             font(14.0, 400),
             MUTED(),
         );
 
-        let act_icon = if entry.is_directory { Icon::ChevronRight } else { Icon::Download };
-        let act_tip = if entry.is_directory { "Abrir pasta" } else { "Baixar arquivo" };
+        let act_icon = if entry.is_directory {
+            Icon::ChevronRight
+        } else {
+            Icon::Download
+        };
+        let act_tip = if entry.is_directory {
+            "Abrir pasta"
+        } else {
+            "Baixar arquivo"
+        };
         let act_resp = icon_button(
             ui,
             p,
@@ -593,22 +838,31 @@ impl App {
 
         if act_resp.clicked() {
             // Botão de ação: baixar arquivo ou abrir pasta.
-            return if entry.is_directory { RowAction::Open } else { RowAction::Download };
+            return if entry.is_directory {
+                RowAction::Open
+            } else {
+                RowAction::Download
+            };
         }
         if resp.double_clicked() && !entry.is_directory {
             action.clear_play = true;
             return RowAction::Download;
         }
         if resp.clicked() {
-            return if entry.is_directory { RowAction::OpenClick } else { RowAction::Play };
+            return if entry.is_directory {
+                RowAction::OpenClick
+            } else {
+                RowAction::Play
+            };
         }
         if resp.secondary_clicked() {
-            let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(row.center());
+            let pos = ui
+                .input(|i| i.pointer.interact_pos())
+                .unwrap_or(row.center());
             return RowAction::Menu(pos);
         }
         RowAction::None
     }
-
 }
 
 /// Alvo de clique padrão das linhas e do cartão: o checkbox e o botão de ação.
@@ -707,12 +961,21 @@ fn table_cols(pref: Option<[f32; 3]>, inner_w: f32) -> TableCols {
     let check_w = 48.0;
     let action_w = 72.0;
     let [name_w, size_w, date_w] = fit_table_cols(pref, inner_w, check_w, action_w);
-    TableCols { check_w, name_w, size_w, date_w, action_w }
+    TableCols {
+        check_w,
+        name_w,
+        size_w,
+        date_w,
+        action_w,
+    }
 }
 
 /// Retângulo da linha `i`, logo abaixo da faixa de títulos.
 fn table_row_rect(inner_left: f32, inner_w: f32, head_bottom: f32, i: usize) -> Rect {
-    Rect::from_min_size(pos2(inner_left, head_bottom + i as f32 * TABLE_ROW_H), vec2(inner_w, TABLE_ROW_H))
+    Rect::from_min_size(
+        pos2(inner_left, head_bottom + i as f32 * TABLE_ROW_H),
+        vec2(inner_w, TABLE_ROW_H),
+    )
 }
 
 /// Coluna de tamanho: travessão para pasta, tamanho por extenso para arquivo.
@@ -774,7 +1037,13 @@ fn grid_metrics(width: f32) -> GridMetrics {
     let row_gap = if twice { 26.0 } else { 16.0 };
     let top_pad = if twice { 16.0 } else { 4.0 };
     let card_w = (width - gap * (cols as f32 - 1.0)) / cols as f32;
-    GridMetrics { cols, gap, row_gap, top_pad, card_w }
+    GridMetrics {
+        cols,
+        gap,
+        row_gap,
+        top_pad,
+        card_w,
+    }
 }
 
 /// Altura que a grade ocupa, contando os respiros entre as linhas.
@@ -795,11 +1064,18 @@ fn grid_card_rect(clip: Rect, i: usize, grid: GridMetrics, scroll: f32) -> Rect 
 /// Com o rato em cima, o cartão e o checkbox sobem 4 pixels. Devolve o cartão, a área clicável do
 /// checkbox e o desenho dele.
 fn grid_hover_lift(card: Rect, hovered: bool) -> (Rect, Rect, Rect) {
-    let check_hit = Rect::from_min_size(pos2(card.right() - 36.0, card.top() + 10.0), vec2(HIT_BOX, HIT_BOX));
+    let check_hit = Rect::from_min_size(
+        pos2(card.right() - 36.0, card.top() + 10.0),
+        vec2(HIT_BOX, HIT_BOX),
+    );
     let check_visual = Rect::from_center_size(check_hit.center(), vec2(CHK_VIS, CHK_VIS));
     if hovered {
         let up = vec2(0.0, -4.0);
-        (card.translate(up), check_hit.translate(up), check_visual.translate(up))
+        (
+            card.translate(up),
+            check_hit.translate(up),
+            check_visual.translate(up),
+        )
     } else {
         (card, check_hit, check_visual)
     }
@@ -808,25 +1084,56 @@ fn grid_hover_lift(card: Rect, hovered: bool) -> (Rect, Rect, Rect) {
 /// Linha de apoio do cartão: pasta ou tamanho, e a data.
 fn card_meta(entry: &FileInfo, twice: bool) -> String {
     if entry.is_directory {
-        format!("{} • {}", if twice { "pasta" } else { "Folder" }, format_date(&entry.modified))
+        format!(
+            "{} • {}",
+            if twice { "pasta" } else { "Folder" },
+            format_date(&entry.modified)
+        )
     } else {
-        format!("{} • {}", format_size(entry.size), format_date(&entry.modified))
+        format!(
+            "{} • {}",
+            format_size(entry.size),
+            format_date(&entry.modified)
+        )
     }
 }
 
 /// Cartão do tema TWICE: pasta com aba colorida ou arquivo com tile neutro.
 fn grid_card_twice(p: &egui::Painter, spec: CardSpec) {
-    let CardSpec { rect: card, check: check_visual, entry, index: i, state } = spec;
-    let CardState { hovered, selected, focused } = state;
-    let card = if hovered { card.translate(vec2(-2.0, -2.0)) } else { card };
-    let off = if hovered { vec2(6.0, 6.0) } else { vec2(4.0, 4.0) };
+    let CardSpec {
+        rect: card,
+        check: check_visual,
+        entry,
+        index: i,
+        state,
+    } = spec;
+    let CardState {
+        hovered,
+        selected,
+        focused,
+    } = state;
+    let card = if hovered {
+        card.translate(vec2(-2.0, -2.0))
+    } else {
+        card
+    };
+    let off = if hovered {
+        vec2(6.0, 6.0)
+    } else {
+        vec2(4.0, 4.0)
+    };
     let (card_bg, title_fg, meta_fg, tile_bg) = if entry.is_directory {
         theme::twice_folder_palette(i)
     } else {
         (SURFACE(), FOREGROUND(), MUTED(), SURFACE_ELEVATED())
     };
     let card_rad = if entry.is_directory {
-        CornerRadius { nw: 0, ne: 18, sw: 18, se: 18 }
+        CornerRadius {
+            nw: 0,
+            ne: 18,
+            sw: 18,
+            se: 18,
+        }
     } else {
         CornerRadius::same(18)
     };
@@ -841,19 +1148,38 @@ fn grid_card_twice(p: &egui::Painter, spec: CardSpec) {
         BORDER()
     };
     if neon && (hovered || selected || card_bg == theme::APRICOT) {
-        twice_glow(p, card, card_rad, if hovered { PRIMARY() } else { outline }, 34);
+        twice_glow(
+            p,
+            card,
+            card_rad,
+            if hovered { PRIMARY() } else { outline },
+            34,
+        );
     } else {
         p.rect_filled(card.translate(off), card_rad, SHADOW());
     }
     if entry.is_directory {
-        let tab = Rect::from_min_size(pos2(card.left(), card.top() - 10.0), vec2(card.width() * 0.42, 12.0));
-        let tab_rad = CornerRadius { nw: 8, ne: 12, sw: 0, se: 0 };
+        let tab = Rect::from_min_size(
+            pos2(card.left(), card.top() - 10.0),
+            vec2(card.width() * 0.42, 12.0),
+        );
+        let tab_rad = CornerRadius {
+            nw: 8,
+            ne: 12,
+            sw: 0,
+            se: 0,
+        };
         p.rect_filled(tab, tab_rad, card_bg);
         // Contorno apenas em volta da aba (esquerda, topo, direita) para unir com o corpo da pasta.
         p.rect_stroke(tab, tab_rad, Stroke::new(2.0, outline), StrokeKind::Inside);
     }
     p.rect_filled(card, card_rad, card_bg);
-    p.rect_stroke(card, card_rad, Stroke::new(if selected { 3.0 } else { 2.0 }, outline), StrokeKind::Inside);
+    p.rect_stroke(
+        card,
+        card_rad,
+        Stroke::new(if selected { 3.0 } else { 2.0 }, outline),
+        StrokeKind::Inside,
+    );
     if entry.is_directory {
         // Cobre a linha interna entre a aba e o topo esquerdo do card.
         p.line_segment(
@@ -866,9 +1192,17 @@ fn grid_card_twice(p: &egui::Painter, spec: CardSpec) {
     }
     draw_focus_ring(p, card, 18, focused);
 
-    let tile = Rect::from_min_size(card.min + vec2(CARD_PAD, CARD_PAD), vec2(CARD_TILE, CARD_TILE));
+    let tile = Rect::from_min_size(
+        card.min + vec2(CARD_PAD, CARD_PAD),
+        vec2(CARD_TILE, CARD_TILE),
+    );
     p.rect_filled(tile, CornerRadius::same(RADIUS_TILE), tile_bg);
-    p.rect_stroke(tile, CornerRadius::same(RADIUS_TILE), Stroke::new(2.0, BORDER()), StrokeKind::Inside);
+    p.rect_stroke(
+        tile,
+        CornerRadius::same(RADIUS_TILE),
+        Stroke::new(2.0, BORDER()),
+        StrokeKind::Inside,
+    );
     let icon_color = if neon && !entry.is_directory {
         FOREGROUND()
     } else if entry.is_directory && i % 3 == 2 {
@@ -879,7 +1213,11 @@ fn grid_card_twice(p: &egui::Painter, spec: CardSpec) {
     icons::draw(
         p,
         Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
-        if entry.is_directory { Icon::Folder } else { Icon::File },
+        if entry.is_directory {
+            Icon::Folder
+        } else {
+            Icon::File
+        },
         icon_color,
         2.0,
     );
@@ -894,18 +1232,42 @@ fn grid_card_twice(p: &egui::Painter, spec: CardSpec) {
         color: title_fg,
     };
     explorer_entry_name(p, nome);
-    text(p, pos2(card.left() + 81.0, card.top() + 43.0), &card_meta(entry, true), font(12.0, 600), meta_fg);
+    text(
+        p,
+        pos2(card.left() + 81.0, card.top() + 43.0),
+        &card_meta(entry, true),
+        font(12.0, 600),
+        meta_fg,
+    );
 }
 
 /// Cartão do tema padrão: pasta com tile em gradiente, arquivo com tile elevado.
 fn grid_card_plain(p: &egui::Painter, spec: CardSpec) {
-    let CardSpec { rect: card, check: check_visual, entry, state, .. } = spec;
-    let CardState { hovered, selected, focused } = state;
-    p.rect_filled(card.translate(vec2(0.0, 1.0)), CornerRadius::same(RADIUS_CARD), SHADOW());
+    let CardSpec {
+        rect: card,
+        check: check_visual,
+        entry,
+        state,
+        ..
+    } = spec;
+    let CardState {
+        hovered,
+        selected,
+        focused,
+    } = state;
+    p.rect_filled(
+        card.translate(vec2(0.0, 1.0)),
+        CornerRadius::same(RADIUS_CARD),
+        SHADOW(),
+    );
     p.rect_filled(
         card,
         CornerRadius::same(RADIUS_CARD),
-        if hovered || selected { SECONDARY_HALF() } else { SURFACE() },
+        if hovered || selected {
+            SECONDARY_HALF()
+        } else {
+            SURFACE()
+        },
     );
     p.rect_stroke(
         card,
@@ -924,7 +1286,10 @@ fn grid_card_plain(p: &egui::Painter, spec: CardSpec) {
     );
     draw_focus_ring(p, card, RADIUS_CARD, focused);
 
-    let tile = Rect::from_min_size(card.min + vec2(CARD_PAD, CARD_PAD), vec2(CARD_TILE, CARD_TILE));
+    let tile = Rect::from_min_size(
+        card.min + vec2(CARD_PAD, CARD_PAD),
+        vec2(CARD_TILE, CARD_TILE),
+    );
     if entry.is_directory {
         gradient_rect(p, tile, RADIUS_TILE, PRIMARY(), PRIMARY_70());
     } else {
@@ -933,7 +1298,11 @@ fn grid_card_plain(p: &egui::Painter, spec: CardSpec) {
     icons::draw(
         p,
         Rect::from_center_size(tile.center(), vec2(22.0, 22.0)),
-        if entry.is_directory { Icon::Folder } else { Icon::File },
+        if entry.is_directory {
+            Icon::Folder
+        } else {
+            Icon::File
+        },
         if entry.is_directory { WHITE() } else { MUTED() },
         2.0,
     );
@@ -951,11 +1320,23 @@ fn grid_card_plain(p: &egui::Painter, spec: CardSpec) {
         color: if hovered { PRIMARY() } else { FOREGROUND() },
     };
     explorer_entry_name(p, nome);
-    text(p, pos2(card.left() + 81.0, card.top() + 43.0), &card_meta(entry, false), font(12.0, 400), MUTED());
+    text(
+        p,
+        pos2(card.left() + 81.0, card.top() + 43.0),
+        &card_meta(entry, false),
+        font(12.0, 400),
+        MUTED(),
+    );
 }
 
 fn explorer_entry_name(p: &egui::Painter, spec: NameSpec) {
-    let NameSpec { pos, width, entry, font: file_font, color } = spec;
+    let NameSpec {
+        pos,
+        width,
+        entry,
+        font: file_font,
+        color,
+    } = spec;
     if entry.is_directory && is_twice_dark() {
         const SIZE: f32 = 17.0;
         let format = egui::TextFormat {
@@ -990,9 +1371,14 @@ impl App {
     }
 
     fn ctx_menu_draw(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) -> CtxAction {
-        let Some((pos, target, opened)) = self.ctx_menu.clone() else { return CtxAction::None };
+        let Some((pos, target, opened)) = self.ctx_menu.clone() else {
+            return CtxAction::None;
+        };
         let rows: Vec<(&str, Icon)> = match &target {
-            CtxTarget::File { .. } => vec![("Baixar episódio", Icon::Download), ("Reproduzir no player", Icon::Play)],
+            CtxTarget::File { .. } => vec![
+                ("Baixar episódio", Icon::Download),
+                ("Reproduzir no player", Icon::Play),
+            ],
             CtxTarget::Folder { .. } => vec![
                 ("Baixar a pasta", Icon::Download),
                 ("Baixar somente pastas", Icon::Folder),
@@ -1014,12 +1400,25 @@ impl App {
         let clicked = ui.input(|i| i.pointer.any_click());
         let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
         // O clique que abre o menu é o mesmo que o fecharia: só fecha depois desse frame.
-        if esc || (clicked && now - opened > 0.05 && pointer.map(|q| !panel.contains(q)).unwrap_or(true)) {
+        if esc
+            || (clicked
+                && now - opened > 0.05
+                && pointer.map(|q| !panel.contains(q)).unwrap_or(true))
+        {
             return CtxAction::Close;
         }
-        p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
+        p.rect_filled(
+            panel.translate(vec2(0.0, 4.0)),
+            CornerRadius::same(RADIUS_TABLE),
+            SHADOW(),
+        );
         p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
+        p.rect_stroke(
+            panel,
+            CornerRadius::same(RADIUS_TABLE),
+            Stroke::new(1.0, BORDER()),
+            StrokeKind::Inside,
+        );
         let mut pick = None;
         for (i, (label, icon)) in rows.iter().enumerate() {
             let row = Rect::from_min_size(
@@ -1034,15 +1433,27 @@ impl App {
                 p,
                 Rect::from_center_size(pos2(row.left() + 16.0, row.center().y), vec2(14.0, 14.0)),
                 *icon,
-                if resp.hovered() { FOREGROUND() } else { MUTED() },
+                if resp.hovered() {
+                    FOREGROUND()
+                } else {
+                    MUTED()
+                },
                 2.0,
             );
-            text(p, pos2(row.left() + 34.0, row.center().y - 8.0), label, font(13.0, 500), FOREGROUND());
+            text(
+                p,
+                pos2(row.left() + 34.0, row.center().y - 8.0),
+                label,
+                font(13.0, 500),
+                FOREGROUND(),
+            );
             if resp.clicked() {
                 pick = Some(i);
             }
         }
-        let Some(i) = pick else { return CtxAction::None };
+        let Some(i) = pick else {
+            return CtxAction::None;
+        };
         CtxAction::Pick(target, i)
     }
 
@@ -1117,9 +1528,21 @@ mod tests {
         let grid = grid_metrics(1296.0);
         let linha = ROW_H + grid.row_gap;
 
-        assert_eq!(grid_total_h(0, grid), grid.top_pad, "sem itens, só o respiro do topo");
-        assert_eq!(grid_total_h(3, grid), grid.top_pad + linha, "três itens, uma linha");
-        assert_eq!(grid_total_h(4, grid), grid.top_pad + linha * 2.0, "o quarto abre a segunda linha");
+        assert_eq!(
+            grid_total_h(0, grid),
+            grid.top_pad,
+            "sem itens, só o respiro do topo"
+        );
+        assert_eq!(
+            grid_total_h(3, grid),
+            grid.top_pad + linha,
+            "três itens, uma linha"
+        );
+        assert_eq!(
+            grid_total_h(4, grid),
+            grid.top_pad + linha * 2.0,
+            "o quarto abre a segunda linha"
+        );
         assert_eq!(grid_total_h(9, grid), grid.top_pad + linha * 3.0);
     }
 
@@ -1133,13 +1556,20 @@ mod tests {
         assert_eq!(primeiro.size(), vec2(grid.card_w, ROW_H));
 
         let segunda_coluna = grid_card_rect(clip, 1, grid, 0.0);
-        assert_eq!(segunda_coluna.left() - primeiro.left(), grid.card_w + grid.gap);
+        assert_eq!(
+            segunda_coluna.left() - primeiro.left(),
+            grid.card_w + grid.gap
+        );
 
         let segunda_linha = grid_card_rect(clip, grid.cols, grid, 0.0);
         assert_eq!(segunda_linha.top() - primeiro.top(), ROW_H + grid.row_gap);
 
         let rolado = grid_card_rect(clip, 0, grid, 40.0);
-        assert_eq!(rolado.top(), primeiro.top() - 40.0, "a rolagem sobe o cartão");
+        assert_eq!(
+            rolado.top(),
+            primeiro.top() - 40.0,
+            "a rolagem sobe o cartão"
+        );
     }
 
     #[test]
@@ -1150,12 +1580,20 @@ mod tests {
         assert_eq!(parado, card);
         assert_eq!(check_hit.min, pos2(card.right() - 36.0, card.top() + 10.0));
         assert_eq!(check_hit.size(), vec2(32.0, 32.0));
-        assert_eq!(check_visual.size(), vec2(20.0, 20.0), "o desenho é menor que a área do clique");
+        assert_eq!(
+            check_visual.size(),
+            vec2(20.0, 20.0),
+            "o desenho é menor que a área do clique"
+        );
         assert_eq!(check_visual.center(), check_hit.center());
 
         let (hover, check_hit_hover, check_visual_hover) = grid_hover_lift(card, true);
         assert_eq!(hover.top(), card.top() - 4.0, "o cartão sobe 4 pixels");
-        assert_eq!(check_hit_hover.top(), check_hit.top() - 4.0, "o checkbox acompanha");
+        assert_eq!(
+            check_hit_hover.top(),
+            check_hit.top() - 4.0,
+            "o checkbox acompanha"
+        );
         assert_eq!(check_visual_hover.center().y, check_visual.center().y - 4.0);
         assert_eq!(hover.bottom(), card.bottom() - 4.0);
     }
@@ -1163,12 +1601,21 @@ mod tests {
     #[test]
     fn a_linha_de_apoio_diz_pasta_ou_tamanho_e_a_data() {
         let data_pasta = format_date("2026-11-04T03:00:00Z");
-        assert_eq!(card_meta(&pasta("Animes"), false), format!("Folder • {data_pasta}"));
-        assert_eq!(card_meta(&pasta("Animes"), true), format!("pasta • {data_pasta}"));
+        assert_eq!(
+            card_meta(&pasta("Animes"), false),
+            format!("Folder • {data_pasta}")
+        );
+        assert_eq!(
+            card_meta(&pasta("Animes"), true),
+            format!("pasta • {data_pasta}")
+        );
 
         let data_arquivo = format_date("2026-12-16T03:00:00Z");
         let tamanho = format_size(123456789);
-        assert_eq!(card_meta(&arquivo("a.mkv", 123456789), false), format!("{tamanho} • {data_arquivo}"));
+        assert_eq!(
+            card_meta(&arquivo("a.mkv", 123456789), false),
+            format!("{tamanho} • {data_arquivo}")
+        );
         assert_eq!(
             card_meta(&arquivo("a.mkv", 123456789), true),
             format!("{tamanho} • {data_arquivo}"),
@@ -1188,14 +1635,23 @@ mod tests {
         let primeira = table_row_rect(21.0, 900.0, 60.0, 0);
         assert_eq!(primeira.min, pos2(21.0, 60.0));
         assert_eq!(primeira.size(), vec2(900.0, TABLE_ROW_H));
-        assert_eq!(table_row_rect(21.0, 900.0, 60.0, 1).top() - primeira.top(), TABLE_ROW_H);
-        assert_eq!(table_row_rect(21.0, 900.0, 60.0, 3).top(), 60.0 + 3.0 * TABLE_ROW_H);
+        assert_eq!(
+            table_row_rect(21.0, 900.0, 60.0, 1).top() - primeira.top(),
+            TABLE_ROW_H
+        );
+        assert_eq!(
+            table_row_rect(21.0, 900.0, 60.0, 3).top(),
+            60.0 + 3.0 * TABLE_ROW_H
+        );
     }
 
     #[test]
     fn a_coluna_de_tamanho_da_lista_diz_travessao_para_pasta() {
         assert_eq!(table_size_label(&pasta("Animes")), "—");
-        assert_eq!(table_size_label(&arquivo("a.mkv", 123456789)), format_size(123456789));
+        assert_eq!(
+            table_size_label(&arquivo("a.mkv", 123456789)),
+            format_size(123456789)
+        );
     }
 
     #[test]
@@ -1204,7 +1660,10 @@ mod tests {
         assert_eq!(cols.check_w, 48.0);
         assert_eq!(cols.action_w, 72.0);
         // As três colunas elásticas mais as duas fixas preenchem a largura interna.
-        assert_eq!(cols.name_w + cols.size_w + cols.date_w + cols.check_w + cols.action_w, 1000.0);
+        assert_eq!(
+            cols.name_w + cols.size_w + cols.date_w + cols.check_w + cols.action_w,
+            1000.0
+        );
 
         // O que veio do arrasto é respeitado no tamanho e na data; o nome fica com o resto.
         let arrastadas = table_cols(Some([1.0, 120.0, 150.0]), 1000.0);
@@ -1214,7 +1673,11 @@ mod tests {
     /// Explorador com uma pasta aberta: é o que as contas e os itens de playlist olham.
     fn pasta_aberta(files: Vec<FileInfo>) -> ExplorerState {
         ExplorerState {
-            listing: Some(DirectoryListing { path: "Animes/Letra B".to_owned(), parent: None, files }),
+            listing: Some(DirectoryListing {
+                path: "Animes/Letra B".to_owned(),
+                parent: None,
+                files,
+            }),
             path: "Animes/Letra B".to_owned(),
             ..ExplorerState::default()
         }
@@ -1222,9 +1685,17 @@ mod tests {
 
     #[test]
     fn a_contagem_separa_pastas_de_arquivos_e_nao_soma_byte_de_pasta() {
-        let st = pasta_aberta(vec![pasta("Bocchi"), arquivo("a.mkv", 100), arquivo("b.mkv", 20)]);
+        let st = pasta_aberta(vec![
+            pasta("Bocchi"),
+            arquivo("a.mkv", 100),
+            arquivo("b.mkv", 20),
+        ]);
         assert_eq!(st.counts(), (1, 2, 120));
-        assert_eq!(ExplorerState::default().counts(), (0, 0, 0), "sem listagem nao ha o que contar");
+        assert_eq!(
+            ExplorerState::default().counts(),
+            (0, 0, 0),
+            "sem listagem nao ha o que contar"
+        );
     }
 
     #[test]
@@ -1243,7 +1714,11 @@ mod tests {
 
     #[test]
     fn a_selecao_devolve_so_arquivo_marcado_e_ignora_pasta() {
-        let mut st = pasta_aberta(vec![arquivo("a.mkv", 1), arquivo("b.mkv", 2), pasta("Extras")]);
+        let mut st = pasta_aberta(vec![
+            arquivo("a.mkv", 1),
+            arquivo("b.mkv", 2),
+            pasta("Extras"),
+        ]);
         st.selected.insert("b.mkv".to_owned());
         st.selected.insert("Extras".to_owned());
         let items = st.selected_items();
@@ -1254,13 +1729,26 @@ mod tests {
     #[test]
     fn a_rolagem_trava_no_fim_da_lista() {
         let ctx = egui::Context::default();
-        let mut st = ExplorerState { scroll: 500.0, ..ExplorerState::default() };
-        let mut out = ctx.run_ui(Default::default(), |ui| st.handle_scroll(ui, Rect::NOTHING, 120.0));
+        let mut st = ExplorerState {
+            scroll: 500.0,
+            ..ExplorerState::default()
+        };
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            st.handle_scroll(ui, Rect::NOTHING, 120.0)
+        });
         out.textures_delta.clear();
-        assert_eq!(st.scroll, 120.0, "sem isso a lista fica com espaco vazio embaixo");
+        assert_eq!(
+            st.scroll, 120.0,
+            "sem isso a lista fica com espaco vazio embaixo"
+        );
 
-        let mut em_cima = ExplorerState { scroll: -30.0, ..ExplorerState::default() };
-        let mut out = ctx.run_ui(Default::default(), |ui| em_cima.handle_scroll(ui, Rect::NOTHING, 120.0));
+        let mut em_cima = ExplorerState {
+            scroll: -30.0,
+            ..ExplorerState::default()
+        };
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            em_cima.handle_scroll(ui, Rect::NOTHING, 120.0)
+        });
         out.textures_delta.clear();
         assert_eq!(em_cima.scroll, 0.0);
     }
@@ -1268,9 +1756,16 @@ mod tests {
     #[test]
     fn a_rolagem_de_quem_so_desenha_devolve_o_valor_e_nao_grava() {
         let ctx = egui::Context::default();
-        let st = ExplorerState { scroll: 500.0, ..ExplorerState::default() };
+        let st = ExplorerState {
+            scroll: 500.0,
+            ..ExplorerState::default()
+        };
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            assert_eq!(st.scrolled(ui, Rect::NOTHING, 120.0), 120.0, "já vem travada no que cabe");
+            assert_eq!(
+                st.scrolled(ui, Rect::NOTHING, 120.0),
+                120.0,
+                "já vem travada no que cabe"
+            );
         });
         out.textures_delta.clear();
         assert_eq!(st.scroll, 500.0, "quem só desenha não mexe no estado");

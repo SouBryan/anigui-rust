@@ -10,13 +10,20 @@ pub enum SkipKind {
 
 /// Capítulo de abertura/encerramento que cobre `pos` e o instante para onde pular (o começo do
 /// próximo capítulo, ou o fim do arquivo quando é o último).
-pub fn skip_chapter_at(chapters: &[player::Chapter], duration: f64, pos: f64) -> Option<(SkipKind, f64)> {
+pub fn skip_chapter_at(
+    chapters: &[player::Chapter],
+    duration: f64,
+    pos: f64,
+) -> Option<(SkipKind, f64)> {
     if duration <= 0.0 {
         return None;
     }
     chapters.iter().enumerate().find_map(|(i, ch)| {
         let kind = skip_kind(&ch.title)?;
-        let end = chapters.get(i + 1).map_or(duration, |next| next.start).min(duration);
+        let end = chapters
+            .get(i + 1)
+            .map_or(duration, |next| next.start)
+            .min(duration);
         // De 15 s a 7 min: fora disso é marcação de cena, não abertura/encerramento.
         if !(15.0..=420.0).contains(&(end - ch.start)) || pos < ch.start || pos >= end {
             return None;
@@ -35,9 +42,8 @@ pub fn skip_kind(title: &str) -> Option<SkipKind> {
         .map(|w| w.trim_end_matches(|c: char| c.is_ascii_digit()))
     {
         match word {
-            "op" | "opening" | "intro" | "introducao" | "introdução" | "abertura" | "オープニング" => {
-                return Some(SkipKind::Opening)
-            }
+            "op" | "opening" | "intro" | "introducao" | "introdução" | "abertura"
+            | "オープニング" => return Some(SkipKind::Opening),
             "ed" | "ending" | "outro" | "encerramento" | "creditos" | "créditos" | "credits"
             | "エンディング" => return Some(SkipKind::Ending),
             _ => {}
@@ -91,11 +97,17 @@ pub fn ext_of(name: &str) -> String {
 }
 
 pub fn is_video(name: &str) -> bool {
-    matches!(ext_of(name).as_str(), "mkv" | "mp4" | "avi" | "m4v" | "webm" | "mov" | "ts" | "wmv" | "flv")
+    matches!(
+        ext_of(name).as_str(),
+        "mkv" | "mp4" | "avi" | "m4v" | "webm" | "mov" | "ts" | "wmv" | "flv"
+    )
 }
 
 pub fn is_audio(name: &str) -> bool {
-    matches!(ext_of(name).as_str(), "mp3" | "flac" | "ogg" | "m4a" | "wav" | "opus" | "aac" | "wma")
+    matches!(
+        ext_of(name).as_str(),
+        "mp3" | "flac" | "ogg" | "m4a" | "wav" | "opus" | "aac" | "wma"
+    )
 }
 
 /// O que o player embutido consegue abrir hoje (vídeo e áudio; mangá não tem leitor).
@@ -163,7 +175,10 @@ fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> u64 {
 /// Componentes `..` e vazios não sobrevivem, então nada escapa da pasta de downloads.
 pub fn local_rel(rel: &str) -> std::path::PathBuf {
     let mut out = std::path::PathBuf::new();
-    for part in rel.split('/').filter(|p| !p.is_empty() && *p != "." && *p != "..") {
+    for part in rel
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != "." && *p != "..")
+    {
         let safe = safe_name(part);
         if !safe.is_empty() {
             out.push(safe);
@@ -177,7 +192,10 @@ pub fn local_rel(rel: &str) -> std::path::PathBuf {
 /// Vazio quando `folder` é a raiz do acervo.
 pub fn title_dir(folder: &str) -> std::path::PathBuf {
     let parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
-    let after_letter = parts.iter().position(|p| p.starts_with("Letra ")).map_or(0, |i| i + 1);
+    let after_letter = parts
+        .iter()
+        .position(|p| p.starts_with("Letra "))
+        .map_or(0, |i| i + 1);
     let start = if after_letter > 0 && after_letter < parts.len() {
         after_letter
     } else {
@@ -232,7 +250,13 @@ pub fn safe_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let mut out: String = base
         .chars()
-        .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || (c as u32) < 0x20 { '_' } else { c })
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || (c as u32) < 0x20 {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     out = out.trim_end_matches([' ', '.']).to_owned();
     if out.is_empty() || out == "." || out == ".." {
@@ -241,15 +265,28 @@ pub fn safe_name(name: &str) -> String {
     // MAX_PATH conta a pasta de destino e o " (n)" do unique_dest.
     if out.chars().count() > 150 {
         let path = std::path::Path::new(&out);
-        let ext = path.extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
-        let ext = if ext.chars().count() > 12 { String::new() } else { ext };
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| format!(".{e}"))
+            .unwrap_or_default();
+        let ext = if ext.chars().count() > 12 {
+            String::new()
+        } else {
+            ext
+        };
         let keep = 150usize.saturating_sub(ext.chars().count());
         out = format!("{}{ext}", out.chars().take(keep).collect::<String>());
     }
-    let head = out.split('.').next().unwrap_or(&out).trim_end().to_ascii_uppercase();
+    let head = out
+        .split('.')
+        .next()
+        .unwrap_or(&out)
+        .trim_end()
+        .to_ascii_uppercase();
     const RESERVED: [&str; 22] = [
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
-        "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
     if RESERVED.contains(&head.as_str()) {
         out.insert(0, '_');
@@ -258,7 +295,9 @@ pub fn safe_name(name: &str) -> String {
 }
 
 pub fn format_date(s: &str) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let date = s.get(0..10).unwrap_or(s);
     let parts: Vec<&str> = date.split('-').collect();
     if parts.len() == 3 {

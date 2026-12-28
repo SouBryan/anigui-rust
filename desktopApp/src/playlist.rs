@@ -34,7 +34,6 @@ pub struct Store {
     pub playlists: Vec<Playlist>,
 }
 
-
 /// Estado das playlists: o que está salvo, a playlist aberta, o seletor de destino dos botões de
 /// adicionar e o seletor de capa (com a capa local carregada). O desenho fica em `playlist_ui.rs`
 /// e na seção de playlists da barra lateral.
@@ -80,7 +79,10 @@ impl Default for PlaylistsState {
 impl PlaylistsState {
     /// Estado inicial: as playlists salvas em disco entram agora.
     pub(crate) fn new() -> Self {
-        Self { store: load(), ..Default::default() }
+        Self {
+            store: load(),
+            ..Default::default()
+        }
     }
 
     pub(crate) fn save(&mut self) {
@@ -97,7 +99,9 @@ impl PlaylistsState {
             return;
         }
         let file = vault::data_dir().join("covers").join(name);
-        let tex = std::fs::read(&file).ok().and_then(|b| decode_tex(ctx, &b, &format!("pl-{name}")));
+        let tex = std::fs::read(&file)
+            .ok()
+            .and_then(|b| decode_tex(ctx, &b, &format!("pl-{name}")));
         self.custom = Some((name.to_owned(), tex));
     }
 }
@@ -116,7 +120,11 @@ impl Store {
         let name = name.trim();
         self.playlists.push(Playlist {
             id,
-            name: if name.is_empty() { format!("Playlist {id}") } else { name.to_owned() },
+            name: if name.is_empty() {
+                format!("Playlist {id}")
+            } else {
+                name.to_owned()
+            },
             cover: None,
             items: Vec::new(),
         });
@@ -125,7 +133,9 @@ impl Store {
 
     /// Junta os itens novos no fim, ignorando caminho repetido. Devolve quantos entraram.
     pub fn add(&mut self, id: u64, items: Vec<Item>) -> usize {
-        let Some(playlist) = self.get_mut(id) else { return 0 };
+        let Some(playlist) = self.get_mut(id) else {
+            return 0;
+        };
         let mut added = 0;
         for item in items {
             if item.path.trim().is_empty() || playlist.items.iter().any(|i| i.path == item.path) {
@@ -199,11 +209,16 @@ mod tests {
     use super::*;
 
     fn item(path: &str) -> Item {
-        Item { path: path.to_owned(), name: path.rsplit('/').next().unwrap().to_owned(), size: 1 }
+        Item {
+            path: path.to_owned(),
+            name: path.rsplit('/').next().unwrap().to_owned(),
+            size: 1,
+        }
     }
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("anigui-playlist-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("anigui-playlist-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("playlists.json")
@@ -214,9 +229,22 @@ mod tests {
         let mut store = Store::default();
         let id = store.create("Maratona");
         assert_eq!(id, 1);
-        let added = store.add(id, vec![item("Animes/B/1.mkv"), item("Animes/C/2.mkv"), item("Animes/B/1.mkv")]);
+        let added = store.add(
+            id,
+            vec![
+                item("Animes/B/1.mkv"),
+                item("Animes/C/2.mkv"),
+                item("Animes/B/1.mkv"),
+            ],
+        );
         assert_eq!(added, 2);
-        let paths: Vec<&str> = store.get(id).unwrap().items.iter().map(|i| i.path.as_str()).collect();
+        let paths: Vec<&str> = store
+            .get(id)
+            .unwrap()
+            .items
+            .iter()
+            .map(|i| i.path.as_str())
+            .collect();
         assert_eq!(paths, ["Animes/B/1.mkv", "Animes/C/2.mkv"]);
     }
 
@@ -281,7 +309,11 @@ mod tests {
         let back = load_from(&path).unwrap();
         assert_eq!(back.get(id).unwrap().cover.as_deref(), Some("anime:42"));
 
-        std::fs::write(&path, r#"{"playlists":[{"id":1,"name":"Antiga","items":[]}]}"#).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"playlists":[{"id":1,"name":"Antiga","items":[]}]}"#,
+        )
+        .unwrap();
         assert!(load_from(&path).unwrap().get(1).unwrap().cover.is_none());
     }
 

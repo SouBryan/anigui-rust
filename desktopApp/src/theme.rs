@@ -32,12 +32,15 @@ impl Mode {
 static MODE: AtomicU8 = AtomicU8::new(0);
 
 pub fn set_mode(mode: Mode) {
-    MODE.store(match mode {
-        Mode::Dark => 0,
-        Mode::Light => 1,
-        Mode::Twice => 2,
-        Mode::TwiceDark => 3,
-    }, Ordering::Relaxed);
+    MODE.store(
+        match mode {
+            Mode::Dark => 0,
+            Mode::Light => 1,
+            Mode::Twice => 2,
+            Mode::TwiceDark => 3,
+        },
+        Ordering::Relaxed,
+    );
 }
 
 pub fn mode() -> Mode {
@@ -82,14 +85,34 @@ pub fn twice_folder_palette(index: usize) -> (Color32, Color32, Color32, Color32
         return match index % 3 {
             0 => (apricot, ink, Color32::from_rgb(0x6b, 0x4a, 0x5e), tile),
             1 => (SURFACE(), FOREGROUND(), MUTED(), tile),
-            _ => (Color32::from_rgb(0x0a, 0x03, 0x08), FOREGROUND(), MUTED(), pink),
+            _ => (
+                Color32::from_rgb(0x0a, 0x03, 0x08),
+                FOREGROUND(),
+                MUTED(),
+                pink,
+            ),
         };
     }
     let white = Color32::WHITE;
     match index % 3 {
-        0 => (apricot, ink, Color32::from_rgb(0x6b, 0x4a, 0x5e), Color32::from_rgba_premultiplied(255, 255, 255, 225)),
-        1 => (white, ink, Color32::from_rgb(0x6b, 0x4a, 0x5e), Color32::from_rgba_premultiplied(255, 255, 255, 225)),
-        _ => (ink, Color32::from_rgb(0xff, 0xe8, 0xf3), Color32::from_rgba_premultiplied(255, 232, 243, 195), pink),
+        0 => (
+            apricot,
+            ink,
+            Color32::from_rgb(0x6b, 0x4a, 0x5e),
+            Color32::from_rgba_premultiplied(255, 255, 255, 225),
+        ),
+        1 => (
+            white,
+            ink,
+            Color32::from_rgb(0x6b, 0x4a, 0x5e),
+            Color32::from_rgba_premultiplied(255, 255, 255, 225),
+        ),
+        _ => (
+            ink,
+            Color32::from_rgb(0xff, 0xe8, 0xf3),
+            Color32::from_rgba_premultiplied(255, 232, 243, 195),
+            pink,
+        ),
     }
 }
 
@@ -141,7 +164,9 @@ pub fn FOREGROUND() -> Color32 {
         Color32::from_rgb(0xff, 0xe8, 0xf3),
     )
 }
-pub fn WHITE() -> Color32 { Color32::WHITE }
+pub fn WHITE() -> Color32 {
+    Color32::WHITE
+}
 pub fn MUTED() -> Color32 {
     pick(
         Color32::from_rgb(0x71, 0x71, 0x7a),
@@ -295,7 +320,11 @@ pub fn visuals() -> egui::Visuals {
     v.window_fill = SURFACE();
     v.extreme_bg_color = SURFACE_ELEVATED();
     v.faint_bg_color = SECONDARY_HALF();
-    v.selection.bg_fill = if is_twice_dark() { PRIMARY_70() } else { PRIMARY() };
+    v.selection.bg_fill = if is_twice_dark() {
+        PRIMARY_70()
+    } else {
+        PRIMARY()
+    };
     v.selection.stroke = egui::Stroke::new(1.0, WHITE());
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER_HALF());
     v.widgets.inactive.bg_fill = SURFACE_ELEVATED();
@@ -310,13 +339,27 @@ pub fn visuals() -> egui::Visuals {
 pub fn install(ctx: &egui::Context) {
     let mut defs = egui::FontDefinitions::default();
     for (name, bytes) in [
-        ("inter-400", include_bytes!("../assets/fonts/Inter-400.ttf").as_slice()),
-        ("inter-500", include_bytes!("../assets/fonts/Inter-500.ttf").as_slice()),
-        ("inter-600", include_bytes!("../assets/fonts/Inter-600.ttf").as_slice()),
-        ("inter-700", include_bytes!("../assets/fonts/Inter-700.ttf").as_slice()),
+        (
+            "inter-400",
+            include_bytes!("../assets/fonts/Inter-400.ttf").as_slice(),
+        ),
+        (
+            "inter-500",
+            include_bytes!("../assets/fonts/Inter-500.ttf").as_slice(),
+        ),
+        (
+            "inter-600",
+            include_bytes!("../assets/fonts/Inter-600.ttf").as_slice(),
+        ),
+        (
+            "inter-700",
+            include_bytes!("../assets/fonts/Inter-700.ttf").as_slice(),
+        ),
     ] {
-        defs.font_data
-            .insert(name.to_owned(), Arc::new(egui::FontData::from_static(bytes)));
+        defs.font_data.insert(
+            name.to_owned(),
+            Arc::new(egui::FontData::from_static(bytes)),
+        );
     }
 
     let base = defs
@@ -326,12 +369,25 @@ pub fn install(ctx: &egui::Context) {
         .unwrap_or_default();
 
     for (name, bytes) in [
-        ("bricolage-800", include_bytes!("../assets/fonts/BricolageGrotesque-800.ttf").as_slice()),
-        ("karla-400", include_bytes!("../assets/fonts/Karla-400.ttf").as_slice()),
-        ("karla-500", include_bytes!("../assets/fonts/Karla-500.ttf").as_slice()),
-        ("karla-700", include_bytes!("../assets/fonts/Karla-700.ttf").as_slice()),
+        (
+            "bricolage-800",
+            include_bytes!("../assets/fonts/BricolageGrotesque-800.ttf").as_slice(),
+        ),
+        (
+            "karla-400",
+            include_bytes!("../assets/fonts/Karla-400.ttf").as_slice(),
+        ),
+        (
+            "karla-500",
+            include_bytes!("../assets/fonts/Karla-500.ttf").as_slice(),
+        ),
+        (
+            "karla-700",
+            include_bytes!("../assets/fonts/Karla-700.ttf").as_slice(),
+        ),
     ] {
-        defs.font_data.insert(name.into(), Arc::new(egui::FontData::from_static(bytes)));
+        defs.font_data
+            .insert(name.into(), Arc::new(egui::FontData::from_static(bytes)));
         let mut list = vec![name.to_owned()];
         list.extend(base.clone());
         defs.families.insert(FontFamily::Name(name.into()), list);

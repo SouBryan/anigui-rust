@@ -42,7 +42,11 @@ impl App {
     /// A barra inteira: árvore, playlists e favoritos, com a rolagem própria. Só lê estado e devolve
     /// o que os cliques pediram.
     fn sidebar_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> SidebarAction {
-        let heights = sidebar_heights(self.favorites_open, self.favorites.len(), self.playlists.store.playlists.len());
+        let heights = sidebar_heights(
+            self.favorites_open,
+            self.favorites.len(),
+            self.playlists.store.playlists.len(),
+        );
         let nodes = sidebar_nodes(&self.explorer.path, self.explorer.listing.as_ref());
 
         // Se as seções fixas deixarem pouco espaço, role toda a barra lateral.
@@ -76,9 +80,26 @@ impl App {
         let (tree_rect, pl_rect, fav_rect) = sidebar_section_rects(rect, &heights);
         let tree_clip = p.with_clip_rect(p.clip_rect().intersect(tree_rect));
         let tp = &tree_clip;
-        text(tp, pos2(tree_rect.left() + SIDEBAR_SECTION_PAD, tree_rect.top() + SIDEBAR_SECTION_TOP - tree_offset), "DIRETÓRIOS", font(11.0, 600), MUTED());
+        text(
+            tp,
+            pos2(
+                tree_rect.left() + SIDEBAR_SECTION_PAD,
+                tree_rect.top() + SIDEBAR_SECTION_TOP - tree_offset,
+            ),
+            "DIRETÓRIOS",
+            font(11.0, 600),
+            MUTED(),
+        );
 
-        let mut action = self.sidebar_tree(ui, tp, TreeSpec { rect: tree_rect, offset: tree_offset, nodes: &nodes });
+        let mut action = self.sidebar_tree(
+            ui,
+            tp,
+            TreeSpec {
+                rect: tree_rect,
+                offset: tree_offset,
+                nodes: &nodes,
+            },
+        );
         action.merge(self.sidebar_playlists(ui, p, pl_rect, visible));
         // Os favoritos pintam depois da árvore, então o clique deles é o que vale.
         action.merge(self.sidebar_favorites(ui, p, fav_rect, visible));
@@ -90,40 +111,75 @@ impl App {
     /// Árvore de diretórios: uma linha por pasta, com a estrela de favorito e o item ativo marcado.
     /// Os cliques saem como ação para aplicar depois de desenhar.
     fn sidebar_tree(&self, ui: &mut egui::Ui, tp: &egui::Painter, spec: TreeSpec) -> SidebarAction {
-        let TreeSpec { rect: tree_rect, offset: tree_offset, nodes } = spec;
+        let TreeSpec {
+            rect: tree_rect,
+            offset: tree_offset,
+            nodes,
+        } = spec;
         let mut action = SidebarAction::default();
 
         for (i, node) in nodes.iter().enumerate() {
             let y = tree_rect.top() + SIDEBAR_ROW_H + i as f32 * SIDEBAR_ROW_H - tree_offset;
             let row = Rect::from_min_size(
                 pos2(tree_rect.left() + SIDEBAR_ROW_INSET, y),
-                vec2(tree_rect.width() - SIDEBAR_ROW_INSET * 2.0, SIDEBAR_ROW_BOX_H),
+                vec2(
+                    tree_rect.width() - SIDEBAR_ROW_INSET * 2.0,
+                    SIDEBAR_ROW_BOX_H,
+                ),
             );
             if !tp.clip_rect().intersects(row) {
                 continue;
             }
             let indent = (node.level as f32 * SIDEBAR_INDENT).min(SIDEBAR_INDENT * 5.0);
-            let star_rect = Rect::from_min_size(pos2(row.right() - SIDEBAR_HIT, row.top() + 2.0), vec2(SIDEBAR_HIT, SIDEBAR_HIT));
+            let star_rect = Rect::from_min_size(
+                pos2(row.right() - SIDEBAR_HIT, row.top() + 2.0),
+                vec2(SIDEBAR_HIT, SIDEBAR_HIT),
+            );
             let item_hit = Rect::from_min_max(row.min, pos2(star_rect.left() - 2.0, row.bottom()));
 
-            let resp = ui.interact(item_hit.intersect(tp.clip_rect()), ui.scope_id().with(("tree", i)), Sense::click());
+            let resp = ui.interact(
+                item_hit.intersect(tp.clip_rect()),
+                ui.scope_id().with(("tree", i)),
+                Sense::click(),
+            );
             let hovered = resp.hovered();
 
             if node.active {
                 tp.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), PRIMARY_TEN());
-                tp.rect_stroke(row, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY_THIRTY()), StrokeKind::Inside);
+                tp.rect_stroke(
+                    row,
+                    CornerRadius::same(RADIUS_CONTROL),
+                    Stroke::new(1.0, PRIMARY_THIRTY()),
+                    StrokeKind::Inside,
+                );
             } else if hovered {
                 tp.rect_filled(row, CornerRadius::same(RADIUS_CONTROL), SECONDARY_HALF());
             }
             draw_focus_ring(tp, row, RADIUS_CONTROL, resp.has_focus());
 
-            let icon = if node.path.is_empty() { Icon::Home } else { Icon::Folder };
-            let icon_color = if node.active { PRIMARY() } else if hovered { FOREGROUND() } else { MUTED() };
+            let icon = if node.path.is_empty() {
+                Icon::Home
+            } else {
+                Icon::Folder
+            };
+            let icon_color = if node.active {
+                PRIMARY()
+            } else if hovered {
+                FOREGROUND()
+            } else {
+                MUTED()
+            };
             let text_color = FOREGROUND();
 
             icons::draw(
                 tp,
-                Rect::from_min_size(pos2(row.left() + SIDEBAR_ROW_INSET + indent, row.center().y - 8.0), vec2(16.0, 16.0)),
+                Rect::from_min_size(
+                    pos2(
+                        row.left() + SIDEBAR_ROW_INSET + indent,
+                        row.center().y - 8.0,
+                    ),
+                    vec2(16.0, 16.0),
+                ),
                 icon,
                 icon_color,
                 2.0,
@@ -140,14 +196,31 @@ impl App {
             if !node.path.is_empty() {
                 let is_fav = self.is_favorite(&node.path);
                 let star_resp = ui
-                    .interact(star_rect.intersect(tp.clip_rect()), ui.scope_id().with(("tree-fav", i)), Sense::click())
-                    .on_hover_text(if is_fav { "Remover dos favoritos" } else { "Adicionar aos favoritos" });
+                    .interact(
+                        star_rect.intersect(tp.clip_rect()),
+                        ui.scope_id().with(("tree-fav", i)),
+                        Sense::click(),
+                    )
+                    .on_hover_text(if is_fav {
+                        "Remover dos favoritos"
+                    } else {
+                        "Adicionar aos favoritos"
+                    });
                 if is_fav || hovered || star_resp.hovered() {
                     icons::draw(
                         tp,
-                        Rect::from_center_size(star_rect.center(), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
+                        Rect::from_center_size(
+                            star_rect.center(),
+                            vec2(SIDEBAR_ICON, SIDEBAR_ICON),
+                        ),
                         Icon::Star,
-                        if is_fav { WARNING() } else if star_resp.hovered() { FOREGROUND() } else { MUTED() },
+                        if is_fav {
+                            WARNING()
+                        } else if star_resp.hovered() {
+                            FOREGROUND()
+                        } else {
+                            MUTED()
+                        },
                         2.0,
                     );
                 }
@@ -165,18 +238,50 @@ impl App {
     }
 
     /// Playlists: criar no "+", abrir no clique, excluir no X (que pede confirmação).
-    fn sidebar_playlists(&self, ui: &mut egui::Ui, p: &egui::Painter, pl_rect: Rect, visible: Rect) -> SidebarAction {
+    fn sidebar_playlists(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        pl_rect: Rect,
+        visible: Rect,
+    ) -> SidebarAction {
         let mut action = SidebarAction::default();
         // Playlists: criar no "+", abrir no clique.
-        p.hline(pl_rect.left()..=pl_rect.right(), pl_rect.top(), Stroke::new(1.0, BORDER_HALF()));
-        text(p, pos2(pl_rect.left() + SIDEBAR_SECTION_PAD, pl_rect.top() + SIDEBAR_SECTION_TOP), "PLAYLISTS", font(11.0, 600), MUTED());
-        let plus = Rect::from_min_size(pos2(pl_rect.right() - 36.0, pl_rect.top() + 5.0), vec2(SIDEBAR_HIT, SIDEBAR_HIT));
-        let plus_resp = ui.interact(plus.intersect(visible), ui.scope_id().with("pl-new"), Sense::click()).on_hover_text("Nova playlist");
+        p.hline(
+            pl_rect.left()..=pl_rect.right(),
+            pl_rect.top(),
+            Stroke::new(1.0, BORDER_HALF()),
+        );
+        text(
+            p,
+            pos2(
+                pl_rect.left() + SIDEBAR_SECTION_PAD,
+                pl_rect.top() + SIDEBAR_SECTION_TOP,
+            ),
+            "PLAYLISTS",
+            font(11.0, 600),
+            MUTED(),
+        );
+        let plus = Rect::from_min_size(
+            pos2(pl_rect.right() - 36.0, pl_rect.top() + 5.0),
+            vec2(SIDEBAR_HIT, SIDEBAR_HIT),
+        );
+        let plus_resp = ui
+            .interact(
+                plus.intersect(visible),
+                ui.scope_id().with("pl-new"),
+                Sense::click(),
+            )
+            .on_hover_text("Nova playlist");
         icons::draw(
             p,
             Rect::from_center_size(plus.center(), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
             Icon::Plus,
-            if plus_resp.hovered() { PRIMARY() } else { MUTED() },
+            if plus_resp.hovered() {
+                PRIMARY()
+            } else {
+                MUTED()
+            },
             2.0,
         );
         if plus_resp.clicked() {
@@ -216,7 +321,10 @@ impl App {
                 let hit = line.show(ui, p, || {
                     icons::draw(
                         p,
-                        Rect::from_center_size(pos2(row.left() + 17.0, row.center().y), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
+                        Rect::from_center_size(
+                            pos2(row.left() + 17.0, row.center().y),
+                            vec2(SIDEBAR_ICON, SIDEBAR_ICON),
+                        ),
                         Icon::List,
                         if active { PRIMARY() } else { MUTED() },
                         2.0,
@@ -254,24 +362,48 @@ impl App {
         let mut action = SidebarAction::default();
 
         // Seção colapsável de Favoritos.
-        p.hline(fav_rect.left()..=fav_rect.right(), fav_rect.top(), Stroke::new(1.0, BORDER_HALF()));
+        p.hline(
+            fav_rect.left()..=fav_rect.right(),
+            fav_rect.top(),
+            Stroke::new(1.0, BORDER_HALF()),
+        );
         let fav_hdr = Rect::from_min_size(fav_rect.min, vec2(fav_rect.width(), SIDEBAR_HEADER_H));
-        let hdr_resp = ui.interact(fav_hdr.intersect(visible), ui.scope_id().with("fav-toggle"), Sense::click());
+        let hdr_resp = ui.interact(
+            fav_hdr.intersect(visible),
+            ui.scope_id().with("fav-toggle"),
+            Sense::click(),
+        );
         if hdr_resp.hovered() {
             p.rect_filled(fav_hdr, CornerRadius::ZERO, SECONDARY_HALF());
         }
         icons::draw(
             p,
-            Rect::from_min_size(pos2(fav_hdr.left() + 14.0, fav_hdr.center().y - 7.0), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
+            Rect::from_min_size(
+                pos2(fav_hdr.left() + 14.0, fav_hdr.center().y - 7.0),
+                vec2(SIDEBAR_ICON, SIDEBAR_ICON),
+            ),
             Icon::Star,
             WARNING(),
             2.0,
         );
-        text(p, pos2(fav_hdr.left() + 34.0, fav_hdr.center().y - 8.0), "Favoritos", font(13.0, 600), FOREGROUND());
+        text(
+            p,
+            pos2(fav_hdr.left() + 34.0, fav_hdr.center().y - 8.0),
+            "Favoritos",
+            font(13.0, 600),
+            FOREGROUND(),
+        );
         icons::draw(
             p,
-            Rect::from_min_size(pos2(fav_hdr.right() - 26.0, fav_hdr.center().y - 7.0), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
-            if self.favorites_open { Icon::ChevronDown } else { Icon::ChevronRight },
+            Rect::from_min_size(
+                pos2(fav_hdr.right() - 26.0, fav_hdr.center().y - 7.0),
+                vec2(SIDEBAR_ICON, SIDEBAR_ICON),
+            ),
+            if self.favorites_open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            },
             MUTED(),
             2.0,
         );
@@ -283,7 +415,10 @@ impl App {
             if self.favorites.is_empty() {
                 text(
                     p,
-                    pos2(fav_rect.left() + SIDEBAR_SECTION_PAD, fav_hdr.bottom() + 10.0),
+                    pos2(
+                        fav_rect.left() + SIDEBAR_SECTION_PAD,
+                        fav_hdr.bottom() + 10.0,
+                    ),
                     "Nenhum favorito ainda",
                     font(12.0, 400),
                     MUTED(),
@@ -311,7 +446,10 @@ impl App {
                     let hit = line.show(ui, p, || {
                         icons::draw(
                             p,
-                            Rect::from_min_size(pos2(row.left() + SIDEBAR_ROW_INSET, row.center().y - 7.0), vec2(SIDEBAR_ICON, SIDEBAR_ICON)),
+                            Rect::from_min_size(
+                                pos2(row.left() + SIDEBAR_ROW_INSET, row.center().y - 7.0),
+                                vec2(SIDEBAR_ICON, SIDEBAR_ICON),
+                            ),
                             Icon::Folder,
                             if active { PRIMARY() } else { MUTED() },
                             2.0,
@@ -404,7 +542,10 @@ impl SidebarAction {
 /// e, em `first_y`, onde a linha zero começa.
 fn sidebar_row_rect(section: Rect, first_y: f32, i: usize) -> Rect {
     Rect::from_min_size(
-        pos2(section.left() + SIDEBAR_ROW_INSET, first_y + i as f32 * SIDEBAR_ROW_H),
+        pos2(
+            section.left() + SIDEBAR_ROW_INSET,
+            first_y + i as f32 * SIDEBAR_ROW_H,
+        ),
         vec2(section.width() - SIDEBAR_ROW_INSET * 2.0, SIDEBAR_ROW_BOX_H),
     )
 }
@@ -499,7 +640,10 @@ fn sidebar_heights(favorites_open: bool, favorites: usize, playlists: usize) -> 
 /// Onde ficam a árvore, as playlists e os favoritos dentro da barra já deslocada pela rolagem: as
 /// seções fixas encostam embaixo e a árvore fica com o que sobrar.
 fn sidebar_section_rects(rect: Rect, heights: &SidebarHeights) -> (Rect, Rect, Rect) {
-    let favorites = Rect::from_min_max(pos2(rect.left(), rect.bottom() - heights.favorites), rect.max);
+    let favorites = Rect::from_min_max(
+        pos2(rect.left(), rect.bottom() - heights.favorites),
+        rect.max,
+    );
     let playlists = Rect::from_min_max(
         pos2(rect.left(), favorites.top() - heights.playlists),
         pos2(rect.right(), favorites.top()),
@@ -536,13 +680,29 @@ mod tests {
         let rows = sidebar_nodes("Animes/Naruto", Some(&l));
 
         let rotulos: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-        assert_eq!(rotulos, ["Acervo", "Animes", "Naruto", "Temporada 1", "Temporada 2"]);
-        assert_eq!(rows.iter().map(|r| r.level).collect::<Vec<_>>(), [0, 1, 2, 3, 3]);
+        assert_eq!(
+            rotulos,
+            ["Acervo", "Animes", "Naruto", "Temporada 1", "Temporada 2"]
+        );
+        assert_eq!(
+            rows.iter().map(|r| r.level).collect::<Vec<_>>(),
+            [0, 1, 2, 3, 3]
+        );
         assert_eq!(
             rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
-            ["", "Animes", "Animes/Naruto", "Animes/Naruto/Temporada 1", "Animes/Naruto/Temporada 2"]
+            [
+                "",
+                "Animes",
+                "Animes/Naruto",
+                "Animes/Naruto/Temporada 1",
+                "Animes/Naruto/Temporada 2"
+            ]
         );
-        assert_eq!(rows.iter().filter(|r| r.active).count(), 1, "só a pasta aberta fica marcada");
+        assert_eq!(
+            rows.iter().filter(|r| r.active).count(),
+            1,
+            "só a pasta aberta fica marcada"
+        );
         assert!(rows[2].active, "a última pasta do caminho é a ativa");
     }
 
@@ -553,7 +713,11 @@ mod tests {
         assert!(rows[0].active && rows[0].path.is_empty());
         assert_eq!(rows[1].path, "Animes");
         assert_eq!(rows[1].level, 1);
-        assert_eq!(sidebar_nodes("", None).len(), 1, "sem listagem carregada fica só o Acervo");
+        assert_eq!(
+            sidebar_nodes("", None).len(),
+            1,
+            "sem listagem carregada fica só o Acervo"
+        );
     }
 
     #[test]
@@ -563,11 +727,20 @@ mod tests {
         assert_eq!(vazio.playlists, SIDEBAR_HEADER_H + SIDEBAR_EMPTY_H);
 
         let recolhido = sidebar_heights(false, 3, 2);
-        assert_eq!(recolhido.favorites, SIDEBAR_HEADER_H, "recolhido só ocupa o cabeçalho");
-        assert_eq!(recolhido.playlists, SIDEBAR_HEADER_H + 2.0 * SIDEBAR_ROW_H + SIDEBAR_LIST_PAD);
+        assert_eq!(
+            recolhido.favorites, SIDEBAR_HEADER_H,
+            "recolhido só ocupa o cabeçalho"
+        );
+        assert_eq!(
+            recolhido.playlists,
+            SIDEBAR_HEADER_H + 2.0 * SIDEBAR_ROW_H + SIDEBAR_LIST_PAD
+        );
 
         let aberto = sidebar_heights(true, 3, 0);
-        assert_eq!(aberto.favorites, SIDEBAR_HEADER_H + 3.0 * SIDEBAR_ROW_H + SIDEBAR_LIST_PAD);
+        assert_eq!(
+            aberto.favorites,
+            SIDEBAR_HEADER_H + 3.0 * SIDEBAR_ROW_H + SIDEBAR_LIST_PAD
+        );
         assert_eq!(aberto.total(), aberto.favorites + aberto.playlists);
     }
 
@@ -577,7 +750,11 @@ mod tests {
         let heights = sidebar_heights(true, 2, 3);
         let (tree, playlists, favorites) = sidebar_section_rects(rect, &heights);
 
-        assert_eq!(favorites.bottom(), rect.bottom(), "favoritos no pé da barra");
+        assert_eq!(
+            favorites.bottom(),
+            rect.bottom(),
+            "favoritos no pé da barra"
+        );
         assert_eq!(playlists.bottom(), favorites.top(), "playlists logo acima");
         assert_eq!(tree.top(), rect.top());
         assert_eq!(tree.bottom(), playlists.top(), "a árvore fica com o meio");
@@ -597,8 +774,16 @@ mod tests {
             nav: Some("Mangas".to_owned()),
             ..Default::default()
         });
-        assert_eq!(action.nav.as_deref(), Some("Mangas"), "quem entra depois vence");
-        assert_eq!(action.favorite.as_deref(), Some("Animes"), "o que o outro não pediu fica");
+        assert_eq!(
+            action.nav.as_deref(),
+            Some("Mangas"),
+            "quem entra depois vence"
+        );
+        assert_eq!(
+            action.favorite.as_deref(),
+            Some("Animes"),
+            "o que o outro não pediu fica"
+        );
     }
 
     #[test]

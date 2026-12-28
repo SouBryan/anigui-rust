@@ -18,7 +18,9 @@ impl App {
     /// controles fica **por cima** dele, com gradiente preto embaixo, transporte em ícones e a
     /// linha do tempo na cor do app (medidas tiradas do player de referência a 1889x816).
     pub(crate) fn player_overlay(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        let Some(player) = self.player.mpv.clone() else { return };
+        let Some(player) = self.player.mpv.clone() else {
+            return;
+        };
         if self.player.hidden || self.show_connect_modal() {
             return;
         }
@@ -51,12 +53,19 @@ impl App {
         let action = self.player_draw(ui, p, full, &frame);
         self.apply_player(ui.ctx(), &frame, action);
 
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(120));
     }
 
     /// O desenho do player: fundo, vídeo, faixa de cima, barra de controles, transporte, menu e a
     /// pílula de pular capítulo. Só lê estado e devolve o que os cliques pediram.
-    fn player_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect, frame: &PlayerFrame) -> PlayerAction {
+    fn player_draw(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        full: Rect,
+        frame: &PlayerFrame,
+    ) -> PlayerAction {
         let mut action = PlayerAction::default();
         let video = frame.video;
         let fullscreen = frame.fullscreen;
@@ -167,7 +176,12 @@ impl App {
     }
 
     /// Executa o que o menu da engrenagem pediu.
-    fn apply_player_menu(&mut self, ctx: &egui::Context, player: &player::SharedPlayer, menu: MenuAction) {
+    fn apply_player_menu(
+        &mut self,
+        ctx: &egui::Context,
+        player: &player::SharedPlayer,
+        menu: MenuAction,
+    ) {
         match menu {
             MenuAction::Nada => {}
             MenuAction::Alternar => {
@@ -203,7 +217,8 @@ impl App {
     /// Marca o instante do último movimento do mouse: em tela cheia é ele que conta os três
     /// segundos até esconder os controles.
     fn player_track_idle(&mut self, ui: &mut egui::Ui, now: f64) {
-        if ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) || ui.input(|i| i.pointer.any_down()) {
+        if ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) || ui.input(|i| i.pointer.any_down())
+        {
             self.player.controls_at = now;
         }
         if !self.player.fullscreen {
@@ -225,7 +240,13 @@ impl App {
     }
 
     /// Teclado do player: espaço, setas, Esc, F, M e o volume que sobe segurando a seta.
-    fn player_keys(&mut self, ui: &mut egui::Ui, player: &player::SharedPlayer, fullscreen: bool, now: f64) {
+    fn player_keys(
+        &mut self,
+        ui: &mut egui::Ui,
+        player: &player::SharedPlayer,
+        fullscreen: bool,
+        now: f64,
+    ) {
         let (space, left, right, esc, f, m) = ui.input(|i| {
             (
                 i.key_pressed(egui::Key::Space),
@@ -265,14 +286,25 @@ impl App {
                 i.key_down(egui::Key::ArrowDown),
             )
         });
-        let dir = if up_pressed { 1.0 } else if down_pressed { -1.0 } else { 0.0 };
-        let held = if self.player.vol_keys.dir > 0.0 { up_held } else { down_held };
+        let dir = if up_pressed {
+            1.0
+        } else if down_pressed {
+            -1.0
+        } else {
+            0.0
+        };
+        let held = if self.player.vol_keys.dir > 0.0 {
+            up_held
+        } else {
+            down_held
+        };
         let current = player.lock().map(|p| p.volume()).unwrap_or(70.0);
         if let Some(v) = self.player.vol_keys.step(dir, held, now, current) {
             self.apply_player_volume(&player, v, now);
         }
         if self.player.vol_keys.pressed_at > 0.0 {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(150));
         }
     }
 
@@ -311,15 +343,17 @@ impl App {
     ) {
         // Legendas: o mpv desenha na base do vídeo, que a barra cobre. Sobem enquanto a barra está
         // visível e voltam ao padrão quando ela some.
-        let wanted_pos = if controls_visible { sub_pos_for(video.height()) } else { 100.0 };
+        let wanted_pos = if controls_visible {
+            sub_pos_for(video.height())
+        } else {
+            100.0
+        };
         if (wanted_pos - self.player.sub_pos).abs() > 0.01 {
             self.player.sub_pos = wanted_pos;
             if let Ok(pl) = player.lock() {
                 pl.set_sub_pos(wanted_pos);
             }
         }
-
-
     }
 
     /// Capítulos (abertura e encerramento) só existem depois que o arquivo carrega: lê uma vez
@@ -341,7 +375,13 @@ impl App {
     /// Faixa de cima: título, botão do MyAnimeList e o recado de erro do mpv.
     /// Recebe o quadro inteiro porque o vídeo e o recado de erro vêm dele: a faixa de cima não usa a
     /// geometria da barra.
-    fn player_top_info(&self, ui: &mut egui::Ui, p: &egui::Painter, frame: &PlayerFrame, action: &mut PlayerAction) {
+    fn player_top_info(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        frame: &PlayerFrame,
+        action: &mut PlayerAction,
+    ) {
         let video = frame.video;
         let err = &frame.snapshot.err;
         let top = Rect::from_min_size(
@@ -350,13 +390,22 @@ impl App {
         );
         vgradient(p, top, Color32::from_black_alpha(170), Color32::TRANSPARENT);
         let title = truncate(&self.player.title, 80);
-        text(p, pos2(video.left() + 20.0, video.top() + 16.0), &title, font(16.0, 600), WHITE());
+        text(
+            p,
+            pos2(video.left() + 20.0, video.top() + 16.0),
+            &title,
+            font(16.0, 600),
+            WHITE(),
+        );
         // Botão do MyAnimeList ao lado do título: sem par no MAL, não aparece. A posição é presa
         // dentro do vídeo, senão um título longo em janela estreita joga a etiqueta para fora.
         let mal_id = self.player_mal_id();
-        let mal_x = (32.0 + text_width_p(p, &title, font(16.0, 600))).clamp(0.0, (video.width() - 60.0).max(0.0));
-        let mal_rect =
-            Rect::from_min_size(pos2(video.left() + mal_x, video.top() + 12.0), vec2(44.0, 24.0));
+        let mal_x = (32.0 + text_width_p(p, &title, font(16.0, 600)))
+            .clamp(0.0, (video.width() - 60.0).max(0.0));
+        let mal_rect = Rect::from_min_size(
+            pos2(video.left() + mal_x, video.top() + 12.0),
+            vec2(44.0, 24.0),
+        );
         let mal_clicked = mal_id.is_some()
             && reader_pill(
                 ui,
@@ -369,15 +418,17 @@ impl App {
                 },
                 "MAL",
             )
-                .clicked();
+            .clicked();
         if mal_clicked {
             action.open_mal = true;
         }
         if let Some(e) = err {
             let msg = truncate(e, 90);
             let tw = text_width_p(p, &msg, font(12.0, 500));
-            let pill =
-                Rect::from_center_size(pos2(video.center().x, video.top() + 56.0), vec2(tw + 24.0, 26.0));
+            let pill = Rect::from_center_size(
+                pos2(video.center().x, video.top() + 56.0),
+                vec2(tw + 24.0, 26.0),
+            );
             p.rect_filled(pill, CornerRadius::same(13), Color32::from_black_alpha(200));
             text(
                 p,
@@ -387,32 +438,55 @@ impl App {
                 DESTRUCTIVE(),
             );
         }
-
     }
 
     /// Barra de baixo: horários, trilho da linha do tempo e o gradiente que dá contraste.
-    fn player_bar_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, view: &BarView, action: &mut PlayerAction) {
+    fn player_bar_draw(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        view: &BarView,
+        action: &mut PlayerAction,
+    ) {
         let bars = view.bars;
         let snap = &view.frame.snapshot;
         vgradient(p, bars.bar, Color32::TRANSPARENT, Color32::BLACK);
 
-        text(p, pos2(bars.time_l.left(), bars.time_l.top()), &mmss(snap.pos), font(14.0, 700), WHITE());
+        text(
+            p,
+            pos2(bars.time_l.left(), bars.time_l.top()),
+            &mmss(snap.pos),
+            font(14.0, 700),
+            WHITE(),
+        );
         let total = mmss(snap.dur);
         let tw = text_width_p(p, &total, font(14.0, 700));
-        text(p, pos2(bars.time_r.right() - tw, bars.time_r.top()), &total, font(14.0, 700), WHITE());
+        text(
+            p,
+            pos2(bars.time_r.right() - tw, bars.time_r.top()),
+            &total,
+            font(14.0, 700),
+            WHITE(),
+        );
         self.player_timeline(ui, p, view, action);
-
     }
 
     /// Transporte à esquerda: play/pausa, próximo episódio, volume com o painel e os 10 segundos.
-    fn player_transport(&self, ui: &mut egui::Ui, p: &egui::Painter, view: &BarView, action: &mut PlayerAction) {
+    fn player_transport(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        view: &BarView,
+        action: &mut PlayerAction,
+    ) {
         let bars = view.bars;
         let player = view.frame.player;
         let video = view.frame.video;
         let now = view.frame.now;
         let snap = &view.frame.snapshot;
         let live = player.lock().is_ok();
-        let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
+        let box_at =
+            |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
 
         let play_r = box_at(bars.row.left());
         if player_button(
@@ -422,7 +496,11 @@ impl App {
                 rect: play_r,
                 id: ui.scope_id().with("player-play"),
                 enabled: live,
-                tooltip: if snap.paused { "Reproduzir (espaço)" } else { "Pausar (espaço)" },
+                tooltip: if snap.paused {
+                    "Reproduzir (espaço)"
+                } else {
+                    "Pausar (espaço)"
+                },
             },
             if snap.paused { Icon::Play } else { Icon::Pause },
             20.0,
@@ -462,14 +540,33 @@ impl App {
         if vol_resp.clicked() {
             action.toggle_mute = true;
         }
-        let vol_color = if vol_resp.hovered() { WHITE() } else { Color32::from_white_alpha(235) };
-        player_icon(p, vol_r, if snap.muted { Icon::VolumeX } else { Icon::Volume }, vol_color, 22.0);
-        let volume_open = pointer_over || self.player.volume_drag || now - self.player.volume_at < 0.4;
+        let vol_color = if vol_resp.hovered() {
+            WHITE()
+        } else {
+            Color32::from_white_alpha(235)
+        };
+        player_icon(
+            p,
+            vol_r,
+            if snap.muted {
+                Icon::VolumeX
+            } else {
+                Icon::Volume
+            },
+            vol_color,
+            22.0,
+        );
+        let volume_open =
+            pointer_over || self.player.volume_drag || now - self.player.volume_at < 0.4;
         if volume_open {
             self.player_volume_ui(
                 ui,
                 p,
-                VolumeSpec { panel: vol_panel, volume: snap.volume, muted: snap.muted },
+                VolumeSpec {
+                    panel: vol_panel,
+                    volume: snap.volume,
+                    muted: snap.muted,
+                },
                 action,
             );
         }
@@ -500,21 +597,27 @@ impl App {
                 icon,
                 22.0,
             )
-                .clicked()
+            .clicked()
             {
                 action.skip = Some(delta);
             }
             player_num(p, r, "10");
         }
-
     }
 
     /// Transporte à direita: tela cheia, engrenagem das trilhas e fechar. Devolve `true` quando o
     /// player foi fechado e o resto do quadro não deve ser desenhado.
-    fn player_view_buttons(&self, ui: &mut egui::Ui, p: &egui::Painter, view: &BarView, action: &mut PlayerAction) {
+    fn player_view_buttons(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        view: &BarView,
+        action: &mut PlayerAction,
+    ) {
         let bars = view.bars;
         let fullscreen = view.frame.fullscreen;
-        let box_at = |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
+        let box_at =
+            |x: f32| Rect::from_min_size(pos2(x, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX));
         let fs_r = box_at(bars.row.right() - CTRL_BOX);
         if player_button(
             ui,
@@ -523,9 +626,17 @@ impl App {
                 rect: fs_r,
                 id: ui.scope_id().with("player-fs"),
                 enabled: true,
-                tooltip: if fullscreen { "Sair da tela cheia (F)" } else { "Tela cheia (F)" },
+                tooltip: if fullscreen {
+                    "Sair da tela cheia (F)"
+                } else {
+                    "Tela cheia (F)"
+                },
             },
-            if fullscreen { Icon::Minimize } else { Icon::Maximize },
+            if fullscreen {
+                Icon::Minimize
+            } else {
+                Icon::Maximize
+            },
             20.0,
         )
         .clicked()
@@ -572,7 +683,13 @@ impl App {
     }
 
     /// Pular abertura/encerramento: o capítulo do arquivo diz onde começa e termina.
-    fn player_skip_chapter(&self, ui: &mut egui::Ui, p: &egui::Painter, view: &BarView, action: &mut PlayerAction) {
+    fn player_skip_chapter(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        view: &BarView,
+        action: &mut PlayerAction,
+    ) {
         let bars = view.bars;
         let now = view.frame.now;
         let (dur, pos) = (view.frame.snapshot.dur, view.frame.snapshot.pos);
@@ -591,7 +708,11 @@ impl App {
                 vec2(tw + 26.0, 28.0),
             );
             let resp = ui
-                .interact(pill, ui.scope_id().with("player-skip-chapter"), Sense::click())
+                .interact(
+                    pill,
+                    ui.scope_id().with("player-skip-chapter"),
+                    Sense::click(),
+                )
                 .on_hover_text("Pular o capítulo");
             p.rect_filled(
                 pill,
@@ -613,26 +734,39 @@ impl App {
                 pos2(pill.left() + 13.0, pill.center().y - 8.0),
                 label,
                 font(13.0, 700),
-                if resp.hovered() { player_accent() } else { WHITE() },
+                if resp.hovered() {
+                    player_accent()
+                } else {
+                    WHITE()
+                },
             );
             if resp.clicked() {
                 action.seek_exact = Some(target);
                 action.controls_at = Some(now);
             }
         }
-
     }
 
     /// Linha do tempo: trilho de 4 px (laranja = tocado, cinza claro = em cache, cinza = resto),
     /// bolinha só com o mouse em cima, e clique/arraste busca.
-    fn player_timeline(&self, ui: &mut egui::Ui, p: &egui::Painter, view: &BarView, action: &mut PlayerAction) {
+    fn player_timeline(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        view: &BarView,
+        action: &mut PlayerAction,
+    ) {
         let track = view.bars.track;
         let snap = &view.frame.snapshot;
         let hit = Rect::from_min_max(
             pos2(track.left(), track.center().y - 22.0),
             pos2(track.right(), track.center().y + 22.0),
         );
-        let resp = ui.interact(hit, ui.scope_id().with("player-timeline"), Sense::click_and_drag());
+        let resp = ui.interact(
+            hit,
+            ui.scope_id().with("player-timeline"),
+            Sense::click_and_drag(),
+        );
         let hovered = resp.hovered() || resp.dragged();
         let total = snap.dur.max(0.001);
         let frac = (snap.pos / total).clamp(0.0, 1.0) as f32;
@@ -658,21 +792,36 @@ impl App {
             );
         }
         let played = track.left() + track.width() * frac;
-        p.rect_filled(Rect::from_min_max(rail.min, pos2(played, rail.bottom())), radius, player_accent());
+        p.rect_filled(
+            Rect::from_min_max(rail.min, pos2(played, rail.bottom())),
+            radius,
+            player_accent(),
+        );
 
         let cursor = ui.input(|i| i.pointer.interact_pos()).map(|q| q.x);
         let hovered = hovered && cursor.is_some();
         if hovered {
             if let Some(x) = cursor {
                 p.circle_filled(pos2(played, rail.center().y), 7.0, player_accent());
-                p.circle_stroke(pos2(played, rail.center().y), 7.0, Stroke::new(2.0, Color32::BLACK));
+                p.circle_stroke(
+                    pos2(played, rail.center().y),
+                    7.0,
+                    Stroke::new(2.0, Color32::BLACK),
+                );
                 let time = (x - track.left()) / track.width();
                 let label = mmss(time.clamp(0.0, 1.0) as f64 * total);
                 let tw = text_width_p(p, &label, font(12.0, 600));
-                let cx = x.clamp(track.left() + tw / 2.0 + 8.0, track.right() - tw / 2.0 - 8.0);
+                let cx = x.clamp(
+                    track.left() + tw / 2.0 + 8.0,
+                    track.right() - tw / 2.0 - 8.0,
+                );
                 let bubble =
                     Rect::from_center_size(pos2(cx, rail.top() - 16.0), vec2(tw + 16.0, 22.0));
-                p.rect_filled(bubble, CornerRadius::same(11), Color32::from_black_alpha(210));
+                p.rect_filled(
+                    bubble,
+                    CornerRadius::same(11),
+                    Color32::from_black_alpha(210),
+                );
                 text(
                     p,
                     pos2(bubble.center().x - tw / 2.0, bubble.center().y - 8.0),
@@ -705,8 +854,11 @@ impl App {
                 pl.toggle_mute();
             }
         }
-        let slot =
-            if self.player.audio { &mut self.settings.current.volume_audio } else { &mut self.settings.current.volume_video };
+        let slot = if self.player.audio {
+            &mut self.settings.current.volume_audio
+        } else {
+            &mut self.settings.current.volume_video
+        };
         if *slot != value as u32 {
             *slot = value as u32;
             let _ = settings::save(&self.settings.current);
@@ -717,10 +869,24 @@ impl App {
 
     /// Volume no hover do ícone: controle vertical de 100 px sobre o botão, como no player de
     /// referência (o slider horizontal do app sumiu da barra).
-    fn player_volume_ui(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: VolumeSpec, action: &mut PlayerAction) {
-        let VolumeSpec { panel, volume, muted } = spec;
+    fn player_volume_ui(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        spec: VolumeSpec,
+        action: &mut PlayerAction,
+    ) {
+        let VolumeSpec {
+            panel,
+            volume,
+            muted,
+        } = spec;
         p.rect_filled(panel, CornerRadius::same(8), Color32::from_black_alpha(215));
-        let resp = ui.interact(panel, ui.scope_id().with("player-volume-slider"), Sense::click_and_drag());
+        let resp = ui.interact(
+            panel,
+            ui.scope_id().with("player-volume-slider"),
+            Sense::click_and_drag(),
+        );
         let now = ui.input(|i| i.time);
         if resp.hovered() || resp.dragged() {
             action.volume_at = Some(now);
@@ -739,7 +905,11 @@ impl App {
             }
         }
         p.rect_filled(track, CornerRadius::same(2), player_track());
-        let frac = if muted { 0.0 } else { (volume / 100.0).clamp(0.0, 1.0) as f32 };
+        let frac = if muted {
+            0.0
+        } else {
+            (volume / 100.0).clamp(0.0, 1.0) as f32
+        };
         let top = track.bottom() - track.height() * frac;
         if frac > 0.0 {
             p.rect_filled(
@@ -756,7 +926,12 @@ impl App {
     /// Menu da engrenagem: o nível aberto (`player` é a raiz), o painel e as linhas. Só lê estado e
     /// devolve o que o clique pediu.
     fn player_menu_ui(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: MenuSpec) -> MenuAction {
-        let MenuSpec { player, kind, anchor, bounds } = spec;
+        let MenuSpec {
+            player,
+            kind,
+            anchor,
+            bounds,
+        } = spec;
         let (tracks, speed) = match player.lock() {
             Ok(pl) => (pl.tracks(), pl.speed()),
             Err(_) => (Vec::new(), 1.0),
@@ -815,9 +990,19 @@ impl App {
             for (label, value, target) in [
                 ("Áudio".to_owned(), current("audio"), "audio"),
                 ("Legendas/CC".to_owned(), current("sub"), "sub"),
-                ("Velocidade de reprodução".to_owned(), format!("{speed}x"), "speed"),
+                (
+                    "Velocidade de reprodução".to_owned(),
+                    format!("{speed}x"),
+                    "speed",
+                ),
             ] {
-                rows.push(MenuRow { label, value, selected: false, disabled: false, act: MenuAction::Abrir(target) });
+                rows.push(MenuRow {
+                    label,
+                    value,
+                    selected: false,
+                    disabled: false,
+                    act: MenuAction::Abrir(target),
+                });
             }
             // O player de referência não tem botão de episódio anterior; aqui a ação mora no menu
             // para não perder o recurso da fila.
@@ -887,7 +1072,14 @@ impl App {
 
     /// Uma linha do menu: fundo do hover, rótulo (com a seta do voltar), valor à direita, o chevron
     /// do submenu e o check do escolhido. Devolve `true` quando a linha foi clicada.
-    fn menu_row_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, row: &MenuRow, rect: Rect, id: egui::Id) -> bool {
+    fn menu_row_draw(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        row: &MenuRow,
+        rect: Rect,
+        id: egui::Id,
+    ) -> bool {
         let resp = ui.interact(rect, id, Sense::click());
         if resp.hovered() {
             p.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(14));
@@ -906,7 +1098,13 @@ impl App {
             rect.left() + MENU_PAD
         };
         let label_color = if row.disabled { MUTED() } else { WHITE() };
-        text(p, pos2(tx, cy - 9.0), &truncate(&row.label, 34), font(14.0, 500), label_color);
+        text(
+            p,
+            pos2(tx, cy - 9.0),
+            &truncate(&row.label, 34),
+            font(14.0, 500),
+            label_color,
+        );
         if !row.value.is_empty() {
             let v = truncate(&row.value, 24);
             let vw = text_width_p(p, &v, font(14.0, 400));
@@ -938,7 +1136,6 @@ impl App {
         }
         resp.clicked() && !row.disabled
     }
-
 }
 
 /// Cores do player na paleta do app (DESIGN.md): o acento é o mesmo vermelho do resto da
@@ -1004,7 +1201,13 @@ pub(crate) fn player_bar_geom(video: Rect) -> PlayerBar {
         pos2(time_l.right() + GAP, row.bottom() + 16.5 - 2.0),
         vec2((time_r.left() - GAP - (time_l.right() + GAP)).max(8.0), 4.0),
     );
-    PlayerBar { bar, row, time_l, time_r, track }
+    PlayerBar {
+        bar,
+        row,
+        time_l,
+        time_r,
+        track,
+    }
 }
 
 /// Degradê vertical de duas cores (topo do vídeo e base do player).
@@ -1024,7 +1227,13 @@ pub(crate) fn vgradient(p: &egui::Painter, rect: Rect, top: Color32, bottom: Col
 }
 
 pub(crate) fn player_icon(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32, size: f32) {
-    icons::draw(p, Rect::from_center_size(rect.center(), vec2(size, size)), icon, color, 2.0);
+    icons::draw(
+        p,
+        Rect::from_center_size(rect.center(), vec2(size, size)),
+        icon,
+        color,
+        2.0,
+    );
 }
 
 /// Volume pelas setas: toque muda 5%; segurando, a partir de 1 s, 10% a cada 0,25 s.
@@ -1072,7 +1281,13 @@ impl VolumeKeys {
 
 /// Retângulo do controle vertical de volume, aberto acima do ícone (44x100, como a referência).
 pub(crate) fn volume_panel_rect(anchor: Rect) -> Rect {
-    Rect::from_min_size(pos2(anchor.center().x - CTRL_BOX / 2.0, anchor.top() - (VOL_PANEL_H + 8.0)), vec2(CTRL_BOX, VOL_PANEL_H))
+    Rect::from_min_size(
+        pos2(
+            anchor.center().x - CTRL_BOX / 2.0,
+            anchor.top() - (VOL_PANEL_H + 8.0),
+        ),
+        vec2(CTRL_BOX, VOL_PANEL_H),
+    )
 }
 
 /// O balão do volume num quadro: o ícone que ele acompanha, o painel (que decide se ele sobe mais),
@@ -1089,36 +1304,62 @@ pub(crate) struct BalloonSpec {
 /// Balão com a porcentagem atual do volume, no desenho da barra (preto translúcido com borda).
 /// Fica acima do controle quando ele está aberto, senão acima do próprio ícone.
 pub(crate) fn volume_popup(p: &egui::Painter, spec: BalloonSpec) {
-    let BalloonSpec { anchor, panel, video, volume, open: panel_open } = spec;
+    let BalloonSpec {
+        anchor,
+        panel,
+        video,
+        volume,
+        open: panel_open,
+    } = spec;
     let label = format!("{:.0}%", volume.clamp(0.0, 100.0));
     let tw = text_width_p(p, &label, font(12.0, 700));
     let size = vec2(tw + 18.0, 22.0);
-    let bottom = (if panel_open { panel.top() } else { anchor.top() }) - 8.0;
-    let x = (anchor.center().x - size.x / 2.0).clamp(video.left() + 4.0, video.right() - size.x - 4.0);
+    let bottom = (if panel_open {
+        panel.top()
+    } else {
+        anchor.top()
+    }) - 8.0;
+    let x =
+        (anchor.center().x - size.x / 2.0).clamp(video.left() + 4.0, video.right() - size.x - 4.0);
     let y = (bottom - size.y).max(video.top() + 4.0);
     let rect = Rect::from_min_size(pos2(x, y), size);
     p.rect_filled(rect, CornerRadius::same(6), Color32::from_black_alpha(215));
-    p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, player_panel_border()), StrokeKind::Inside);
-    text(p, pos2(rect.center().x - tw / 2.0, rect.center().y - 7.5), &label, font(12.0, 700), WHITE());
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0, player_panel_border()),
+        StrokeKind::Inside,
+    );
+    text(
+        p,
+        pos2(rect.center().x - tw / 2.0, rect.center().y - 7.5),
+        &label,
+        font(12.0, 700),
+        WHITE(),
+    );
 }
 
 /// Entrega o vídeo ao mpv: ele desenha direto no contexto OpenGL do egui, dentro do retângulo do
 /// vídeo. O cadeado protege a troca de arquivo no meio do quadro.
 fn player_render_video(ui: &egui::Ui, player: &player::SharedPlayer, video: Rect) {
-        let cb_player = player.clone();
-        let callback = egui_glow::CallbackFn::new(move |info, painter| {
-            if let Ok(mut pl) = cb_player.lock() {
-                pl.render(painter.gl(), info);
-            }
-        });
-        ui.painter().add(egui::PaintCallback { rect: video, callback: Arc::new(callback) });
-
-
+    let cb_player = player.clone();
+    let callback = egui_glow::CallbackFn::new(move |info, painter| {
+        if let Ok(mut pl) = cb_player.lock() {
+            pl.render(painter.gl(), info);
+        }
+    });
+    ui.painter().add(egui::PaintCallback {
+        rect: video,
+        callback: Arc::new(callback),
+    });
 }
 
 /// Retângulo da engrenagem na barra: é a âncora do menu de trilhas.
 fn player_gear_rect(bars: PlayerBar) -> Rect {
-    Rect::from_min_size(pos2(bars.row.right() - CTRL_BOX * 2.0, bars.row.top()), vec2(CTRL_BOX, CTRL_BOX))
+    Rect::from_min_size(
+        pos2(bars.row.right() - CTRL_BOX * 2.0, bars.row.top()),
+        vec2(CTRL_BOX, CTRL_BOX),
+    )
 }
 
 /// Formato usado enquanto o mpv não informa o do arquivo.
@@ -1152,7 +1393,11 @@ fn player_area(full: Rect, fullscreen: bool) -> Rect {
 /// O maior retângulo com o formato do vídeo que cabe na área, centrado. O card é esse retângulo:
 /// a imagem o preenche inteiro e a barra de controles cobre a base dela.
 fn fit_aspect(area: Rect, aspect: f64) -> Rect {
-    let aspect = if aspect.is_finite() && aspect > 0.05 { aspect as f32 } else { ASPECT_16_9 as f32 };
+    let aspect = if aspect.is_finite() && aspect > 0.05 {
+        aspect as f32
+    } else {
+        ASPECT_16_9 as f32
+    };
     let (w, h) = if area.width() / area.height() > aspect {
         (area.height() * aspect, area.height())
     } else {
@@ -1160,8 +1405,6 @@ fn fit_aspect(area: Rect, aspect: f64) -> Rect {
     };
     Rect::from_center_size(area.center(), vec2(w.max(1.0), h.max(1.0)))
 }
-
-
 
 /// O que os cliques do player pedem, para aplicar depois de desenhar.
 #[derive(Default)]
@@ -1216,8 +1459,14 @@ struct MenuRow {
 /// com 8 px de respiro nas bordas.
 fn menu_panel(anchor: Rect, bounds: Rect, rows: usize) -> Rect {
     let h = rows as f32 * MENU_ROW_H;
-    let x = (anchor.right() - MENU_W).clamp(bounds.left() + MENU_MARGIN, (bounds.right() - MENU_W - MENU_MARGIN).max(bounds.left() + MENU_MARGIN));
-    let y = (anchor.top() - h).clamp(bounds.top() + MENU_MARGIN, (bounds.bottom() - h - MENU_MARGIN).max(bounds.top() + MENU_MARGIN));
+    let x = (anchor.right() - MENU_W).clamp(
+        bounds.left() + MENU_MARGIN,
+        (bounds.right() - MENU_W - MENU_MARGIN).max(bounds.left() + MENU_MARGIN),
+    );
+    let y = (anchor.top() - h).clamp(
+        bounds.top() + MENU_MARGIN,
+        (bounds.bottom() - h - MENU_MARGIN).max(bounds.top() + MENU_MARGIN),
+    );
     Rect::from_min_size(pos2(x, y), vec2(MENU_W, h))
 }
 
@@ -1336,11 +1585,19 @@ mod tests {
     fn fora_da_tela_cheia_a_area_e_centrada_com_margem_e_teto() {
         let full = janela(1920.0, 1080.0);
         let area = player_area(full, false);
-        assert_eq!(area.size(), vec2(PLAYER_CARD_MAX_W, PLAYER_CARD_MAX_H), "o teto vale em monitor grande");
+        assert_eq!(
+            area.size(),
+            vec2(PLAYER_CARD_MAX_W, PLAYER_CARD_MAX_H),
+            "o teto vale em monitor grande"
+        );
         assert_eq!(area.center(), full.center(), "centrado na janela");
 
         let area = player_area(janela(800.0, 600.0), false);
-        assert_eq!(area.size(), vec2(720.0, 520.0), "janela pequena perde 80 px de cada lado");
+        assert_eq!(
+            area.size(),
+            vec2(720.0, 520.0),
+            "janela pequena perde 80 px de cada lado"
+        );
     }
 
     #[test]
@@ -1349,7 +1606,10 @@ mod tests {
 
         let video = fit_aspect(area, ASPECT_16_9);
         assert_eq!(video.width(), 1100.0);
-        assert!(perto(video.height(), 1100.0 * 9.0 / 16.0), "16:9 numa área 4:3 perde altura");
+        assert!(
+            perto(video.height(), 1100.0 * 9.0 / 16.0),
+            "16:9 numa área 4:3 perde altura"
+        );
         assert_eq!(video.center(), area.center());
 
         let quatro_tres = fit_aspect(area, 4.0 / 3.0);
@@ -1365,8 +1625,14 @@ mod tests {
     #[test]
     fn formato_estranho_vira_16_por_9_e_area_vazia_nao_zera_o_card() {
         let area = janela(1100.0, 760.0);
-        assert_eq!(fit_aspect(area, f64::NAN).size(), fit_aspect(area, ASPECT_16_9).size());
-        assert_eq!(fit_aspect(area, 0.0).size(), fit_aspect(area, ASPECT_16_9).size());
+        assert_eq!(
+            fit_aspect(area, f64::NAN).size(),
+            fit_aspect(area, ASPECT_16_9).size()
+        );
+        assert_eq!(
+            fit_aspect(area, 0.0).size(),
+            fit_aspect(area, ASPECT_16_9).size()
+        );
 
         let vazio = fit_aspect(janela(0.0, 0.0), ASPECT_16_9);
         assert!(vazio.width() >= 1.0 && vazio.height() >= 1.0);
@@ -1399,7 +1665,11 @@ mod tests {
         let bars = player_bar_geom(Rect::from_min_size(pos2(0.0, 0.0), vec2(1889.0, 816.0)));
         let gear = player_gear_rect(bars);
         assert_eq!(gear.size(), vec2(44.0, 44.0));
-        assert_eq!(gear.right(), bars.row.right() - 44.0, "44 px de folga antes do X");
+        assert_eq!(
+            gear.right(),
+            bars.row.right() - 44.0,
+            "44 px de folga antes do X"
+        );
         assert_eq!(gear.top(), bars.row.top(), "alinhada com a fileira");
     }
 }

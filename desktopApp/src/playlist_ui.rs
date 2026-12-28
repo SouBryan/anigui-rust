@@ -42,7 +42,11 @@ impl App {
             self.catalog.ensure_cover(entry);
         }
         if let Some(name) = &action.cover_file {
-            let ja_estava = self.playlists.custom.as_ref().is_some_and(|(k, _)| k == name);
+            let ja_estava = self
+                .playlists
+                .custom
+                .as_ref()
+                .is_some_and(|(k, _)| k == name);
             self.playlists.ensure_cover(ctx, name);
             if !ja_estava {
                 // A textura chegou neste quadro: sem o pedido, a capa só apareceria no próximo
@@ -101,7 +105,9 @@ impl App {
     /// pediram.
     fn playlist_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) -> PlaylistAction {
         let mut action = PlaylistAction::default();
-        let Some(id) = self.playlists.active else { return action };
+        let Some(id) = self.playlists.active else {
+            return action;
+        };
         let Some(pl) = self.playlists.store.get(id) else {
             action.close = true;
             return action;
@@ -109,9 +115,14 @@ impl App {
 
         let height = playlist_height(pl.items.len());
         action.content_h = Some(height);
-        let scroll = self.explorer.scrolled(ui, rect, (height - rect.height()).max(0.0));
+        let scroll = self
+            .explorer
+            .scrolled(ui, rect, (height - rect.height()).max(0.0));
         action.scroll = Some(scroll);
-        let outer = Rect::from_min_size(pos2(rect.left(), rect.top() - scroll), vec2(rect.width(), height));
+        let outer = Rect::from_min_size(
+            pos2(rect.left(), rect.top() - scroll),
+            vec2(rect.width(), height),
+        );
 
         let mosaic = self.playlist_cover(ui, p, PlaylistSpec { rect: outer, pl }, &mut action);
         self.playlist_title(ui, p, PlaylistSpec { rect: mosaic, pl }, &mut action);
@@ -122,24 +133,53 @@ impl App {
         playlist_table_head(p, outer, head_y);
 
         if !has_items {
-            centered(p, rect.center().x, head_y + 80.0, "Playlist vazia: adicione episódios pelo acervo");
+            centered(
+                p,
+                rect.center().x,
+                head_y + 80.0,
+                "Playlist vazia: adicione episódios pelo acervo",
+            );
             return action;
         }
-        self.playlist_rows(ui, p, RowsSpec { outer, clip: rect, pl, head_y }, &mut action);
+        self.playlist_rows(
+            ui,
+            p,
+            RowsSpec {
+                outer,
+                clip: rect,
+                pl,
+                head_y,
+            },
+            &mut action,
+        );
         action
     }
 
     /// Capa: a escolhida pelo usuário, senão a do primeiro episódio que exista no catálogo. Clicar
     /// abre o seletor. Devolve o quadrado da capa.
-    fn playlist_cover(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: PlaylistSpec, action: &mut PlaylistAction) -> Rect {
+    fn playlist_cover(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        spec: PlaylistSpec,
+        action: &mut PlaylistAction,
+    ) -> Rect {
         let PlaylistSpec { rect: outer, pl } = spec;
         let chosen = if pl.cover.is_none() {
             self.catalog.entries.as_ref().and_then(|c| {
-                pl.items.iter().find_map(|item| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned())
+                pl.items.iter().find_map(|item| {
+                    c.iter()
+                        .find(|e| item.path.starts_with(&e.folder()))
+                        .cloned()
+                })
             })
         } else {
-            cover_anime_id(pl.cover.as_deref())
-                .and_then(|want| self.catalog.entries.as_ref().and_then(|c| c.iter().find(|e| e.id == want).cloned()))
+            cover_anime_id(pl.cover.as_deref()).and_then(|want| {
+                self.catalog
+                    .entries
+                    .as_ref()
+                    .and_then(|c| c.iter().find(|e| e.id == want).cloned())
+            })
         };
         let local = cover_local_file(pl.cover.as_deref());
         if let Some(e) = &chosen {
@@ -152,18 +192,35 @@ impl App {
         p.rect_filled(mosaic, CornerRadius::same(12), SURFACE_ELEVATED());
         let cover_tex = local
             .as_ref()
-            .and_then(|n| self.playlists.custom.as_ref().filter(|(k, _)| k == n).and_then(|(_, t)| t.as_ref()))
+            .and_then(|n| {
+                self.playlists
+                    .custom
+                    .as_ref()
+                    .filter(|(k, _)| k == n)
+                    .and_then(|(_, t)| t.as_ref())
+            })
             .or_else(|| chosen.as_ref().and_then(|e| self.catalog.covers.get(e.id)))
             .cloned();
         match &cover_tex {
             Some(tex) => draw_cover(p, tex, mosaic.shrink(4.0)),
-            None => icons::draw(p, Rect::from_center_size(mosaic.center(), vec2(36.0, 36.0)), Icon::List, MUTED(), 2.0),
+            None => icons::draw(
+                p,
+                Rect::from_center_size(mosaic.center(), vec2(36.0, 36.0)),
+                Icon::List,
+                MUTED(),
+                2.0,
+            ),
         }
 
         // Clicar na imagem abre o seletor; sob o rato, a pastilha avisa.
-        let cover_resp = ui.interact(mosaic, ui.scope_id().with("pl-cover"), Sense::click()).on_hover_text("Trocar capa");
+        let cover_resp = ui
+            .interact(mosaic, ui.scope_id().with("pl-cover"), Sense::click())
+            .on_hover_text("Trocar capa");
         if cover_resp.hovered() {
-            let pill = Rect::from_min_size(pos2(mosaic.left() + 8.0, mosaic.bottom() - 34.0), vec2(mosaic.width() - 16.0, 26.0));
+            let pill = Rect::from_min_size(
+                pos2(mosaic.left() + 8.0, mosaic.bottom() - 34.0),
+                vec2(mosaic.width() - 16.0, 26.0),
+            );
             p.rect_filled(pill, CornerRadius::same(6), OVERLAY());
             icons::draw(
                 p,
@@ -172,7 +229,13 @@ impl App {
                 WHITE(),
                 2.0,
             );
-            text(p, pos2(pill.left() + 26.0, pill.center().y - 8.0), "Trocar capa", font(12.0, 600), WHITE());
+            text(
+                p,
+                pos2(pill.left() + 26.0, pill.center().y - 8.0),
+                "Trocar capa",
+                font(12.0, 600),
+                WHITE(),
+            );
         }
         if cover_resp.clicked() {
             action.open_cover_picker = Some(mosaic);
@@ -181,18 +244,39 @@ impl App {
     }
 
     /// Rótulo, nome com o lápis (ou o campo de edição no lugar) e a linha de números da playlist.
-    fn playlist_title(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: PlaylistSpec, action: &mut PlaylistAction) {
+    fn playlist_title(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        spec: PlaylistSpec,
+        action: &mut PlaylistAction,
+    ) {
         let PlaylistSpec { rect: mosaic, pl } = spec;
         let tx = mosaic.right() + PL_COVER_GAP;
-        text(p, pos2(tx, mosaic.top() + 4.0), "PLAYLIST", font(11.0, 700), PRIMARY());
+        text(
+            p,
+            pos2(tx, mosaic.top() + 4.0),
+            "PLAYLIST",
+            font(11.0, 700),
+            PRIMARY(),
+        );
 
         let mut rename_to: Option<(String, bool)> = None;
         if let Some(atual) = &self.playlists.rename {
             // O campo desenha o texto que está digitando; quem guarda é o apply.
             let mut buf = atual.clone();
             let field = Rect::from_min_size(pos2(tx - 6.0, mosaic.top() + 20.0), vec2(360.0, 36.0));
-            p.rect_filled(field, CornerRadius::same(RADIUS_CONTROL), SURFACE_ELEVATED());
-            p.rect_stroke(field, CornerRadius::same(RADIUS_CONTROL), Stroke::new(1.0, PRIMARY()), StrokeKind::Inside);
+            p.rect_filled(
+                field,
+                CornerRadius::same(RADIUS_CONTROL),
+                SURFACE_ELEVATED(),
+            );
+            p.rect_stroke(
+                field,
+                CornerRadius::same(RADIUS_CONTROL),
+                Stroke::new(1.0, PRIMARY()),
+                StrokeKind::Inside,
+            );
             let resp = ui.put(
                 field.shrink2(vec2(8.0, 2.0)),
                 egui::TextEdit::singleline(&mut buf)
@@ -215,14 +299,32 @@ impl App {
             }
         } else {
             let name_txt = truncate(&pl.name, 40);
-            text(p, pos2(tx, mosaic.top() + 24.0), &name_txt, font(26.0, 700), FOREGROUND());
-            let pen = Rect::from_min_size(pos2(tx + text_width_p(p, &name_txt, font(26.0, 700)) + 10.0, mosaic.top() + 30.0), vec2(22.0, 22.0));
-            let pen_resp = ui.interact(pen, ui.scope_id().with("pl-rename-btn"), Sense::click()).on_hover_text("Renomear playlist");
+            text(
+                p,
+                pos2(tx, mosaic.top() + 24.0),
+                &name_txt,
+                font(26.0, 700),
+                FOREGROUND(),
+            );
+            let pen = Rect::from_min_size(
+                pos2(
+                    tx + text_width_p(p, &name_txt, font(26.0, 700)) + 10.0,
+                    mosaic.top() + 30.0,
+                ),
+                vec2(22.0, 22.0),
+            );
+            let pen_resp = ui
+                .interact(pen, ui.scope_id().with("pl-rename-btn"), Sense::click())
+                .on_hover_text("Renomear playlist");
             icons::draw(
                 p,
                 Rect::from_center_size(pen.center(), vec2(13.0, 13.0)),
                 Icon::Pencil,
-                if pen_resp.hovered() { PRIMARY() } else { MUTED() },
+                if pen_resp.hovered() {
+                    PRIMARY()
+                } else {
+                    MUTED()
+                },
                 2.0,
             );
             if pen_resp.clicked() {
@@ -236,11 +338,23 @@ impl App {
             }
         }
 
-        text(p, pos2(tx, mosaic.top() + 62.0), &playlist_meta(&pl.items), font(13.0, 400), MUTED());
+        text(
+            p,
+            pos2(tx, mosaic.top() + 62.0),
+            &playlist_meta(&pl.items),
+            font(13.0, 400),
+            MUTED(),
+        );
     }
 
     /// Reproduzir, aleatório e o atalho para voltar ao acervo e escolher mais episódios.
-    fn playlist_actions(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: PlaylistSpec, action: &mut PlaylistAction) {
+    fn playlist_actions(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        spec: PlaylistSpec,
+        action: &mut PlaylistAction,
+    ) {
         let PlaylistSpec { rect: mosaic, pl } = spec;
         let has_items = !pl.items.is_empty();
         let tx = mosaic.right() + PL_COVER_GAP;
@@ -255,7 +369,8 @@ impl App {
                 tooltip: "Tocar a playlist",
             },
             "Reproduzir",
-        ).clicked()
+        )
+        .clicked()
             && has_items
         {
             action.play = Some((0, false));
@@ -270,7 +385,8 @@ impl App {
                 tooltip: "Ordem aleatória",
             },
             "Aleatório",
-        ).clicked()
+        )
+        .clicked()
             && has_items
         {
             action.play = Some((0, true));
@@ -293,8 +409,19 @@ impl App {
     }
 
     /// As linhas da playlist: numeração, capa, título, anime e tamanho, cada uma com o X de remover.
-    fn playlist_rows(&self, ui: &mut egui::Ui, p: &egui::Painter, spec: RowsSpec, action: &mut PlaylistAction) {
-        let RowsSpec { outer, clip, pl, head_y } = spec;
+    fn playlist_rows(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        spec: RowsSpec,
+        action: &mut PlaylistAction,
+    ) {
+        let RowsSpec {
+            outer,
+            clip,
+            pl,
+            head_y,
+        } = spec;
         let mut play = None;
         let mut remove = None;
         for (i, item) in pl.items.iter().enumerate() {
@@ -318,19 +445,31 @@ impl App {
                 x_icon: 12.0,
             };
             let hit = line.show(ui, p, || {
-                text(p, pos2(row.left() + 8.0, row.center().y - 8.0), &(i + 1).to_string(), font(12.0, 500), MUTED());
+                text(
+                    p,
+                    pos2(row.left() + 8.0, row.center().y - 8.0),
+                    &(i + 1).to_string(),
+                    font(12.0, 500),
+                    MUTED(),
+                );
 
                 // Cada linha usa a capa do próprio anime, não a do primeiro item.
-                let row_entry = self
-                    .catalog
-                    .entries
-                    .as_ref()
-                    .and_then(|c| c.iter().find(|e| item.path.starts_with(&e.folder())).cloned());
+                let row_entry = self.catalog.entries.as_ref().and_then(|c| {
+                    c.iter()
+                        .find(|e| item.path.starts_with(&e.folder()))
+                        .cloned()
+                });
                 if let Some(e) = &row_entry {
                     action.covers.push(e.clone());
                 }
-                let thumb = Rect::from_min_size(pos2(row.left() + 34.0, row.top() + 10.0), vec2(64.0, 36.0));
-                match row_entry.as_ref().and_then(|e| self.catalog.covers.get(e.id)) {
+                let thumb = Rect::from_min_size(
+                    pos2(row.left() + 34.0, row.top() + 10.0),
+                    vec2(64.0, 36.0),
+                );
+                match row_entry
+                    .as_ref()
+                    .and_then(|e| self.catalog.covers.get(e.id))
+                {
                     Some(tex) => draw_cover(p, tex, thumb),
                     None => {
                         p.rect_filled(thumb, CornerRadius::same(4), SURFACE());
@@ -340,12 +479,21 @@ impl App {
                 let series = row_entry
                     .as_ref()
                     .map(|e| e.title.clone())
-                    .or_else(|| anime_of(&item.path).and_then(|p| p.rsplit('/').next().map(|s| s.to_owned())))
+                    .or_else(|| {
+                        anime_of(&item.path)
+                            .and_then(|p| p.rsplit('/').next().map(|s| s.to_owned()))
+                    })
                     .unwrap_or_default();
                 let title_x = row.left() + PL_TITLE_X;
                 let anime_x = outer.right() - PL_ANIME_X;
                 let title = truncate_w(p, &item.name, font(14.0, 600), anime_x - title_x - 24.0);
-                text(p, pos2(title_x, row.center().y - 9.0), &title, font(14.0, 600), FOREGROUND());
+                text(
+                    p,
+                    pos2(title_x, row.center().y - 9.0),
+                    &title,
+                    font(14.0, 600),
+                    FOREGROUND(),
+                );
                 text(
                     p,
                     pos2(anime_x, row.center().y - 8.0),
@@ -355,7 +503,13 @@ impl App {
                 );
                 let size = format_size(item.size);
                 let size_w = text_width_p(p, &size, font(12.0, 400));
-                text(p, pos2(outer.right() - 40.0 - size_w, row.center().y - 8.0), &size, font(12.0, 400), MUTED());
+                text(
+                    p,
+                    pos2(outer.right() - 40.0 - size_w, row.center().y - 8.0),
+                    &size,
+                    font(12.0, 400),
+                    MUTED(),
+                );
             });
             if hit.x {
                 remove = Some(i);
@@ -416,7 +570,10 @@ impl App {
         let mut picks: Vec<catalog::Entry> = Vec::new();
         if let Some(cat) = &self.catalog.entries {
             for item in &pl.items {
-                if let Some(e) = cat.iter().find(|e| !e.image.is_empty() && item.path.starts_with(&e.folder())) {
+                if let Some(e) = cat
+                    .iter()
+                    .find(|e| !e.image.is_empty() && item.path.starts_with(&e.folder()))
+                {
                     if !picks.iter().any(|q| q.id == e.id) {
                         picks.push(e.clone());
                     }
@@ -430,33 +587,63 @@ impl App {
 
         let custom = pl.cover.is_some();
         let w = 300.0;
-        let h = 30.0 + picks.len() as f32 * COVER_ROW_H + 8.0 + 40.0 + if custom { 40.0 } else { 0.0 } + 26.0;
+        let h = 30.0
+            + picks.len() as f32 * COVER_ROW_H
+            + 8.0
+            + 40.0
+            + if custom { 40.0 } else { 0.0 }
+            + 26.0;
         let max_x = (ui.clip_rect().right() - 8.0).max(anchor.left() + w);
         let x = (anchor.right() + 12.0).min(max_x - w).max(anchor.left());
         let panel = Rect::from_min_size(pos2(x, anchor.top()), vec2(w, h));
 
         let pointer = ui.input(|i| i.pointer.interact_pos());
         if ui.input(|i| i.pointer.any_click())
-            && pointer.map(|q| !panel.contains(q) && !anchor.contains(q)).unwrap_or(false)
+            && pointer
+                .map(|q| !panel.contains(q) && !anchor.contains(q))
+                .unwrap_or(false)
         {
             action.close = true;
             return action;
         }
 
-        p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
+        p.rect_filled(
+            panel.translate(vec2(0.0, 4.0)),
+            CornerRadius::same(RADIUS_TABLE),
+            SHADOW(),
+        );
         p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
-        text(p, pos2(panel.left() + 12.0, panel.top() + 10.0), "Capa da playlist", font(12.0, 600), MUTED());
+        p.rect_stroke(
+            panel,
+            CornerRadius::same(RADIUS_TABLE),
+            Stroke::new(1.0, BORDER()),
+            StrokeKind::Inside,
+        );
+        text(
+            p,
+            pos2(panel.left() + 12.0, panel.top() + 10.0),
+            "Capa da playlist",
+            font(12.0, 600),
+            MUTED(),
+        );
 
         let mut set: Option<Option<String>> = None;
         let mut y = panel.top() + 30.0;
         for e in &picks {
-            let row = Rect::from_min_size(pos2(panel.left() + COVER_PAD, y), vec2(w - COVER_PAD * 2.0, 40.0));
-            let resp = ui.interact(row, ui.scope_id().with(("pl-cover-pick", e.id)), Sense::click());
+            let row = Rect::from_min_size(
+                pos2(panel.left() + COVER_PAD, y),
+                vec2(w - COVER_PAD * 2.0, 40.0),
+            );
+            let resp = ui.interact(
+                row,
+                ui.scope_id().with(("pl-cover-pick", e.id)),
+                Sense::click(),
+            );
             if resp.hovered() {
                 p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
             }
-            let thumb = Rect::from_min_size(pos2(row.left() + 4.0, row.top() + 4.0), vec2(28.0, 32.0));
+            let thumb =
+                Rect::from_min_size(pos2(row.left() + 4.0, row.top() + 4.0), vec2(28.0, 32.0));
             match self.catalog.covers.get(e.id) {
                 Some(tex) => draw_cover(p, tex, thumb),
                 None => {
@@ -480,7 +667,10 @@ impl App {
         }
 
         y += 8.0;
-        let file_btn = Rect::from_min_size(pos2(panel.left() + COVER_PAD, y), vec2(w - COVER_PAD * 2.0, 32.0));
+        let file_btn = Rect::from_min_size(
+            pos2(panel.left() + COVER_PAD, y),
+            vec2(w - COVER_PAD * 2.0, 32.0),
+        );
         if secondary_button(
             ui,
             p,
@@ -500,7 +690,10 @@ impl App {
         y += 40.0;
 
         if custom {
-            let reset = Rect::from_min_size(pos2(panel.left() + COVER_PAD, y), vec2(w - COVER_PAD * 2.0, 32.0));
+            let reset = Rect::from_min_size(
+                pos2(panel.left() + COVER_PAD, y),
+                vec2(w - COVER_PAD * 2.0, 32.0),
+            );
             if secondary_button(
                 ui,
                 p,
@@ -519,7 +712,13 @@ impl App {
             y += 40.0;
         }
         if let Some(e) = &self.playlists.cover_error {
-            text(p, pos2(panel.left() + 12.0, y), &truncate(e, 42), font(11.0, 400), DESTRUCTIVE());
+            text(
+                p,
+                pos2(panel.left() + 12.0, y),
+                &truncate(e, 42),
+                font(11.0, 400),
+                DESTRUCTIVE(),
+            );
         }
 
         if let Some(spec) = set {
@@ -576,20 +775,37 @@ impl App {
 
         let pointer = ui.input(|i| i.pointer.interact_pos());
         if ui.input(|i| i.pointer.any_click())
-            && pointer.map(|pos| !panel.contains(pos) && !anchor.contains(pos)).unwrap_or(false)
+            && pointer
+                .map(|pos| !panel.contains(pos) && !anchor.contains(pos))
+                .unwrap_or(false)
         {
             action.close = true;
             action.drop_pending = true;
             return action;
         }
 
-        p.rect_filled(panel.translate(vec2(0.0, 4.0)), CornerRadius::same(RADIUS_TABLE), SHADOW());
+        p.rect_filled(
+            panel.translate(vec2(0.0, 4.0)),
+            CornerRadius::same(RADIUS_TABLE),
+            SHADOW(),
+        );
         p.rect_filled(panel, CornerRadius::same(RADIUS_TABLE), SURFACE());
-        p.rect_stroke(panel, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER()), StrokeKind::Inside);
+        p.rect_stroke(
+            panel,
+            CornerRadius::same(RADIUS_TABLE),
+            Stroke::new(1.0, BORDER()),
+            StrokeKind::Inside,
+        );
 
         let mut chosen = None;
         for (i, pl) in self.playlists.store.playlists.iter().take(6).enumerate() {
-            let row = Rect::from_min_size(pos2(panel.left() + PICK_PAD, panel.top() + 8.0 + i as f32 * row_h), vec2(w - PICK_PAD * 2.0, row_h));
+            let row = Rect::from_min_size(
+                pos2(
+                    panel.left() + PICK_PAD,
+                    panel.top() + 8.0 + i as f32 * row_h,
+                ),
+                vec2(w - PICK_PAD * 2.0, row_h),
+            );
             let resp = ui.interact(row, ui.scope_id().with(("pl-pick", i)), Sense::click());
             if resp.hovered() {
                 p.rect_filled(row, CornerRadius::same(6), SECONDARY_HALF());
@@ -601,25 +817,46 @@ impl App {
                 MUTED(),
                 2.0,
             );
-            text(p, pos2(row.left() + 32.0, row.center().y - 8.0), &truncate(&pl.name, 28), font(13.0, 500), FOREGROUND());
+            text(
+                p,
+                pos2(row.left() + 32.0, row.center().y - 8.0),
+                &truncate(&pl.name, 28),
+                font(13.0, 500),
+                FOREGROUND(),
+            );
             if resp.clicked() {
                 chosen = Some(pl.id);
             }
         }
 
-        let new_row = Rect::from_min_size(pos2(panel.left() + PICK_PAD, panel.top() + 8.0 + shown as f32 * row_h), vec2(w - PICK_PAD * 2.0, row_h));
+        let new_row = Rect::from_min_size(
+            pos2(
+                panel.left() + PICK_PAD,
+                panel.top() + 8.0 + shown as f32 * row_h,
+            ),
+            vec2(w - PICK_PAD * 2.0, row_h),
+        );
         let new_resp = ui.interact(new_row, ui.scope_id().with("pl-pick-new"), Sense::click());
         if new_resp.hovered() {
             p.rect_filled(new_row, CornerRadius::same(6), SECONDARY_HALF());
         }
         icons::draw(
             p,
-            Rect::from_center_size(pos2(new_row.left() + 16.0, new_row.center().y), vec2(13.0, 13.0)),
+            Rect::from_center_size(
+                pos2(new_row.left() + 16.0, new_row.center().y),
+                vec2(13.0, 13.0),
+            ),
             Icon::Plus,
             PRIMARY(),
             2.0,
         );
-        text(p, pos2(new_row.left() + 32.0, new_row.center().y - 8.0), "Nova playlist", font(13.0, 500), PRIMARY());
+        text(
+            p,
+            pos2(new_row.left() + 32.0, new_row.center().y - 8.0),
+            "Nova playlist",
+            font(13.0, 500),
+            PRIMARY(),
+        );
 
         if chosen.is_some() || new_resp.clicked() {
             action.target = chosen;
@@ -627,7 +864,6 @@ impl App {
         }
         action
     }
-
 }
 
 /// O que os cliques da tela da playlist pedem, para aplicar depois de desenhar.
@@ -696,7 +932,10 @@ fn playlist_height(n: usize) -> f32 {
 
 /// Retângulo da linha `i`, abaixo da faixa de títulos.
 fn playlist_row_rect(outer: Rect, head_y: f32, i: usize) -> Rect {
-    Rect::from_min_size(pos2(outer.left(), head_y + PL_ROWS_TOP + i as f32 * PL_ROW_H), vec2(outer.width(), PL_ROW_H))
+    Rect::from_min_size(
+        pos2(outer.left(), head_y + PL_ROWS_TOP + i as f32 * PL_ROW_H),
+        vec2(outer.width(), PL_ROW_H),
+    )
 }
 
 /// A playlist aberta e o retângulo em que a peça desenha: a lista inteira para a capa, o quadrado da
@@ -732,24 +971,54 @@ fn cover_local_file(spec: Option<&str>) -> Option<String> {
 fn playlist_meta(items: &[playlist::Item]) -> String {
     let animes: BTreeSet<String> = items.iter().filter_map(|i| anime_of(&i.path)).collect();
     let bytes: i64 = items.iter().map(|i| i.size).sum();
-    format!("{} episódios • {} animes • {}", items.len(), animes.len(), format_size(bytes))
+    format!(
+        "{} episódios • {} animes • {}",
+        items.len(),
+        animes.len(),
+        format_size(bytes)
+    )
 }
 
 /// Faixa de títulos acima das linhas, com o nome de cada coluna.
 fn playlist_table_head(p: &egui::Painter, outer: Rect, head_y: f32) {
-    p.hline(outer.left()..=outer.right(), head_y, Stroke::new(1.0, BORDER_HALF()));
-    text(p, pos2(outer.left() + PL_TITLE_X, head_y + 8.0), "TÍTULO", font(11.0, 600), MUTED());
-    text(p, pos2(outer.right() - PL_ANIME_X, head_y + 8.0), "ANIME", font(11.0, 600), MUTED());
-    text(p, pos2(outer.right() - 96.0, head_y + 8.0), "TAMANHO", font(11.0, 600), MUTED());
+    p.hline(
+        outer.left()..=outer.right(),
+        head_y,
+        Stroke::new(1.0, BORDER_HALF()),
+    );
+    text(
+        p,
+        pos2(outer.left() + PL_TITLE_X, head_y + 8.0),
+        "TÍTULO",
+        font(11.0, 600),
+        MUTED(),
+    );
+    text(
+        p,
+        pos2(outer.right() - PL_ANIME_X, head_y + 8.0),
+        "ANIME",
+        font(11.0, 600),
+        MUTED(),
+    );
+    text(
+        p,
+        pos2(outer.right() - 96.0, head_y + 8.0),
+        "TAMANHO",
+        font(11.0, 600),
+        MUTED(),
+    );
 }
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn item(path: &str, size: i64) -> playlist::Item {
-        playlist::Item { path: path.to_owned(), name: path.rsplit('/').next().unwrap_or(path).to_owned(), size }
+        playlist::Item {
+            path: path.to_owned(),
+            name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+            size,
+        }
     }
 
     #[test]
@@ -770,30 +1039,46 @@ mod tests {
         assert_eq!(primeira.left(), outer.left());
         assert_eq!(primeira.width(), outer.width());
         assert_eq!(primeira.height(), PL_ROW_H);
-        assert_eq!(playlist_row_rect(outer, head_y, 1).top() - primeira.top(), PL_ROW_H);
+        assert_eq!(
+            playlist_row_rect(outer, head_y, 1).top() - primeira.top(),
+            PL_ROW_H
+        );
     }
 
     #[test]
     fn a_especificacao_da_capa_diz_de_onde_vem_a_imagem() {
         assert_eq!(cover_anime_id(Some("anime:4242")), Some(4242));
-        assert_eq!(cover_anime_id(Some("file:minha.png")), None, "capa de arquivo não é do catálogo");
+        assert_eq!(
+            cover_anime_id(Some("file:minha.png")),
+            None,
+            "capa de arquivo não é do catálogo"
+        );
         assert_eq!(cover_anime_id(None), None);
         assert_eq!(cover_anime_id(Some("anime:xx")), None);
 
-        assert_eq!(cover_local_file(Some("file:minha.png")).as_deref(), Some("minha.png"));
+        assert_eq!(
+            cover_local_file(Some("file:minha.png")).as_deref(),
+            Some("minha.png")
+        );
         assert_eq!(cover_local_file(Some("anime:1")), None);
         assert_eq!(cover_local_file(None), None);
     }
 
     #[test]
     fn a_linha_de_numeros_conta_episodios_animes_e_o_tamanho() {
-        assert_eq!(playlist_meta(&[]), format!("0 episódios • 0 animes • {}", format_size(0)));
+        assert_eq!(
+            playlist_meta(&[]),
+            format!("0 episódios • 0 animes • {}", format_size(0))
+        );
 
         let itens = vec![
             item("Animes/Re Zero/01.mkv", 1_000),
             item("Animes/Re Zero/02.mkv", 2_000),
             item("Animes/Bocchi/01.mkv", 3_000),
         ];
-        assert_eq!(playlist_meta(&itens), format!("3 episódios • 2 animes • {}", format_size(6_000)));
+        assert_eq!(
+            playlist_meta(&itens),
+            format!("3 episódios • 2 animes • {}", format_size(6_000))
+        );
     }
 }

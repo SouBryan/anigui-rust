@@ -76,7 +76,9 @@ pub(crate) fn data_dir() -> PathBuf {
 fn key() -> Result<[u8; 32], String> {
     let entry = keyring::Entry::new(SERVICE, USER).map_err(|e| format!("cofre do SO: {e}"))?;
     if let Ok(text) = entry.get_password() {
-        let bytes = STANDARD.decode(text).map_err(|_| "chave inválida no cofre".to_owned())?;
+        let bytes = STANDARD
+            .decode(text)
+            .map_err(|_| "chave inválida no cofre".to_owned())?;
         if bytes.len() == 32 {
             let mut key = [0u8; 32];
             key.copy_from_slice(&bytes);
@@ -95,7 +97,9 @@ pub(crate) fn seal(key: &[u8; 32], plain: &[u8]) -> Vec<u8> {
     let cipher = Aes256Gcm::new_from_slice(key).expect("chave de 32 bytes");
     let mut nonce = [0u8; 12];
     rand::rng().fill_bytes(&mut nonce);
-    let ct = cipher.encrypt(Nonce::from_slice(&nonce), plain).expect("AES-GCM");
+    let ct = cipher
+        .encrypt(Nonce::from_slice(&nonce), plain)
+        .expect("AES-GCM");
     let mut out = Vec::with_capacity(12 + ct.len());
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&ct);
@@ -107,7 +111,9 @@ pub(crate) fn open(key: &[u8; 32], blob: &[u8]) -> Option<String> {
         return None;
     }
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
-    let pt = cipher.decrypt(Nonce::from_slice(&blob[..12]), &blob[12..]).ok()?;
+    let pt = cipher
+        .decrypt(Nonce::from_slice(&blob[..12]), &blob[12..])
+        .ok()?;
     String::from_utf8(pt).ok()
 }
 
@@ -119,7 +125,10 @@ mod tests {
     fn seals_and_opens() {
         let key = [7u8; 32];
         let blob = seal(&key, br#"{"access_token":"x"}"#);
-        assert_eq!(open(&key, &blob).as_deref(), Some(r#"{"access_token":"x"}"#));
+        assert_eq!(
+            open(&key, &blob).as_deref(),
+            Some(r#"{"access_token":"x"}"#)
+        );
     }
 
     #[test]

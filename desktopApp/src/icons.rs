@@ -60,7 +60,10 @@ impl<'a> Pen<'a> {
 
     /// Um ponto do viewBox no espaço do ícone.
     fn at(&self, x: f32, y: f32) -> Pos2 {
-        pos2(self.rect.left() + x * self.scale, self.rect.top() + y * self.scale)
+        pos2(
+            self.rect.left() + x * self.scale,
+            self.rect.top() + y * self.scale,
+        )
     }
 
     /// Path do Lucide (M/L/H/V/C/A/Z), já escalado.
@@ -90,7 +93,10 @@ impl<'a> Pen<'a> {
     /// Quadrado de canto arredondado, como as quatro células da grade.
     fn square(&self, x: f32, y: f32, w: f32) {
         self.p.rect_stroke(
-            Rect::from_min_size(self.at(x, y), eframe::egui::vec2(w * self.scale, w * self.scale)),
+            Rect::from_min_size(
+                self.at(x, y),
+                eframe::egui::vec2(w * self.scale, w * self.scale),
+            ),
             CornerRadius::same((1.0 * self.scale).round() as u8),
             self.st,
             StrokeKind::Middle,
@@ -156,7 +162,13 @@ fn anilist_mask() -> &'static eframe::egui::ColorImage {
 /// Textura da marca, criada na primeira vez que alguém desenha a pílula.
 fn anilist_texture(ctx: &eframe::egui::Context) -> &'static eframe::egui::TextureHandle {
     static TEX: std::sync::OnceLock<eframe::egui::TextureHandle> = std::sync::OnceLock::new();
-    TEX.get_or_init(|| ctx.load_texture("anilist", anilist_mask().clone(), eframe::egui::TextureOptions::LINEAR))
+    TEX.get_or_init(|| {
+        ctx.load_texture(
+            "anilist",
+            anilist_mask().clone(),
+            eframe::egui::TextureOptions::LINEAR,
+        )
+    })
 }
 
 /// Pinta a marca do AniList em `rect`, na cor pedida (a máscara é branca, então a cor entra como
@@ -432,7 +444,10 @@ impl<'a> Scan<'a> {
 
 /// Converte um path SVG (M/L/H/V/C/A/Z) em subpaths de pontos no viewBox 24.
 fn path(d: &str) -> Vec<Vec<Pos2>> {
-    let mut s = Scan { b: d.as_bytes(), i: 0 };
+    let mut s = Scan {
+        b: d.as_bytes(),
+        i: 0,
+    };
     let mut out: Vec<Vec<Pos2>> = Vec::new();
     let mut cur: Vec<Pos2> = Vec::new();
     let (mut x, mut y) = (0.0f32, 0.0f32);
@@ -574,7 +589,15 @@ struct ArcSeg {
 }
 
 fn arc(seg: ArcSeg) -> Vec<Pos2> {
-    let ArcSeg { from, to, rx, ry, phi, large, sweep } = seg;
+    let ArcSeg {
+        from,
+        to,
+        rx,
+        ry,
+        phi,
+        large,
+        sweep,
+    } = seg;
     let (mut rx, mut ry) = (rx.abs(), ry.abs());
     if rx == 0.0 || ry == 0.0 {
         return vec![to];
@@ -668,7 +691,9 @@ mod tests {
 
     #[test]
     fn parses_heart_with_cubic_and_compact_float() {
-        let p = path("M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5");
+        let p = path(
+            "M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5",
+        );
         assert_eq!(p.len(), 1);
         assert!(p[0].len() > 40);
     }
@@ -676,13 +701,19 @@ mod tests {
     #[test]
     fn parses_packed_arc_flags() {
         let p = path("M9 9.5a3 2.5 0 016 0c0 2-2 2-3 3.5");
-        assert!(p.iter().flatten().all(|q| q.x.is_finite() && q.y.is_finite()));
+        assert!(
+            p.iter()
+                .flatten()
+                .all(|q| q.x.is_finite() && q.y.is_finite())
+        );
         assert!(p.iter().flatten().all(|q| q.x > -2.0 && q.x < 26.0));
     }
 
     #[test]
     fn folder_stays_in_viewbox() {
-        let p = path("M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z");
+        let p = path(
+            "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+        );
         let pts: Vec<_> = p.iter().flatten().collect();
         let minx = pts.iter().map(|q| q.x).fold(f32::MAX, f32::min);
         let maxx = pts.iter().map(|q| q.x).fold(f32::MIN, f32::max);
@@ -694,7 +725,15 @@ mod tests {
     #[test]
     fn arco_degenerado_devolve_so_o_destino() {
         let fim = pos2(10.0, 0.0);
-        let seg = |rx, ry| ArcSeg { from: pos2(0.0, 0.0), to: fim, rx, ry, phi: 0.0, large: false, sweep: true };
+        let seg = |rx, ry| ArcSeg {
+            from: pos2(0.0, 0.0),
+            to: fim,
+            rx,
+            ry,
+            phi: 0.0,
+            large: false,
+            sweep: true,
+        };
         assert_eq!(arc(seg(0.0, 5.0)), vec![fim]);
         assert_eq!(arc(seg(5.0, 0.0)), vec![fim]);
     }

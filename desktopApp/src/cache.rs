@@ -20,7 +20,10 @@ struct File<T> {
 }
 
 pub fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// Lê o cache se a versão bater e ele estiver dentro da validade. Nunca falha por cache ausente,
@@ -33,8 +36,12 @@ pub fn load<T: DeserializeOwned>(path: &Path, version: u32, max_age: i64) -> Opt
 }
 
 pub fn save<T: Serialize + Clone>(path: &Path, version: u32, entries: &[T]) -> Result<(), String> {
-    let text = serde_json::to_string(&File { version, fetched_at: now(), entries: entries.to_vec() })
-        .map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(&File {
+        version,
+        fetched_at: now(),
+        entries: entries.to_vec(),
+    })
+    .map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("criar {dir:?}: {e}"))?;
     }

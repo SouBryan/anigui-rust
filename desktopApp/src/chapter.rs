@@ -18,7 +18,9 @@ pub enum Kind {
     Unsupported,
 }
 
-const IMAGE_EXTS: [&str; 9] = ["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp", "tif", "tiff"];
+const IMAGE_EXTS: [&str; 9] = [
+    "jpg", "jpeg", "png", "webp", "avif", "gif", "bmp", "tif", "tiff",
+];
 
 /// Nome de entrada que é página: imagem e não a pasta de metadados do macOS.
 fn is_page_name(name: &str) -> bool {
@@ -51,7 +53,10 @@ pub fn is_chapter(name: &str) -> bool {
 /// Tipo pelo cabeçalho do arquivo, que é o que não mente: o acervo tem `.cbr` que é zip. `None`
 /// quando os primeiros bytes não são nem zip nem rar.
 pub fn kind_of_head(head: &[u8]) -> Option<Kind> {
-    if head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06") || head.starts_with(b"PK\x07\x08") {
+    if head.starts_with(b"PK\x03\x04")
+        || head.starts_with(b"PK\x05\x06")
+        || head.starts_with(b"PK\x07\x08")
+    {
         Some(Kind::Zip)
     } else if head.starts_with(b"Rar!\x1a\x07") {
         Some(Kind::Rar)
@@ -68,7 +73,8 @@ pub fn kind_at(path: &Path) -> Kind {
         return by_name;
     }
     let mut head = [0u8; 8];
-    let read = std::fs::File::open(path).and_then(|mut file| std::io::Read::read(&mut file, &mut head));
+    let read =
+        std::fs::File::open(path).and_then(|mut file| std::io::Read::read(&mut file, &mut head));
     match read {
         Ok(n) => kind_of_head(&head[..n]).unwrap_or(by_name),
         Err(_) => by_name,
@@ -76,7 +82,10 @@ pub fn kind_at(path: &Path) -> Kind {
 }
 
 fn file_name(path: &Path) -> String {
-    path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned()
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// Páginas do capítulo, em ordem natural (`2` antes de `10`).
@@ -89,7 +98,7 @@ pub fn pages(path: &Path) -> Result<Vec<String>, String> {
         Kind::Unsupported => {
             return Err(crate::media::chapter_note(&name)
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("formato não suportado: {name}")))
+                .unwrap_or_else(|| format!("formato não suportado: {name}")));
         }
     };
     pages.sort_by(|a, b| natural_cmp(a, b));
@@ -114,7 +123,11 @@ pub fn contents(path: &Path) -> Result<Contents, String> {
         Err(error) => error,
     };
     let chapters = inner_chapters(path).unwrap_or_default();
-    if chapters.is_empty() { Err(error) } else { Ok(Contents::Chapters(chapters)) }
+    if chapters.is_empty() {
+        Err(error)
+    } else {
+        Ok(Contents::Chapters(chapters))
+    }
 }
 
 /// Como [`contents`], mas lendo de qualquer fonte `Read + Seek` (rede, memória). Só Zip: RAR lido
@@ -134,7 +147,11 @@ pub fn contents_from<R: std::io::Read + std::io::Seek>(source: &mut R) -> Result
 }
 
 /// Copia a entrada `name` de uma fonte qualquer para `dest`.
-pub fn extract_from<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str, dest: &Path) -> Result<(), String> {
+pub fn extract_from<R: std::io::Read + std::io::Seek>(
+    source: &mut R,
+    name: &str,
+    dest: &Path,
+) -> Result<(), String> {
     let bytes = zip_bytes(source, name).map_err(|e| e.replace("página", "capítulo"))?;
     std::fs::write(dest, bytes).map_err(|e| format!("capítulo {name}: {e}"))
 }
@@ -155,7 +172,10 @@ pub fn inner_chapters(path: &Path) -> Result<Vec<String>, String> {
 
 /// Bytes de uma página de um zip lido de uma fonte `Read + Seek`: hoje é o arquivo remoto, lido por
 /// `Range`. RAR não entra aqui: sem índice no fim, ele precisaria do fluxo inteiro.
-pub fn page_from<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str) -> Result<Vec<u8>, String> {
+pub fn page_from<R: std::io::Read + std::io::Seek>(
+    source: &mut R,
+    name: &str,
+) -> Result<Vec<u8>, String> {
     zip_bytes(source, name)
 }
 
@@ -163,10 +183,14 @@ pub fn page_from<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str) -
 pub fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
     match kind_at(path) {
         Kind::Zip => {
-            let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
-                .map_err(|e| format!("zip inválido: {e}"))?;
-            let mut entry = zip.by_name(name).map_err(|e| format!("capítulo {name}: {e}"))?;
-            let mut out = std::fs::File::create(dest).map_err(|e| format!("capítulo {name}: {e}"))?;
+            let mut zip =
+                zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
+                    .map_err(|e| format!("zip inválido: {e}"))?;
+            let mut entry = zip
+                .by_name(name)
+                .map_err(|e| format!("capítulo {name}: {e}"))?;
+            let mut out =
+                std::fs::File::create(dest).map_err(|e| format!("capítulo {name}: {e}"))?;
             std::io::copy(&mut entry, &mut out).map_err(|e| format!("capítulo {name}: {e}"))?;
             Ok(())
         }
@@ -177,7 +201,9 @@ pub fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String> {
                 .iter()
                 .position(|entry| entry.name == name)
                 .ok_or_else(|| format!("capítulo {name} não está no arquivo"))?;
-            let bytes = archive.extract_to_vec(index).map_err(|e| format!("capítulo {name}: {e}"))?;
+            let bytes = archive
+                .extract_to_vec(index)
+                .map_err(|e| format!("capítulo {name}: {e}"))?;
             std::fs::write(dest, bytes).map_err(|e| format!("capítulo {name}: {e}"))
         }
         Kind::Image | Kind::Unsupported => Err(format!("{} não guarda capítulos", file_name(path))),
@@ -204,7 +230,9 @@ pub fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     } else {
         image::load_from_memory(bytes)
     };
-    image.map(|image| image.to_rgba8()).map_err(|e| e.to_string())
+    image
+        .map(|image| image.to_rgba8())
+        .map_err(|e| e.to_string())
 }
 
 /// Os 512 MiB que o `image` já usa como teto de alocação, em pixels RGBA.
@@ -217,11 +245,19 @@ fn check_avif_size(bytes: &[u8], max_pixels: u64) -> Result<(), String> {
     let Ok(avif) = mp4parse::read_avif(&mut &bytes[..], mp4parse::ParseStrictness::Normal) else {
         return Ok(());
     };
-    for data in [avif.primary_item_coded_data(), avif.alpha_item_coded_data()].into_iter().flatten() {
+    for data in [avif.primary_item_coded_data(), avif.alpha_item_coded_data()]
+        .into_iter()
+        .flatten()
+    {
         let mut header = std::mem::MaybeUninit::<dav1d_sys::Dav1dSequenceHeader>::uninit();
         // SAFETY: a dav1d lê só os `data.len()` bytes e preenche o cabeçalho quando devolve 0.
         let header = unsafe {
-            if dav1d_sys::dav1d_parse_sequence_header(header.as_mut_ptr(), data.as_ptr(), data.len()) != 0 {
+            if dav1d_sys::dav1d_parse_sequence_header(
+                header.as_mut_ptr(),
+                data.as_ptr(),
+                data.len(),
+            ) != 0
+            {
                 continue;
             }
             header.assume_init()
@@ -238,7 +274,10 @@ fn zip_open<R: std::io::Read + std::io::Seek>(source: R) -> Result<zip::ZipArchi
     zip::ZipArchive::new(source).map_err(|e| format!("zip inválido: {e}"))
 }
 
-fn zip_entries<R: std::io::Read + std::io::Seek>(source: &mut R, keep: fn(&str) -> bool) -> Result<Vec<String>, String> {
+fn zip_entries<R: std::io::Read + std::io::Seek>(
+    source: &mut R,
+    keep: fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
     let zip = zip_open(source)?;
     // `file_names` vem do diretório central já lido; `by_index(i).name()` leria o header local de
     // cada entrada, o que num zip remoto varreria o arquivo inteiro só para listar.
@@ -258,9 +297,14 @@ fn zip_pages(path: &Path) -> Result<Vec<String>, String> {
     zip_entries(&mut file, is_page_name)
 }
 
-fn zip_bytes<R: std::io::Read + std::io::Seek>(source: &mut R, name: &str) -> Result<Vec<u8>, String> {
+fn zip_bytes<R: std::io::Read + std::io::Seek>(
+    source: &mut R,
+    name: &str,
+) -> Result<Vec<u8>, String> {
     let mut zip = zip_open(source)?;
-    let mut entry = zip.by_name(name).map_err(|e| format!("página {name}: {e}"))?;
+    let mut entry = zip
+        .by_name(name)
+        .map_err(|e| format!("página {name}: {e}"))?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut entry, &mut bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
@@ -303,7 +347,9 @@ fn rar_page(path: &Path, name: &str) -> Result<Vec<u8>, String> {
         .iter()
         .position(|entry| entry.name == name)
         .ok_or_else(|| format!("página {name} não está no arquivo"))?;
-    archive.extract_to_vec(index).map_err(|e| format!("página {name}: {e}"))
+    archive
+        .extract_to_vec(index)
+        .map_err(|e| format!("página {name}: {e}"))
 }
 
 #[cfg(test)]
@@ -370,10 +416,18 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         assert_eq!(kind_of("cover.jpg"), Kind::Image);
         assert_eq!(kind_of("pagina.WEBP"), Kind::Image);
         // O que o acervo tem e o leitor ainda não abre.
-        for name in ["ANIMAX037.pdf", "CARDCAPTOR_SAKURA_VOL_01.mobi", "volume.cb7", "vol.epub"] {
+        for name in [
+            "ANIMAX037.pdf",
+            "CARDCAPTOR_SAKURA_VOL_01.mobi",
+            "volume.cb7",
+            "vol.epub",
+        ] {
             assert_eq!(kind_of(name), Kind::Unsupported, "{name}");
             assert!(!is_chapter(name), "{name}");
-            assert!(crate::media::chapter_note(name).is_some(), "{name} deveria ter mensagem própria");
+            assert!(
+                crate::media::chapter_note(name).is_some(),
+                "{name} deveria ter mensagem própria"
+            );
         }
         assert_eq!(kind_of("episodio.mkv"), Kind::Unsupported);
         assert_eq!(crate::media::chapter_note("episodio.mkv"), None);
@@ -386,10 +440,18 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
 
     #[test]
     fn o_cabecalho_reconhece_zip_e_rar() {
-        assert_eq!(kind_of_head(b"PK\x03\x04resto"), Some(Kind::Zip), "zip com membro");
+        assert_eq!(
+            kind_of_head(b"PK\x03\x04resto"),
+            Some(Kind::Zip),
+            "zip com membro"
+        );
         assert_eq!(kind_of_head(b"PK\x05\x06"), Some(Kind::Zip), "zip vazio");
         assert_eq!(kind_of_head(b"PK\x07\x08"), Some(Kind::Zip), "zip dividido");
-        assert_eq!(kind_of_head(b"Rar!\x1a\x07\x01\x00"), Some(Kind::Rar), "RAR 5");
+        assert_eq!(
+            kind_of_head(b"Rar!\x1a\x07\x01\x00"),
+            Some(Kind::Rar),
+            "RAR 5"
+        );
         assert_eq!(kind_of_head(b"Rar!\x1a\x07\x00"), Some(Kind::Rar), "RAR 4");
         assert_eq!(kind_of_head(b"%PDF-1.7"), None);
         assert_eq!(kind_of_head(b""), None);
@@ -406,10 +468,17 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         zip.start_file("1.png", opts).unwrap();
         zip.write_all(&tiny_png()).unwrap();
         zip.finish().unwrap();
-        assert_eq!(kind_of("Tokyo Summer of the Dead 01.cbr"), Kind::Rar, "pelo nome");
+        assert_eq!(
+            kind_of("Tokyo Summer of the Dead 01.cbr"),
+            Kind::Rar,
+            "pelo nome"
+        );
         assert_eq!(kind_at(&cbr), Kind::Zip, "pelo cabeçalho");
         assert_eq!(pages(&cbr).unwrap(), vec!["1.png".to_owned()]);
-        assert_eq!(decode(&page(&cbr, "1.png").unwrap()).unwrap().dimensions(), (2, 2));
+        assert_eq!(
+            decode(&page(&cbr, "1.png").unwrap()).unwrap().dimensions(),
+            (2, 2)
+        );
 
         // E o contrário, que o acervo também tem: `.cbz` com RAR dentro.
         let cbz = dir.join("volume.cbz");
@@ -438,14 +507,26 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         let opts = zip::write::SimpleFileOptions::default();
         for name in ["10.png", "2.png", "1.png", "leia.txt", "__MACOSX/._1.png"] {
             zip.start_file(name, opts).unwrap();
-            let body: &[u8] = if name.ends_with(".png") { &png } else { b"nao e imagem" };
+            let body: &[u8] = if name.ends_with(".png") {
+                &png
+            } else {
+                b"nao e imagem"
+            };
             zip.write_all(body).unwrap();
         }
         zip.finish().unwrap();
 
         let pages = pages(&path).unwrap();
-        assert_eq!(pages, vec!["1.png".to_owned(), "2.png".to_owned(), "10.png".to_owned()]);
-        assert_eq!(decode(&page(&path, &pages[2]).unwrap()).unwrap().dimensions(), (2, 2));
+        assert_eq!(
+            pages,
+            vec!["1.png".to_owned(), "2.png".to_owned(), "10.png".to_owned()]
+        );
+        assert_eq!(
+            decode(&page(&path, &pages[2]).unwrap())
+                .unwrap()
+                .dimensions(),
+            (2, 2)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -477,7 +558,10 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         zip.finish().unwrap();
 
         // Nenhuma página no topo, então o arquivo é contêiner — e a lista sai em ordem natural.
-        assert_eq!(pages(&container).unwrap_err(), "capítulo sem imagens dentro");
+        assert_eq!(
+            pages(&container).unwrap_err(),
+            "capítulo sem imagens dentro"
+        );
         assert_eq!(
             contents(&container).unwrap(),
             Contents::Chapters(vec!["Cap. 2.zip".to_owned(), "Cap. 101.zip".to_owned()])
@@ -487,9 +571,16 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         let out = dir.join("cap-101.zip");
         extract(&container, "Cap. 101.zip", &out).unwrap();
         assert_eq!(pages(&out).unwrap(), vec!["1.png".to_owned()]);
-        assert_eq!(decode(&page(&out, "1.png").unwrap()).unwrap().dimensions(), (2, 2));
+        assert_eq!(
+            decode(&page(&out, "1.png").unwrap()).unwrap().dimensions(),
+            (2, 2)
+        );
         // Capítulo que não existe no contêiner erra com mensagem, não com pânico.
-        assert!(extract(&container, "Cap. 404.zip", &out).unwrap_err().starts_with("capítulo Cap. 404.zip"));
+        assert!(
+            extract(&container, "Cap. 404.zip", &out)
+                .unwrap_err()
+                .starts_with("capítulo Cap. 404.zip")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -513,12 +604,18 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         std::fs::write(&path, from_hex(RAR5_FIXTURE)).unwrap();
 
         let pages = pages(&path).unwrap();
-        assert_eq!(pages, vec!["1.png".to_owned(), "2.png".to_owned(), "10.png".to_owned()]);
+        assert_eq!(
+            pages,
+            vec!["1.png".to_owned(), "2.png".to_owned(), "10.png".to_owned()]
+        );
 
         let bytes = page(&path, &pages[0]).unwrap();
         let image = decode(&bytes).unwrap();
         assert_eq!(image.dimensions(), (2, 2));
-        assert_eq!(page(&path, "nao-existe.png").unwrap_err(), "página nao-existe.png não está no arquivo");
+        assert_eq!(
+            page(&path, "nao-existe.png").unwrap_err(),
+            "página nao-existe.png não está no arquivo"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -529,10 +626,21 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         std::fs::write(&path, from_hex(RAR5_SOLID_FIXTURE)).unwrap();
 
         let pages = pages(&path).unwrap();
-        assert_eq!(pages, vec!["pages/1.png".to_owned(), "pages/2.png".to_owned(), "pages/10.png".to_owned()]);
+        assert_eq!(
+            pages,
+            vec![
+                "pages/1.png".to_owned(),
+                "pages/2.png".to_owned(),
+                "pages/10.png".to_owned()
+            ]
+        );
         // A ordem em que o leitor pede as páginas nunca é a do arquivo.
         for name in ["pages/10.png", "pages/1.png", "pages/2.png"] {
-            assert_eq!(decode(&page(&path, name).unwrap()).unwrap().dimensions(), (2, 2), "{name}");
+            assert_eq!(
+                decode(&page(&path, name).unwrap()).unwrap().dimensions(),
+                (2, 2),
+                "{name}"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -553,7 +661,8 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
 
         let cbz = dir.join("Capitulo 0.cbz");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&cbz).unwrap());
-        zip.start_file("001.avif", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.start_file("001.avif", zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut zip, &avif).unwrap();
         zip.finish().unwrap();
 
@@ -565,7 +674,10 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
             let image = decode(&page(path, name).unwrap()).unwrap();
             assert_eq!(image.dimensions(), (2, 2));
             let [r, g, b, _] = image.get_pixel(0, 0).0;
-            assert!(r > 200 && g < 60 && b < 60, "esperava vermelho, veio {r},{g},{b}");
+            assert!(
+                r > 200 && g < 60 && b < 60,
+                "esperava vermelho, veio {r},{g},{b}"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -583,7 +695,10 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
     fn avif_grande_demais_e_recusado_antes_de_decodificar() {
         let avif = from_hex(AVIF_FIXTURE);
         assert!(check_avif_size(&avif, 4).is_ok(), "no limite passa");
-        assert_eq!(check_avif_size(&avif, 3).unwrap_err(), "página grande demais: 2×2");
+        assert_eq!(
+            check_avif_size(&avif, 3).unwrap_err(),
+            "página grande demais: 2×2"
+        );
     }
 
     #[test]
@@ -593,15 +708,28 @@ c01b000b70616765732f322e706e670a03025dfea767ff90dd0145120dd180dd80a9f8f1b8b57cf6
         let zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
         zip.finish().unwrap();
         assert_eq!(pages(&path).unwrap_err(), "capítulo sem imagens dentro");
-        assert!(page(&dir.join("nada.pdf"), "x").unwrap_err().contains("formato não suportado"));
+        assert!(
+            page(&dir.join("nada.pdf"), "x")
+                .unwrap_err()
+                .contains("formato não suportado")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn pagina_e_imagem_e_nunca_a_pasta_de_metadados_do_macos() {
         assert!(is_page_name("001.jpg"));
-        assert!(is_page_name("capa.PNG"), "extensão em maiúscula também é página");
-        assert!(!is_page_name("__MACOSX/001.jpg"), "a pasta de metadados não vira página");
-        assert!(!is_page_name("volume.cbz"), "contêiner de capítulos não é página");
+        assert!(
+            is_page_name("capa.PNG"),
+            "extensão em maiúscula também é página"
+        );
+        assert!(
+            !is_page_name("__MACOSX/001.jpg"),
+            "a pasta de metadados não vira página"
+        );
+        assert!(
+            !is_page_name("volume.cbz"),
+            "contêiner de capítulos não é página"
+        );
         assert!(!is_page_name("leia-me.txt"));
     }
 }

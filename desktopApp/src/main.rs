@@ -30,8 +30,8 @@ mod presence;
 mod progress;
 mod reader;
 mod reader_ui;
-mod sidebar;
 mod settings;
+mod sidebar;
 mod theme;
 mod theme_transition;
 mod transfer;
@@ -43,20 +43,20 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use auth::SessionState;
-use downloads::*;
 use catalog::CatalogState;
-use explorer::ExplorerState;
-use player::PlayerState;
-use playlist::PlaylistsState;
-use reader::*;
-use settings::SettingsState;
+use downloads::*;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
 };
+use explorer::ExplorerState;
 use history::*;
 use icons::Icon;
 use media::*;
+use player::PlayerState;
+use playlist::PlaylistsState;
+use reader::*;
 use serde_json::Value;
+use settings::SettingsState;
 use theme::*;
 
 /// Ajudantes puros do leitor usados pelos testes daqui (`webtoon_layout`, `clamp_pan`…).
@@ -126,8 +126,15 @@ enum Msg {
 /// Alvo do menu de botão direito.
 #[derive(Clone)]
 enum CtxTarget {
-    File { remote: String, name: String, size: i64 },
-    Folder { path: String, name: String },
+    File {
+        remote: String,
+        name: String,
+        size: i64,
+    },
+    Folder {
+        path: String,
+        name: String,
+    },
 }
 
 /// Tempo de espera antes de abrir o player, para um duplo clique (baixar) não tocar o episódio.
@@ -198,7 +205,12 @@ impl App {
     /// O `App` com os estados criados e as preferências que vieram do disco, antes de qualquer
     /// coisa de janela, login ou argumento. Separado do `new` para o teste poder montar o estado
     /// sem abrir janela.
-    fn base(frames_left: Option<u32>, view: View, demo: bool, settings: settings::Settings) -> Self {
+    fn base(
+        frames_left: Option<u32>,
+        view: View,
+        demo: bool,
+        settings: settings::Settings,
+    ) -> Self {
         Self {
             frames_left,
             screenshot_sent: false,
@@ -207,7 +219,11 @@ impl App {
             explorer: ExplorerState::new(view),
             session: SessionState::default(),
             catalog: CatalogState::new(demo, settings.catalog),
-            favorites: if demo { vec!["Animes".to_owned()] } else { load_favorites() },
+            favorites: if demo {
+                vec!["Animes".to_owned()]
+            } else {
+                load_favorites()
+            },
             favorites_open: true,
             playlists: PlaylistsState::new(),
             twice_logo: None,
@@ -222,7 +238,11 @@ impl App {
             profile_menu: false,
             profile_anchor: None,
             rx: None,
-            downloads: DownloadsState::new(demo, std::path::Path::new(&settings.download_dir), Layout::parse(&settings.download_layout)),
+            downloads: DownloadsState::new(
+                demo,
+                std::path::Path::new(&settings.download_dir),
+                Layout::parse(&settings.download_layout),
+            ),
             queue_at: 0.0,
             settings: SettingsState::new(settings),
             player: PlayerState::default(),
@@ -231,13 +251,18 @@ impl App {
             pending_read: None,
             pending_container: None,
             pending_folder: None,
-                    reader: ReaderState::new(demo),
-                    presence: presence::Presence::start(),
+            reader: ReaderState::new(demo),
+            presence: presence::Presence::start(),
             streams: Vec::new(),
         }
     }
 
-    fn new(cc: &eframe::CreationContext<'_>, frames_left: Option<u32>, view: View, demo: bool) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        frames_left: Option<u32>,
+        view: View,
+        demo: bool,
+    ) -> Self {
         let settings = settings::load();
         theme::set_mode(theme::Mode::parse(&settings.theme));
         install(&cc.egui_ctx);
@@ -257,7 +282,11 @@ impl App {
         let args: Vec<String> = std::env::args().collect();
 
         if let Some(path) = arg_value(&args, "--play") {
-            let title = path.rsplit(['/', '\\']).next().unwrap_or("Player").to_owned();
+            let title = path
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("Player")
+                .to_owned();
             if !app.external_play(Some(&path), None, &title) {
                 app.open_player_url(&cc.egui_ctx, path, title, None);
             }
@@ -299,7 +328,8 @@ impl App {
                 app.playlists.active = app.playlists.store.playlists.first().map(|p| p.id);
             }
             Ok("search") => {
-                app.catalog.query = std::env::var("ANIGUI_SHOT_QUERY").unwrap_or_else(|_| "re:zero".to_owned());
+                app.catalog.query =
+                    std::env::var("ANIGUI_SHOT_QUERY").unwrap_or_else(|_| "re:zero".to_owned());
                 app.catalog.search_page = true;
                 app.explorer.scroll = 0.0;
             }
@@ -340,7 +370,14 @@ impl App {
         }
         let added = {
             let mut jobs = self.downloads.jobs.lock().unwrap();
-            enqueue_download(&mut jobs, &dir, Layout::parse(&self.settings.current.download_layout), remote, name, size)
+            enqueue_download(
+                &mut jobs,
+                &dir,
+                Layout::parse(&self.settings.current.download_layout),
+                remote,
+                name,
+                size,
+            )
         };
         if added {
             self.pump_queue(ctx);
@@ -352,7 +389,9 @@ impl App {
         let limit = self.settings.current.concurrency.max(1) as usize;
         let mut start = Vec::new();
         {
-            let Ok(jobs) = self.downloads.jobs.lock() else { return };
+            let Ok(jobs) = self.downloads.jobs.lock() else {
+                return;
+            };
             let mut running = jobs
                 .iter()
                 .filter(|j| j.started && !j.finished && !j.cancelled && j.error.is_none())
@@ -381,14 +420,23 @@ impl App {
 
     /// Inicia (ou retoma) o download do job. A pausa em andamento só alterna o flag.
     fn start_job(&mut self, ctx: &egui::Context, id: u64) {
-        let Some(session) = self.session.value.clone() else { return };
+        let Some(session) = self.session.value.clone() else {
+            return;
+        };
         let (remote, dest, cancel, pause) = {
             let jobs = self.downloads.jobs.lock().unwrap();
-            let Some(job) = jobs.iter().find(|j| j.id == id) else { return };
+            let Some(job) = jobs.iter().find(|j| j.id == id) else {
+                return;
+            };
             if job.started {
                 return;
             }
-            (job.remote.clone(), job.dest.clone(), job.cancel.clone(), job.pause.clone())
+            (
+                job.remote.clone(),
+                job.dest.clone(),
+                job.cancel.clone(),
+                job.pause.clone(),
+            )
         };
         let settings = self.settings.current.clone();
         let gate = self.downloads.gate.clone();
@@ -459,7 +507,9 @@ impl App {
     }
 
     fn poll_session(&mut self, _ctx: &egui::Context) {
-        let Some(rx) = self.session.rx.take() else { return };
+        let Some(rx) = self.session.rx.take() else {
+            return;
+        };
         match rx.try_recv() {
             Ok(Msg::Refreshed(Ok(fresh))) => {
                 if let Some(proxy) = &self.player.proxy
@@ -478,10 +528,14 @@ impl App {
     }
 
     fn poll_catalog(&mut self, _ctx: &egui::Context) {
-        let Some(rx) = self.catalog.rx.take() else { return };
+        let Some(rx) = self.catalog.rx.take() else {
+            return;
+        };
         loop {
             match rx.try_recv() {
-                Ok(Msg::CatalogProgress(done, total)) => self.catalog.progress = Some((done, total)),
+                Ok(Msg::CatalogProgress(done, total)) => {
+                    self.catalog.progress = Some((done, total))
+                }
                 Ok(msg @ Msg::CatalogReady(_)) | Ok(msg @ Msg::CatalogFailed(_)) => {
                     self.catalog.apply_catalog(msg);
                     return;
@@ -501,10 +555,14 @@ impl App {
     }
 
     fn poll_mangas(&mut self, _ctx: &egui::Context) {
-        let Some(rx) = self.catalog.manga_rx.take() else { return };
+        let Some(rx) = self.catalog.manga_rx.take() else {
+            return;
+        };
         loop {
             match rx.try_recv() {
-                Ok(Msg::MangaProgress(done, total)) => self.catalog.manga_progress = Some((done, total)),
+                Ok(Msg::MangaProgress(done, total)) => {
+                    self.catalog.manga_progress = Some((done, total))
+                }
                 Ok(msg @ Msg::MangaReady(_)) | Ok(msg @ Msg::MangaFailed(_)) => {
                     self.catalog.apply_mangas(msg);
                     return;
@@ -532,9 +590,14 @@ impl App {
         self.catalog.catalog_mode = false;
         self.catalog.mangas_mode = false;
         self.explorer.scroll = 0.0;
-        self.explorer.history.push(Spot::Search(self.catalog.query.trim().to_owned()));
+        self.explorer
+            .history
+            .push(Spot::Search(self.catalog.query.trim().to_owned()));
         // Se o popover já buscou esta consulta, não repete a chamada.
-        if self.catalog.search.is_none() && self.catalog.hits.is_empty() && !self.catalog.search_loading {
+        if self.catalog.search.is_none()
+            && self.catalog.hits.is_empty()
+            && !self.catalog.search_loading
+        {
             self.run_search(ctx);
         }
     }
@@ -560,7 +623,8 @@ impl App {
         let img = match image::load_from_memory(&bytes) {
             Ok(i) => i,
             Err(_) => {
-                self.playlists.cover_error = Some("formato não suportado, use PNG ou JPG".to_owned());
+                self.playlists.cover_error =
+                    Some("formato não suportado, use PNG ou JPG".to_owned());
                 return;
             }
         };
@@ -589,7 +653,9 @@ impl App {
             self.catalog.load_catalog(ctx);
         } else {
             // Volta para a pasta que estava aberta; a listagem dela continua na tela.
-            self.explorer.history.push(Spot::Folder(self.explorer.path.clone()));
+            self.explorer
+                .history
+                .push(Spot::Folder(self.explorer.path.clone()));
         }
     }
 
@@ -605,10 +671,11 @@ impl App {
             self.explorer.history.push(Spot::Mangas);
             self.catalog.load_mangas(ctx);
         } else {
-            self.explorer.history.push(Spot::Folder(self.explorer.path.clone()));
+            self.explorer
+                .history
+                .push(Spot::Folder(self.explorer.path.clone()));
         }
     }
-
 
     fn load_start(&mut self, ctx: &egui::Context) {
         self.phase = Phase::Loading;
@@ -641,7 +708,13 @@ impl App {
                     Ok(listing) => {
                         let avatar = fetch_avatar(&session);
                         let discord_name = discord_name(&session);
-                        Msg::Loaded(Loaded { session, listing, path: String::new(), avatar, discord_name })
+                        Msg::Loaded(Loaded {
+                            session,
+                            listing,
+                            path: String::new(),
+                            avatar,
+                            discord_name,
+                        })
                     }
                     Err(e) => Msg::Failed(e.to_string()),
                 },
@@ -708,7 +781,9 @@ impl App {
     /// Abre o player quando a janela de duplo clique já passou (clique simples em episódio).
     fn flush_play_click(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
-        let Some((at, remote, title)) = self.play_click.clone() else { return };
+        let Some((at, remote, title)) = self.play_click.clone() else {
+            return;
+        };
         if now < at {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
             return;
@@ -720,7 +795,9 @@ impl App {
     /// A pasta já abriu no primeiro clique, então o segundo clique cai na tela de carregamento:
     /// qualquer clique logo depois de abrir a pasta conta como duplo clique nela.
     fn check_folder_double(&mut self, ctx: &egui::Context) {
-        let Some((at, path, name)) = self.folder_click.clone() else { return };
+        let Some((at, path, name)) = self.folder_click.clone() else {
+            return;
+        };
         if self.downloads.confirm.is_some() {
             self.folder_click = None;
             return;
@@ -731,16 +808,28 @@ impl App {
             return;
         }
         // Só conta enquanto a pasta ainda está abrindo; depois disso um clique é um clique.
-        if matches!(self.phase, Phase::Loading) && is_folder_double(now - at, ctx.input(|i| i.pointer.any_click())) {
+        if matches!(self.phase, Phase::Loading)
+            && is_folder_double(now - at, ctx.input(|i| i.pointer.any_click()))
+        {
             self.folder_click = None;
             self.downloads.confirm = Some((path, name));
         }
     }
 
     /// Lê a árvore da pasta na nuvem em thread própria (uma request por subpasta).
-    fn start_folder_scan(&mut self, ctx: &egui::Context, root: String, name: String, dirs_only: bool) {
-        let Some(session) = self.session.value.clone() else { return };
-        self.downloads.plan_seen.store(0, std::sync::atomic::Ordering::Relaxed);
+    fn start_folder_scan(
+        &mut self,
+        ctx: &egui::Context,
+        root: String,
+        name: String,
+        dirs_only: bool,
+    ) {
+        let Some(session) = self.session.value.clone() else {
+            return;
+        };
+        self.downloads
+            .plan_seen
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         self.downloads.plan = Some(name.clone());
         let seen = self.downloads.plan_seen.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -749,7 +838,12 @@ impl App {
         std::thread::spawn(move || {
             let msg = match session_client(session) {
                 Ok((_, client)) => match scan_folder(&client, &root, &seen) {
-                    Ok((dirs, files)) => Msg::FolderPlan { root, dirs_only, dirs, files },
+                    Ok((dirs, files)) => Msg::FolderPlan {
+                        root,
+                        dirs_only,
+                        dirs,
+                        files,
+                    },
                     Err(e) => Msg::Failed(e),
                 },
                 Err(e) => Msg::Failed(e.to_string()),
@@ -781,11 +875,22 @@ impl App {
     }
 
     /// Cria a árvore local e enfileira os vídeos mapeados, na ordem da nuvem.
-    fn queue_plan(&mut self, ctx: &egui::Context, root: &str, dirs_only: bool, dirs: Vec<String>, files: Vec<(String, String, i64)>) {
+    fn queue_plan(
+        &mut self,
+        ctx: &egui::Context,
+        root: &str,
+        dirs_only: bool,
+        dirs: Vec<String>,
+        files: Vec<(String, String, i64)>,
+    ) {
         let dir = std::path::PathBuf::from(&self.settings.current.download_dir);
         let layout = Layout::parse(&self.settings.current.download_layout);
         // "Baixar somente pastas" existe para criar a árvore, então ignora a pasta única por anime.
-        let tree = if dirs_only && layout == Layout::Anime { Layout::Acervo } else { layout };
+        let tree = if dirs_only && layout == Layout::Anime {
+            Layout::Acervo
+        } else {
+            layout
+        };
         let base = dir.join(tree.folder_dir(root));
         if let Err(e) = std::fs::create_dir_all(&base) {
             self.settings.error = Some(format!("destino inválido: {e}"));
@@ -809,7 +914,9 @@ impl App {
     /// Confirmações: baixar pasta por duplo clique e excluir playlist.
     fn pending_confirm(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
         if let Some((path, name)) = self.downloads.confirm.clone() {
-            let body = format!("«{name}» e todas as subpastas dentro dela. Só os vídeos; o que já existe é pulado.");
+            let body = format!(
+                "«{name}» e todas as subpastas dentro dela. Só os vídeos; o que já existe é pulado."
+            );
             if let Some(ok) = confirm_card(ui, p, full, "Baixar a pasta?", &body, "Baixar") {
                 self.downloads.confirm = None;
                 if ok {
@@ -854,7 +961,13 @@ impl App {
         if items.is_empty() {
             return;
         }
-        if self.playlists.target.and_then(|id| self.playlists.store.get(id)).is_none() && self.playlists.store.playlists.len() == 1 {
+        if self
+            .playlists
+            .target
+            .and_then(|id| self.playlists.store.get(id))
+            .is_none()
+            && self.playlists.store.playlists.len() == 1
+        {
             self.playlists.target = Some(self.playlists.store.playlists[0].id);
         }
         if let Some(id) = self.playlists.target {
@@ -868,14 +981,21 @@ impl App {
     }
 
     fn play_playlist(&mut self, ctx: &egui::Context, id: u64, start: usize, shuffle: bool) {
-        let Some(pl) = self.playlists.store.get(id).cloned() else { return };
+        let Some(pl) = self.playlists.store.get(id).cloned() else {
+            return;
+        };
         if pl.items.is_empty() {
             return;
         }
         let start = start.min(pl.items.len() - 1);
         if shuffle {
             let chosen = pl.items[start].clone();
-            let rest: Vec<playlist::Item> = pl.items.iter().filter(|i| i.path != chosen.path).cloned().collect();
+            let rest: Vec<playlist::Item> = pl
+                .items
+                .iter()
+                .filter(|i| i.path != chosen.path)
+                .cloned()
+                .collect();
             let seed = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos() as u64)
@@ -892,7 +1012,9 @@ impl App {
     }
 
     fn play_queue_current(&mut self, ctx: &egui::Context) {
-        let Some(item) = self.queue.get(self.queue_pos).cloned() else { return };
+        let Some(item) = self.queue.get(self.queue_pos).cloned() else {
+            return;
+        };
         self.queue_eof_handled = false;
         self.open_remote(ctx, item.path, item.name);
     }
@@ -901,7 +1023,8 @@ impl App {
         if self.queue.is_empty() {
             return;
         }
-        let next = (self.queue_pos as isize + delta).clamp(0, self.queue.len() as isize - 1) as usize;
+        let next =
+            (self.queue_pos as isize + delta).clamp(0, self.queue.len() as isize - 1) as usize;
         if next == self.queue_pos {
             return;
         }
@@ -915,7 +1038,9 @@ impl App {
         if self.player.hidden || self.queue_eof_handled || self.queue_pos + 1 >= self.queue.len() {
             return;
         }
-        let Some(player) = self.player.mpv.clone() else { return };
+        let Some(player) = self.player.mpv.clone() else {
+            return;
+        };
         let ended = player.lock().map(|p| p.eof()).unwrap_or(false);
         if ended {
             self.queue_eof_handled = true;
@@ -925,8 +1050,14 @@ impl App {
 
     /// Se a preferência for MPV/VLC externo, abre por lá e devolve `true`.
     fn external_play(&mut self, local: Option<&str>, remote: Option<&str>, title: &str) -> bool {
-        let Some(kind) = external::Kind::parse(&self.settings.current.player) else { return false };
-        let cookie = self.session.value.as_ref().and_then(|s| auth::cookie_from_session(s).ok());
+        let Some(kind) = external::Kind::parse(&self.settings.current.player) else {
+            return false;
+        };
+        let cookie = self
+            .session
+            .value
+            .as_ref()
+            .and_then(|s| auth::cookie_from_session(s).ok());
         let configured = match kind {
             external::Kind::Mpv => self.settings.current.mpv_path.clone(),
             external::Kind::Vlc => self.settings.current.vlc_path.clone(),
@@ -968,7 +1099,13 @@ impl App {
         }
     }
 
-    fn open_player_url(&mut self, ctx: &egui::Context, url: String, title: String, cookie: Option<String>) {
+    fn open_player_url(
+        &mut self,
+        ctx: &egui::Context,
+        url: String,
+        title: String,
+        cookie: Option<String>,
+    ) {
         self.player.proxy = None;
         self.player.audio = is_audio(&title);
         let volume = self.saved_player_volume();
@@ -983,8 +1120,6 @@ impl App {
             Err(e) => self.player.error = Some(e),
         }
     }
-
-
 
     fn logout(&mut self) {
         vault::clear();
@@ -1020,7 +1155,10 @@ impl App {
                 self.catalog.catalog_mode = false;
                 self.catalog.mangas_mode = false;
                 // A listagem da pasta ainda está na tela: voltar da playlist/catálogo não recarrega.
-                if path == self.explorer.path && self.explorer.listing.is_some() && matches!(self.phase, Phase::Ready) {
+                if path == self.explorer.path
+                    && self.explorer.listing.is_some()
+                    && matches!(self.phase, Phase::Ready)
+                {
                     return true;
                 }
                 self.go_internal(ctx, path);
@@ -1248,7 +1386,12 @@ impl App {
                 self.catalog.manga_progress = None;
                 self.catalog.manga_error = Some(e);
             }
-            Msg::FolderPlan { root, dirs_only, dirs, files } => {
+            Msg::FolderPlan {
+                root,
+                dirs_only,
+                dirs,
+                files,
+            } => {
                 self.downloads.plan = None;
                 self.queue_plan(ctx, &root, dirs_only, dirs, files);
             }
@@ -1259,7 +1402,13 @@ impl App {
     /// Login concluído: adota a sessão, retoma o que o clique pediu antes dele e, por último, busca o
     /// catálogo se ainda não tem nenhum.
     fn apply_loaded(&mut self, ctx: &egui::Context, loaded: Loaded) {
-        let Loaded { session, listing, path, avatar, discord_name } = loaded;
+        let Loaded {
+            session,
+            listing,
+            path,
+            avatar,
+            discord_name,
+        } = loaded;
 
         self.session.value = Some(session);
         self.explorer.listing = Some(listing);
@@ -1357,13 +1506,14 @@ impl App {
             // Vazio ou fora do ar: o catálogo local cobre a consulta.
             _ => {
                 self.catalog.hits = self.catalog.search_hits_now();
-                self.catalog.search =
-                    Some(SearchResponse { query: self.catalog.query.clone(), results: Vec::new() });
+                self.catalog.search = Some(SearchResponse {
+                    query: self.catalog.query.clone(),
+                    results: Vec::new(),
+                });
             }
         }
         self.rx = None;
     }
-
 
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_reader(ctx);
@@ -1404,12 +1554,20 @@ impl App {
     /// telas de catálogo, da busca e do contêiner de capítulos, onde `self.explorer.path` não é a pasta do título.
     /// Conta só [`is_volume`]: pasta guardada em contêiner fica sem selo, porque o número mentiria.
     fn manga_volume_gap(&self) -> Option<(usize, usize)> {
-        if self.catalog.catalog_mode || self.catalog.mangas_mode || self.catalog.search_page || self.reader.container.is_some() {
+        if self.catalog.catalog_mode
+            || self.catalog.mangas_mode
+            || self.catalog.search_page
+            || self.reader.container.is_some()
+        {
             return None;
         }
         let entries = self.catalog.manga_entries.as_deref()?;
         let listing = self.explorer.listing.as_ref()?;
-        let chapters = listing.files.iter().filter(|f| !f.is_directory && is_volume(&f.name)).count();
+        let chapters = listing
+            .files
+            .iter()
+            .filter(|f| !f.is_directory && is_volume(&f.name))
+            .count();
         manga::volume_gap(entries, &self.explorer.path, chapters)
     }
 
@@ -1506,18 +1664,18 @@ impl App {
                 }
             }
         }
-        }
+    }
 
-        /// Tem alguma coisa por cima do explorador? Com overlay aberto, o que está embaixo não recebe
-        /// clique nem tecla.
-        fn overlay_open(&self) -> bool {
-            let player_open = self.player.mpv.is_some() && !self.player.hidden;
-            self.show_connect_modal()
-                || self.settings.modal.is_some()
-                || self.downloads.confirm.is_some()
-                || self.pl_delete.is_some()
-                || player_open
-                || self.reader.current.is_some()
+    /// Tem alguma coisa por cima do explorador? Com overlay aberto, o que está embaixo não recebe
+    /// clique nem tecla.
+    fn overlay_open(&self) -> bool {
+        let player_open = self.player.mpv.is_some() && !self.player.hidden;
+        self.show_connect_modal()
+            || self.settings.modal.is_some()
+            || self.downloads.confirm.is_some()
+            || self.pl_delete.is_some()
+            || player_open
+            || self.reader.current.is_some()
     }
 
     /// Overlays, na ordem em que empilham: conexão, outro modal, player, leitor, confirmação e o
@@ -1542,8 +1700,17 @@ impl App {
                 vec2((full.width() - 80.0).min(760.0), 40.0),
             );
             draw_panel(&painter, r, RADIUS_TABLE);
-            text(&painter, pos2(r.left() + 14.0, r.center().y - 9.0), &truncate(&err, 96), font(12.0, 400), DESTRUCTIVE());
-            if ui.interact(r, ui.scope_id().with("player-toast"), Sense::click()).clicked() {
+            text(
+                &painter,
+                pos2(r.left() + 14.0, r.center().y - 9.0),
+                &truncate(&err, 96),
+                font(12.0, 400),
+                DESTRUCTIVE(),
+            );
+            if ui
+                .interact(r, ui.scope_id().with("player-toast"), Sense::click())
+                .clicked()
+            {
                 self.player.error = None;
             }
         }
@@ -1575,9 +1742,21 @@ impl App {
         let font_body = font(12.0, 400);
         let inner = card.width() - 28.0;
         let title = truncate_w(p, STAR_NOTICE_TITLE, font_title.clone(), inner);
-        text(p, pos2(card.left() + 14.0, card.top() + 12.0), &title, font_title, FOREGROUND());
+        text(
+            p,
+            pos2(card.left() + 14.0, card.top() + 12.0),
+            &title,
+            font_title,
+            FOREGROUND(),
+        );
         let body = truncate_w(p, STAR_NOTICE_BODY, font_body.clone(), inner);
-        text(p, pos2(card.left() + 14.0, card.top() + 34.0), &body, font_body, MUTED());
+        text(
+            p,
+            pos2(card.left() + 14.0, card.top() + 34.0),
+            &body,
+            font_body,
+            MUTED(),
+        );
 
         let (close, star) = star_notice_buttons(card);
         let closed = notice_button(
@@ -1625,11 +1804,26 @@ impl App {
         let font_body = font(11.0, 400);
         let inner = card.width() - 28.0;
         let title = truncate_w(p, ACERVO_NOTICE_TITLE, font_title.clone(), inner);
-        text(p, pos2(card.left() + 14.0, card.top() + 10.0), &title, font_title, FOREGROUND());
-        for (i, line) in [ACERVO_NOTICE_LINE_1, ACERVO_NOTICE_LINE_2].into_iter().enumerate() {
+        text(
+            p,
+            pos2(card.left() + 14.0, card.top() + 10.0),
+            &title,
+            font_title,
+            FOREGROUND(),
+        );
+        for (i, line) in [ACERVO_NOTICE_LINE_1, ACERVO_NOTICE_LINE_2]
+            .into_iter()
+            .enumerate()
+        {
             let line = truncate_w(p, line, font_body.clone(), inner);
             let y = card.top() + 30.0 + i as f32 * 14.0;
-            text(p, pos2(card.left() + 14.0, y), &line, font_body.clone(), MUTED());
+            text(
+                p,
+                pos2(card.left() + 14.0, y),
+                &line,
+                font_body.clone(),
+                MUTED(),
+            );
         }
         let open = notice_button(
             ui,
@@ -1670,7 +1864,10 @@ impl App {
                 self.explorer.content_h = 0.0;
                 let msg = format!("Falhou: {e}");
                 centered(p, inner.center().x, inner.center().y - 30.0, &msg);
-                let btn = Rect::from_center_size(pos2(inner.center().x, inner.center().y + 18.0), vec2(160.0, 36.0));
+                let btn = Rect::from_center_size(
+                    pos2(inner.center().x, inner.center().y + 18.0),
+                    vec2(160.0, 36.0),
+                );
                 if secondary_button(
                     ui,
                     p,
@@ -1681,7 +1878,9 @@ impl App {
                         tooltip: "Recarregar pasta",
                     },
                     "Tentar de novo",
-                ).clicked() {
+                )
+                .clicked()
+                {
                     self.refresh(ui.ctx());
                 }
                 return;
@@ -1721,12 +1920,20 @@ impl App {
                 self.explorer.content_h = 0.0;
                 icons::draw(
                     p,
-                    Rect::from_center_size(pos2(inner.center().x, inner.center().y - 24.0), vec2(32.0, 32.0)),
+                    Rect::from_center_size(
+                        pos2(inner.center().x, inner.center().y - 24.0),
+                        vec2(32.0, 32.0),
+                    ),
                     Icon::Folder,
                     MUTED(),
                     2.0,
                 );
-                centered(p, inner.center().x, inner.center().y + 4.0, "Esta pasta está vazia");
+                centered(
+                    p,
+                    inner.center().x,
+                    inner.center().y + 4.0,
+                    "Esta pasta está vazia",
+                );
             } else {
                 let action = match self.explorer.view {
                     View::Grid => self.grid(ui, p, inner, &listing.files),
@@ -1742,15 +1949,24 @@ impl App {
     fn catalog_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         if let Some((done, total)) = self.catalog.progress {
             self.explorer.content_h = 0.0;
-            centered(p, rect.center().x, rect.center().y - 10.0, &format!("Carregando catálogo… {done}/{total}"));
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            centered(
+                p,
+                rect.center().x,
+                rect.center().y - 10.0,
+                &format!("Carregando catálogo… {done}/{total}"),
+            );
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
             return;
         }
         if let Some(err) = &self.catalog.error {
             self.explorer.content_h = 0.0;
             let msg = format!("Catálogo indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
-            let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
+            let btn = Rect::from_center_size(
+                pos2(rect.center().x, rect.center().y + 16.0),
+                vec2(150.0, 36.0),
+            );
             if secondary_button(
                 ui,
                 p,
@@ -1761,14 +1977,21 @@ impl App {
                     tooltip: "Recarregar catálogo",
                 },
                 "Tentar de novo",
-            ).clicked() {
+            )
+            .clicked()
+            {
                 self.catalog.error = None;
                 self.catalog.load_catalog(ui.ctx());
             }
             return;
         }
         let Some(entries) = self.catalog.entries.clone() else {
-            centered(p, rect.center().x, rect.center().y - 10.0, "Catálogo indisponível");
+            centered(
+                p,
+                rect.center().x,
+                rect.center().y - 10.0,
+                "Catálogo indisponível",
+            );
             return;
         };
 
@@ -1824,7 +2047,13 @@ impl App {
                 p.rect_filled(r, CornerRadius::same(6), SECONDARY_HALF());
             }
             let tw = text_width_p(bp, label, font(11.0, if active { 600 } else { 500 }));
-            text(bp, pos2(r.center().x - tw / 2.0, r.center().y - 8.0), label, font(11.0, if active { 600 } else { 500 }), if active { WHITE() } else { FOREGROUND() });
+            text(
+                bp,
+                pos2(r.center().x - tw / 2.0, r.center().y - 8.0),
+                label,
+                font(11.0, if active { 600 } else { 500 }),
+                if active { WHITE() } else { FOREGROUND() },
+            );
             if resp.clicked() {
                 pick = Some(value);
             }
@@ -1838,15 +2067,24 @@ impl App {
     fn mangas_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         if let Some((done, total)) = self.catalog.manga_progress {
             self.explorer.content_h = 0.0;
-            centered(p, rect.center().x, rect.center().y - 10.0, &format!("Carregando mangás… {done}/{total}"));
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            centered(
+                p,
+                rect.center().x,
+                rect.center().y - 10.0,
+                &format!("Carregando mangás… {done}/{total}"),
+            );
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
             return;
         }
         if let Some(err) = &self.catalog.manga_error {
             self.explorer.content_h = 0.0;
             let msg = format!("Catálogo de mangá indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
-            let btn = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 16.0), vec2(150.0, 36.0));
+            let btn = Rect::from_center_size(
+                pos2(rect.center().x, rect.center().y + 16.0),
+                vec2(150.0, 36.0),
+            );
             if secondary_button(
                 ui,
                 p,
@@ -1857,14 +2095,21 @@ impl App {
                     tooltip: "Recarregar catálogo de mangá",
                 },
                 "Tentar de novo",
-            ).clicked() {
+            )
+            .clicked()
+            {
                 self.catalog.manga_error = None;
                 self.catalog.load_mangas(ui.ctx());
             }
             return;
         }
         if self.catalog.manga_entries.is_none() {
-            centered(p, rect.center().x, rect.center().y - 10.0, "Carregando mangás…");
+            centered(
+                p,
+                rect.center().x,
+                rect.center().y - 10.0,
+                "Carregando mangás…",
+            );
             self.catalog.load_mangas(ui.ctx());
             return;
         }
@@ -1878,9 +2123,17 @@ impl App {
         // Busca própria: a caixa do topo filtra este catálogo (não consulta o acervo) e a barra de
         // letras recorta por inicial. A lista é memoizada pela chave abaixo: refiltrar 1.016 entradas
         // a cada quadro é desperdício num app que repinta enquanto o mouse anda.
-        let key = (self.catalog.query.trim().to_owned(), self.catalog.manga_letter, self.catalog.manga_entries.as_ref().map_or(0, Vec::len));
+        let key = (
+            self.catalog.query.trim().to_owned(),
+            self.catalog.manga_letter,
+            self.catalog.manga_entries.as_ref().map_or(0, Vec::len),
+        );
         if self.catalog.manga_filter_for.as_ref() != Some(&key) {
-            self.catalog.manga_filter = filter_mangas(self.catalog.manga_entries.as_deref().unwrap_or(&[]), &key.0, key.1);
+            self.catalog.manga_filter = filter_mangas(
+                self.catalog.manga_entries.as_deref().unwrap_or(&[]),
+                &key.0,
+                key.1,
+            );
             self.catalog.manga_filter_for = Some(key);
         }
         // `catalog_grid` precisa de `&mut self`: a lista sai e volta, sem clonar.
@@ -1890,13 +2143,13 @@ impl App {
         self.catalog.manga_filter = filtered;
     }
 
-
     /// Abre um capítulo do acervo (`cbz`/`cbr`/`rar`). Zip tem as páginas lidas por `Range` e o
     /// arquivo nunca desce inteiro; rar e servidor sem `Range` baixam uma vez para o cache. Em
     /// ambos os casos a primeira página aparece na abertura.
     fn open_reader(&mut self, ctx: &egui::Context, remote: String, title: String) {
         let Some(session) = self.session.value.clone() else {
-            self.player.error = Some("sessão expirada: entre de novo para abrir o mangá".to_owned());
+            self.player.error =
+                Some("sessão expirada: entre de novo para abrir o mangá".to_owned());
             return;
         };
         // Playlist e `--cbz` abrem o capítulo sem passar pela pasta dele: sem o catálogo de mangá a
@@ -1952,16 +2205,27 @@ impl App {
                     let tail = std::sync::Arc::new(RemoteTail::new());
                     match open_remote_contents(&client, &remote, start, Some(&cancel), &tail) {
                         Ok(RemoteContents::Chapters(chapters)) => {
-                            return Ok(ReaderMsg::Chapters { id, chapters })
+                            return Ok(ReaderMsg::Chapters { id, chapters });
                         }
-                        Ok(RemoteContents::Pages { pages, index, image, len }) => {
+                        Ok(RemoteContents::Pages {
+                            pages,
+                            index,
+                            image,
+                            len,
+                        }) => {
                             return Ok(ReaderMsg::Opened {
                                 id,
                                 pages,
                                 index,
                                 image,
-                                source: ReaderSource::Remote { client, session, remote, len, tail },
-                            })
+                                source: ReaderSource::Remote {
+                                    client,
+                                    session,
+                                    remote,
+                                    len,
+                                    tail,
+                                },
+                            });
                         }
                         // Servidor sem `Range`, zip estranho ou rede fora: baixar e abrir como antes.
                         Err(_) => {}
@@ -1969,7 +2233,12 @@ impl App {
                 }
                 if !file.exists() {
                     let pause = std::sync::atomic::AtomicBool::new(false);
-                    let mut note = LoadingNote { tx: &tx, ctx: &ctx2, id, last: None };
+                    let mut note = LoadingNote {
+                        tx: &tx,
+                        ctx: &ctx2,
+                        id,
+                        last: None,
+                    };
                     client
                         .download(
                             &remote,
@@ -1982,7 +2251,11 @@ impl App {
                 }
                 open_contents(id, &file, start)
             })();
-            let _ = tx.send(msg.unwrap_or_else(|error| ReaderMsg::Failed { id, index: None, error }));
+            let _ = tx.send(msg.unwrap_or_else(|error| ReaderMsg::Failed {
+                id,
+                index: None,
+                error,
+            }));
             ctx2.request_repaint();
         });
     }
@@ -1991,7 +2264,8 @@ impl App {
     /// qualquer outro arquivo local.
     fn reader_open_inner(&mut self, ctx: &egui::Context, source: ContainerSource, name: String) {
         let Some(session) = self.session.value.clone() else {
-            self.player.error = Some("sessão expirada: entre de novo para abrir o capítulo".to_owned());
+            self.player.error =
+                Some("sessão expirada: entre de novo para abrir o capítulo".to_owned());
             return;
         };
         let remote = match &source {
@@ -2037,14 +2311,17 @@ impl App {
                     std::fs::create_dir_all(reader_cache_dir())
                         .map_err(|e| format!("pasta do leitor: {e}"))?;
                     match &source {
-                        ContainerSource::File(container) => chapter::extract(container, &name, &file)?,
+                        ContainerSource::File(container) => {
+                            chapter::extract(container, &name, &file)?
+                        }
                         ContainerSource::Remote(container) => {
                             let (_, client) = session_client(session)?;
                             // Zip se lê pelo diretório central, sem baixar o contêiner. Rar não tem
                             // índice remoto, então baixa uma vez para o cache e extrai dali, que é o
                             // mesmo caminho de quando o contêiner já estava em disco.
                             if chapter::kind_of(&container) == chapter::Kind::Zip {
-                                let mut source = RemoteZip::open(&client, container.clone(), None, None)?;
+                                let mut source =
+                                    RemoteZip::open(&client, container.clone(), None, None)?;
                                 chapter::extract_from(&mut source, &name, &file)?;
                             } else {
                                 let nome = std::path::Path::new(&container)
@@ -2056,7 +2333,12 @@ impl App {
                                 if !baixado.exists() {
                                     let parar = std::sync::atomic::AtomicBool::new(false);
                                     let pausa = std::sync::atomic::AtomicBool::new(false);
-                                    let mut note = LoadingNote { tx: &tx, ctx: &ctx2, id, last: None };
+                                    let mut note = LoadingNote {
+                                        tx: &tx,
+                                        ctx: &ctx2,
+                                        id,
+                                        last: None,
+                                    };
                                     client
                                         .download(
                                             &container,
@@ -2074,18 +2356,28 @@ impl App {
                 }
                 open_contents(id, &file, start)
             })();
-            let _ = tx.send(msg.unwrap_or_else(|error| ReaderMsg::Failed { id, index: None, error }));
+            let _ = tx.send(msg.unwrap_or_else(|error| ReaderMsg::Failed {
+                id,
+                index: None,
+                error,
+            }));
             ctx2.request_repaint();
         });
     }
 
     /// Id no MyAnimeList da série que está no player, pela mesma resolução que o presence usa.
     fn player_mal_id(&self) -> Option<i64> {
-        presence::resolve_media(self.player.remote.as_deref(), &self.player.title, self.catalog.entries.as_deref()).mal_id
+        presence::resolve_media(
+            self.player.remote.as_deref(),
+            &self.player.title,
+            self.catalog.entries.as_deref(),
+        )
+        .mal_id
     }
 
     fn update_presence(&mut self) {
-        self.presence.set_generic(self.settings.current.discord_presence_style == "generico");
+        self.presence
+            .set_generic(self.settings.current.discord_presence_style == "generico");
         if !self.settings.current.discord_presence {
             self.presence.update(presence::State::Disabled);
             return;
@@ -2097,8 +2389,14 @@ impl App {
         }
         let catalog = self.catalog.entries.as_deref();
         let state = if let Some(r) = &self.reader.current {
-            let series = self.catalog.manga_entries.as_deref().and_then(|entries| manga::series_for(entries, &r.remote));
-            let cover = series.map(|entry| entry.image.clone()).filter(|image| !image.is_empty());
+            let series = self
+                .catalog
+                .manga_entries
+                .as_deref()
+                .and_then(|entries| manga::series_for(entries, &r.remote));
+            let cover = series
+                .map(|entry| entry.image.clone())
+                .filter(|image| !image.is_empty());
             let series = series.map(|entry| entry.title.clone());
             let link = self.reader_mal_id().map(|id| mal_url(true, id));
             presence::State::Reading {
@@ -2114,14 +2412,18 @@ impl App {
             && let Ok(p) = player.lock()
             && !p.eof()
         {
-            let info = presence::resolve_media(self.player.remote.as_deref(), &self.player.title, catalog);
+            let info =
+                presence::resolve_media(self.player.remote.as_deref(), &self.player.title, catalog);
             let (start, end) = if p.paused() {
                 (None, None)
             } else {
                 let pos = p.time_pos().max(0.0);
                 let dur = p.duration().max(0.0);
                 let now = presence::now();
-                (Some(now - pos as i64), (dur > pos).then(|| now + (dur - pos) as i64))
+                (
+                    Some(now - pos as i64),
+                    (dur > pos).then(|| now + (dur - pos) as i64),
+                )
             };
             presence::State::Watching {
                 title: info.title,
@@ -2166,11 +2468,18 @@ impl App {
     /// Última página pediu a próxima: abre o capítulo seguinte da mesma pasta, ou o próximo capítulo
     /// guardado no contêiner aberto.
     fn reader_next_chapter(&mut self, ctx: &egui::Context) {
-        let Some(reader) = &self.reader.current else { return };
+        let Some(reader) = &self.reader.current else {
+            return;
+        };
         if reader.pages.is_empty() {
             return;
         }
-        let name = reader.remote.rsplit('/').next().unwrap_or_default().to_owned();
+        let name = reader
+            .remote
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
         // Dentro de um contêiner o próximo é o próximo capítulo da lista dele; no fim da lista,
         // continua no arquivo seguinte da pasta (o acervo põe `Caps. 1-100.zip` e `Caps. 101-200.zip`
         // lado a lado) em vez de parar no fim do primeiro.
@@ -2184,8 +2493,11 @@ impl App {
             }
             from = container.title.clone();
         }
-        let Some(listing) = &self.explorer.listing else { return };
-        if let Some(next) = next_chapter(listing.files.iter().map(|file| file.name.as_str()), &from) {
+        let Some(listing) = &self.explorer.listing else {
+            return;
+        };
+        if let Some(next) = next_chapter(listing.files.iter().map(|file| file.name.as_str()), &from)
+        {
             let remote = join_path(&self.explorer.path, &next);
             self.open_reader(ctx, remote, next);
             return;
@@ -2196,13 +2508,24 @@ impl App {
     /// Fim da pasta: se ela é uma versão dentro de um título (`Abara (2005)/Versão Chrono`), segue para
     /// o primeiro capítulo da versão seguinte em vez de parar no fim do primeiro volume.
     fn reader_next_folder(&mut self, ctx: &egui::Context) {
-        let Some(session) = self.session.value.clone() else { return };
-        let Some((parent, folder)) = self.explorer.path.rsplit_once('/') else { return };
+        let Some(session) = self.session.value.clone() else {
+            return;
+        };
+        let Some((parent, folder)) = self.explorer.path.rsplit_once('/') else {
+            return;
+        };
         // Fora de uma pasta de título o vizinho é outro mangá: emendar ali seria ler o título errado.
         if !is_title_folder(parent.rsplit('/').next().unwrap_or_default()) {
             return;
         }
-        let Some(reader) = self.reader.current.as_ref().filter(|reader| !reader.pages.is_empty()) else { return };
+        let Some(reader) = self
+            .reader
+            .current
+            .as_ref()
+            .filter(|reader| !reader.pages.is_empty())
+        else {
+            return;
+        };
         let id = reader.id;
         let (parent, folder) = (parent.to_owned(), folder.to_owned());
         let tx = self.reader.tx.clone();
@@ -2232,7 +2555,6 @@ impl App {
             ctx2.request_repaint();
         });
     }
-
 
     fn reader_zoom_by(&mut self, delta: f32) {
         if let Some(reader) = &mut self.reader.current {
@@ -2276,14 +2598,19 @@ impl App {
     /// botão do leitor aponta para o AniList em vez do MyAnimeList.
     fn reader_anilist_id(&self) -> Option<i64> {
         let remote = &self.reader.current.as_ref()?.remote;
-        manga::anilist_id(manga::series_for(self.catalog.manga_entries.as_deref().unwrap_or(&[]), remote)?)
+        manga::anilist_id(manga::series_for(
+            self.catalog.manga_entries.as_deref().unwrap_or(&[]),
+            remote,
+        )?)
     }
 
     fn reader_cycle_mode(&mut self) {
         let mode = ReaderMode::of(&self.settings.current).next();
         self.settings.current.reader_mode = mode.as_str().to_owned();
         let _ = settings::save(&self.settings.current);
-        let Some(reader) = &mut self.reader.current else { return };
+        let Some(reader) = &mut self.reader.current else {
+            return;
+        };
         reader.mode = mode;
         reader.pan = egui::Vec2::ZERO;
         if mode.is_webtoon() {
@@ -2306,7 +2633,9 @@ impl App {
     /// último quadro; o fim real só é conhecido no desenho, então `Last` fica em `f32::MAX` e é
     /// preso lá.
     fn reader_scroll_nav(&mut self, nav: ReaderNav) {
-        let Some(reader) = &mut self.reader.current else { return };
+        let Some(reader) = &mut self.reader.current else {
+            return;
+        };
         let step = reader.webtoon_step.max(80.0) * 0.85;
         reader.webtoon_scroll = match nav {
             ReaderNav::Prev => (reader.webtoon_scroll - step).max(0.0),
@@ -2317,7 +2646,9 @@ impl App {
     }
 
     fn reader_goto(&mut self, ctx: &egui::Context, index: usize) {
-        let Some(reader) = &mut self.reader.current else { return };
+        let Some(reader) = &mut self.reader.current else {
+            return;
+        };
         if reader.pages.is_empty() || index >= reader.pages.len() || index == reader.index {
             return;
         }
@@ -2354,14 +2685,22 @@ impl App {
         while let Ok(msg) = self.reader.rx.try_recv() {
             // Contêiner não é capítulo: o leitor sai de cena e o acervo lista os capítulos de dentro.
             if let ReaderMsg::Chapters { id, chapters } = &msg
-                && let Some(reader) = self.reader.current.as_ref().filter(|reader| reader.id == *id)
+                && let Some(reader) = self
+                    .reader
+                    .current
+                    .as_ref()
+                    .filter(|reader| reader.id == *id)
             {
                 let source = if reader.file.exists() {
                     ContainerSource::File(reader.file.clone())
                 } else {
                     ContainerSource::Remote(reader.remote.clone())
                 };
-                let container = Container { source, title: reader.title.clone(), chapters: chapters.clone() };
+                let container = Container {
+                    source,
+                    title: reader.title.clone(),
+                    chapters: chapters.clone(),
+                };
                 // Antes do `close()`, que poda o cache: o contêiner precisa estar registrado.
                 self.reader.container = Some(container);
                 self.reader.close();
@@ -2371,14 +2710,21 @@ impl App {
             }
             // A pasta acabou e o próximo capítulo já veio resolvido da outra versão do título.
             if let ReaderMsg::NextChapter { id, remote, title } = &msg
-                && self.reader.current.as_ref().is_some_and(|reader| reader.id == *id)
+                && self
+                    .reader
+                    .current
+                    .as_ref()
+                    .is_some_and(|reader| reader.id == *id)
             {
                 self.open_reader(ctx, remote.clone(), title.clone());
                 changed = true;
                 continue;
             }
-            let Some(reader) = &mut self.reader.current else { continue };
-            changed |= apply_reader_msg(reader, msg, |name, img| Some(texture_from(ctx, name, img)));
+            let Some(reader) = &mut self.reader.current else {
+                continue;
+            };
+            changed |=
+                apply_reader_msg(reader, msg, |name, img| Some(texture_from(ctx, name, img)));
         }
         if changed {
             ctx.request_repaint();
@@ -2395,7 +2741,9 @@ impl App {
     /// não pagar decode. Medido nos volumes do acervo: abrir o arquivo custa ~7 ms e decodificar
     /// domina (10–45 ms por página), então vale decodificar adiantado.
     fn reader_prefetch(&mut self, ctx: &egui::Context) {
-        let Some(reader) = &mut self.reader.current else { return };
+        let Some(reader) = &mut self.reader.current else {
+            return;
+        };
         if reader.pages.is_empty() {
             return;
         }
@@ -2430,10 +2778,15 @@ impl App {
             let tx = tx.clone();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let msg =
-                    match read_page(&source, &file, &name, Some(&cancel)).and_then(|bytes| chapter::decode(&bytes)) {
+                let msg = match read_page(&source, &file, &name, Some(&cancel))
+                    .and_then(|bytes| chapter::decode(&bytes))
+                {
                     Ok(image) => ReaderMsg::Page { id, index, image },
-                    Err(error) => ReaderMsg::Failed { id, index: Some(index), error },
+                    Err(error) => ReaderMsg::Failed {
+                        id,
+                        index: Some(index),
+                        error,
+                    },
                 };
                 let _ = tx.send(msg);
                 ctx.request_repaint();
@@ -2445,17 +2798,42 @@ impl App {
 
     /// Barra de baixo do explorador: a contagem do que está aberto e as ações em lote.
     fn explorer_footer(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        p.rect_filled(rect, CornerRadius { nw: 0, ne: 0, sw: RADIUS_CARD, se: RADIUS_CARD }, SECONDARY_HALF());
-        p.hline(rect.left()..=rect.right(), rect.top(), Stroke::new(1.0, BORDER_HALF()));
+        p.rect_filled(
+            rect,
+            CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: RADIUS_CARD,
+                se: RADIUS_CARD,
+            },
+            SECONDARY_HALF(),
+        );
+        p.hline(
+            rect.left()..=rect.right(),
+            rect.top(),
+            Stroke::new(1.0, BORDER_HALF()),
+        );
 
         if let Some(id) = self.playlists.active {
             if let Some(pl) = self.playlists.store.get(id) {
                 let cy = rect.center().y;
                 let mut x = rect.left() + 14.0;
-                x += draw_badge(p, pos2(x, cy - 15.0), &pl.items.len().to_string(), "episódios", Icon::Play) + 10.0;
+                x += draw_badge(
+                    p,
+                    pos2(x, cy - 15.0),
+                    &pl.items.len().to_string(),
+                    "episódios",
+                    Icon::Play,
+                ) + 10.0;
                 let bytes: i64 = pl.items.iter().map(|i| i.size).sum();
                 if bytes > 0 {
-                    text(p, pos2(x, cy - 8.0), &format_size(bytes), font(12.0, 500), MUTED());
+                    text(
+                        p,
+                        pos2(x, cy - 8.0),
+                        &format_size(bytes),
+                        font(12.0, 500),
+                        MUTED(),
+                    );
                 }
                 return;
             }
@@ -2464,7 +2842,13 @@ impl App {
         if let Some(container) = &self.reader.container {
             let cy = rect.center().y;
             let count = container.chapters.len().to_string();
-            draw_badge(p, pos2(rect.left() + 14.0, cy - 15.0), &count, "capítulos", Icon::File);
+            draw_badge(
+                p,
+                pos2(rect.left() + 14.0, cy - 15.0),
+                &count,
+                "capítulos",
+                Icon::File,
+            );
             return;
         }
 
@@ -2478,7 +2862,13 @@ impl App {
         // Selo de incompleto: o catálogo de mangá diz quantos volumes a série tem; a pasta aberta mostra
         // menos capítulos que isso.
         if let Some((have, want)) = self.manga_volume_gap() {
-            x += draw_badge(p, pos2(x, cy - 15.0), &format!("{have}/{want}"), "volumes", Icon::Info) + 12.0;
+            x += draw_badge(
+                p,
+                pos2(x, cy - 15.0),
+                &format!("{have}/{want}"),
+                "volumes",
+                Icon::Info,
+            ) + 12.0;
         }
 
         self.footer_folder_buttons(ui, p, x, cy);
@@ -2490,11 +2880,29 @@ impl App {
         let (folders, files, bytes) = self.explorer.counts();
         let mut x = rect.left() + 14.0;
 
-        x += draw_badge(p, pos2(x, cy - 15.0), &folders.to_string(), "pastas", Icon::Folder) + 8.0;
-        x += draw_badge(p, pos2(x, cy - 15.0), &files.to_string(), "arquivos", Icon::File) + 12.0;
+        x += draw_badge(
+            p,
+            pos2(x, cy - 15.0),
+            &folders.to_string(),
+            "pastas",
+            Icon::Folder,
+        ) + 8.0;
+        x += draw_badge(
+            p,
+            pos2(x, cy - 15.0),
+            &files.to_string(),
+            "arquivos",
+            Icon::File,
+        ) + 12.0;
         if bytes > 0 {
             let bw = text_width_p(p, &format_size(bytes), font(12.0, 500));
-            text(p, pos2(x, cy - 8.0), &format_size(bytes), font(12.0, 500), MUTED());
+            text(
+                p,
+                pos2(x, cy - 8.0),
+                &format_size(bytes),
+                font(12.0, 500),
+                MUTED(),
+            );
             x += bw + 12.0;
         }
         x
@@ -2522,7 +2930,8 @@ impl App {
             self.add_to_playlist(folder_items.clone());
         }
         if self.explorer.selected.is_empty() && !folder_items.is_empty() {
-            let stream_btn = Rect::from_min_size(pos2(folder_btn.right() + 8.0, cy - 16.0), vec2(138.0, 32.0));
+            let stream_btn =
+                Rect::from_min_size(pos2(folder_btn.right() + 8.0, cy - 16.0), vec2(138.0, 32.0));
             if secondary_button(
                 ui,
                 p,
@@ -2544,7 +2953,14 @@ impl App {
     }
 
     /// Ações dos itens marcados, à direita: baixar em lote, adicionar à playlist e limpar a seleção.
-    fn footer_selection(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, cy: f32, stacked: bool) {
+    fn footer_selection(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        rect: Rect,
+        cy: f32,
+        stacked: bool,
+    ) {
         // Ações de seleção à direita (download em lote ainda não existe no núcleo: botão desabilitado).
         let sel_count = self.explorer.selected.len();
         let mut rx = rect.right() - 14.0;
@@ -2567,7 +2983,7 @@ impl App {
             },
             "Baixar selecionados",
         )
-            .clicked()
+        .clicked()
         {
             let items = self.explorer.selected_items();
             for item in items {
@@ -2613,17 +3029,31 @@ impl App {
                     tooltip: "Limpar seleção",
                 },
                 "Limpar",
-            ).clicked() {
+            )
+            .clicked()
+            {
                 self.explorer.selected.clear();
             }
-            let sel_label = if sel_count == 1 { "1 selecionado".to_owned() } else { format!("{sel_count} selecionados") };
+            let sel_label = if sel_count == 1 {
+                "1 selecionado".to_owned()
+            } else {
+                format!("{sel_count} selecionados")
+            };
             let sw = text_width_p(p, &sel_label, font(12.0, 500));
-            let label_right = if stacked { rect.right() - 14.0 } else { rx - 12.0 };
-            text(p, pos2(label_right - sw, rect.top() + 14.0), &sel_label, font(12.0, 500), FOREGROUND());
+            let label_right = if stacked {
+                rect.right() - 14.0
+            } else {
+                rx - 12.0
+            };
+            text(
+                p,
+                pos2(label_right - sw, rect.top() + 14.0),
+                &sel_label,
+                font(12.0, 500),
+                FOREGROUND(),
+            );
         }
     }
-
-
 
     /// Volume salvo do tipo atual: vídeo e áudio têm valores próprios, ambos começam em 70%.
     fn saved_player_volume(&self) -> u32 {
@@ -2633,9 +3063,7 @@ impl App {
             self.settings.current.volume_video
         }
     }
-
 }
-
 
 /// Etiqueta do cabeçalho do leitor (modo, encaixe, zoom) e a do AniList: mesmo fundo redondo, com o
 /// texto ou a marca por cima.
@@ -2649,8 +3077,18 @@ struct PillSpec<'a> {
 }
 
 /// Etiqueta clicável do cabeçalho do leitor, com o texto por cima do fundo.
-fn reader_pill(ui: &mut egui::Ui, p: &egui::Painter, spec: PillSpec, label: &str) -> egui::Response {
-    let PillSpec { rect, id, active, tooltip } = spec;
+fn reader_pill(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    spec: PillSpec,
+    label: &str,
+) -> egui::Response {
+    let PillSpec {
+        rect,
+        id,
+        active,
+        tooltip,
+    } = spec;
     let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
     let bg = if active {
         PRIMARY_HALF()
@@ -2662,16 +3100,28 @@ fn reader_pill(ui: &mut egui::Ui, p: &egui::Painter, spec: PillSpec, label: &str
     p.rect_filled(rect, CornerRadius::same(6), bg);
     let w = text_width_p(p, label, font(11.5, 600));
     let color = if active { FOREGROUND() } else { MUTED() };
-    text(p, pos2(rect.center().x - w / 2.0, rect.center().y - 7.0), label, font(11.5, 600), color);
+    text(
+        p,
+        pos2(rect.center().x - w / 2.0, rect.center().y - 7.0),
+        label,
+        font(11.5, 600),
+        color,
+    );
     resp
 }
 
 /// Pílula com a marca do AniList no lugar do texto: mesmo fundo, mesmo tamanho e mesma cor da do
 /// MAL, para as duas se lerem como o mesmo botão.
 fn reader_pill_anilist(ui: &mut egui::Ui, p: &egui::Painter, spec: PillSpec) -> egui::Response {
-    let PillSpec { rect, id, tooltip, .. } = spec;
+    let PillSpec {
+        rect, id, tooltip, ..
+    } = spec;
     let resp = ui.interact(rect, id, Sense::click()).on_hover_text(tooltip);
-    let bg = if resp.hovered() { Color32::from_rgb(28, 28, 36) } else { Color32::from_rgb(20, 20, 26) };
+    let bg = if resp.hovered() {
+        Color32::from_rgb(28, 28, 36)
+    } else {
+        Color32::from_rgb(20, 20, 26)
+    };
     p.rect_filled(rect, CornerRadius::same(6), bg);
     let marca = Rect::from_center_size(rect.center(), vec2(15.0, 15.0));
     icons::draw_anilist(p, ui.ctx(), marca, MUTED());
@@ -2679,9 +3129,24 @@ fn reader_pill_anilist(ui: &mut egui::Ui, p: &egui::Painter, spec: PillSpec) -> 
 }
 
 /// Botão do player: 44x44, ícone branco e realce redondo de 10% no hover.
-fn player_button(ui: &mut egui::Ui, p: &egui::Painter, spec: ButtonSpec, icon: Icon, size: f32) -> egui::Response {
-    let ButtonSpec { rect, id, enabled, tooltip } = spec;
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+fn player_button(
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    spec: ButtonSpec,
+    icon: Icon,
+    size: f32,
+) -> egui::Response {
+    let ButtonSpec {
+        rect,
+        id,
+        enabled,
+        tooltip,
+    } = spec;
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let resp = ui.interact(rect, id, sense).on_hover_text(tooltip);
     if enabled && resp.hovered() {
         p.circle_filled(rect.center(), 20.0, Color32::from_white_alpha(26));
@@ -2693,14 +3158,26 @@ fn player_button(ui: &mut egui::Ui, p: &egui::Painter, spec: ButtonSpec, icon: I
     } else {
         Color32::from_white_alpha(235)
     };
-    icons::draw(p, Rect::from_center_size(rect.center(), vec2(size, size)), icon, color, 2.0);
+    icons::draw(
+        p,
+        Rect::from_center_size(rect.center(), vec2(size, size)),
+        icon,
+        color,
+        2.0,
+    );
     resp
 }
 
 /// Número dentro do ícone circular (o "10" de voltar/avançar).
 fn player_num(p: &egui::Painter, rect: Rect, label: &str) {
     let tw = text_width_p(p, label, font(7.0, 700));
-    text(p, pos2(rect.center().x - tw / 2.0, rect.center().y - 4.5), label, font(7.0, 700), WHITE());
+    text(
+        p,
+        pos2(rect.center().x - tw / 2.0, rect.center().y - 4.5),
+        label,
+        font(7.0, 700),
+        WHITE(),
+    );
 }
 
 fn twice_glow(p: &egui::Painter, rect: Rect, radius: CornerRadius, color: Color32, blur: u8) {
@@ -2726,7 +3203,10 @@ fn paint_twice_background(p: &egui::Painter, rect: Rect) {
             mesh.colored_vertex(center, color.gamma_multiply(alpha as f32 / 255.0));
             for i in 0..64 {
                 let angle = std::f32::consts::TAU * i as f32 / 64.0;
-                let radius = vec2(w * rect.width() * angle.cos(), h * rect.height() * angle.sin());
+                let radius = vec2(
+                    w * rect.width() * angle.cos(),
+                    h * rect.height() * angle.sin(),
+                );
                 mesh.colored_vertex(center + radius * 0.7, Color32::TRANSPARENT);
                 mesh.add_triangle(0, i + 1, (i + 1) % 64 + 1);
             }
@@ -2812,8 +3292,11 @@ fn star_notice_buttons(card: Rect) -> (Rect, Rect) {
 }
 
 fn load_saved() -> Result<Option<Value>, String> {
-    let Some(raw) = vault::load()? else { return Ok(None) };
-    let session: Value = serde_json::from_str(&raw).map_err(|e| format!("sessão salva inválida: {e}"))?;
+    let Some(raw) = vault::load()? else {
+        return Ok(None);
+    };
+    let session: Value =
+        serde_json::from_str(&raw).map_err(|e| format!("sessão salva inválida: {e}"))?;
     Ok(Some(session))
 }
 
@@ -2876,7 +3359,13 @@ enum LoadStep {
 }
 
 fn load_step(err: &anitsu::Error, attempt: u32) -> LoadStep {
-    let denied = matches!(err, anitsu::Error::Status { status: 401 | 403, .. });
+    let denied = matches!(
+        err,
+        anitsu::Error::Status {
+            status: 401 | 403,
+            ..
+        }
+    );
     match (denied, attempt >= AUTH_ATTEMPTS) {
         (false, _) => LoadStep::Fail,
         (true, true) => LoadStep::Denied,
@@ -2998,7 +3487,9 @@ fn save_session(session: &Value) {
 fn session_client(session: Value) -> Result<(Value, anitsu::Client), Failure> {
     let session = if auth::needs_refresh(&session, auth::now()) {
         if session["refresh_token"].as_str().is_none() {
-            return Err(Failure::Session("sessão salva sem refresh_token".to_owned()));
+            return Err(Failure::Session(
+                "sessão salva sem refresh_token".to_owned(),
+            ));
         }
         refresh_shared(&session).map_err(|e| {
             if e.is_auth() {
@@ -3040,7 +3531,8 @@ fn demo_listing() -> DirectoryListing {
 }
 
 fn remote_url(path: &str) -> String {
-    let mut url = url::Url::parse(&format!("{}/api/download", config::nuvem_url())).expect("URL da config");
+    let mut url =
+        url::Url::parse(&format!("{}/api/download", config::nuvem_url())).expect("URL da config");
     url.query_pairs_mut().append_pair("path", path);
     url.to_string()
 }
@@ -3160,7 +3652,9 @@ fn reader_nav_for_key(mode: ReaderMode, key: egui::Key) -> Option<ReaderNav> {
 /// clique não vira nada — a rolagem manda —, mas o mapeamento continua o do LTR.
 fn reader_half_nav(mode: ReaderMode, left_half: bool) -> ReaderNav {
     match (mode, left_half) {
-        (ReaderMode::Ltr, true) | (ReaderMode::Rtl, false) | (ReaderMode::Webtoon, true) => ReaderNav::Prev,
+        (ReaderMode::Ltr, true) | (ReaderMode::Rtl, false) | (ReaderMode::Webtoon, true) => {
+            ReaderNav::Prev
+        }
         _ => ReaderNav::Next,
     }
 }
@@ -3171,7 +3665,10 @@ const ZOOM_STEP: f32 = 0.15;
 
 /// Zoom arredondado ao ponto percentual: evita 1.1500001 no rótulo e no clamp.
 fn round_zoom(zoom: f32) -> f32 {
-    (zoom * 100.0).round().clamp(ZOOM_MIN * 100.0, ZOOM_MAX * 100.0) / 100.0
+    (zoom * 100.0)
+        .round()
+        .clamp(ZOOM_MIN * 100.0, ZOOM_MAX * 100.0)
+        / 100.0
 }
 
 fn reader_zoom_step(zoom: f32, delta: f32) -> f32 {
@@ -3182,11 +3679,13 @@ fn reader_zoom_mul(zoom: f32, factor: f32) -> f32 {
     round_zoom(zoom * factor)
 }
 
-
 /// Pasta de título do acervo: termina com o ano entre parênteses (`Abara (2005)`). É o que separa
 /// "outra versão do mesmo mangá" (`Versão Panini`) de "o mangá seguinte da letra" (`Bakuman (2008)`).
 fn is_title_folder(name: &str) -> bool {
-    let Some(year) = name.strip_suffix(')').and_then(|rest| rest.rsplit_once('(')) else {
+    let Some(year) = name
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once('('))
+    else {
         return false;
     };
     year.1.len() == 4 && year.1.chars().all(|digit| digit.is_ascii_digit())
@@ -3194,7 +3693,10 @@ fn is_title_folder(name: &str) -> bool {
 
 /// Primeiro capítulo de uma pasta listada, em ordem natural.
 fn first_chapter<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
-    names.filter(|name| chapter::is_chapter(name)).min_by(|a, b| natural_cmp(a, b)).map(str::to_owned)
+    names
+        .filter(|name| chapter::is_chapter(name))
+        .min_by(|a, b| natural_cmp(a, b))
+        .map(str::to_owned)
 }
 
 /// Pastas depois de `after`, em ordem natural.
@@ -3202,7 +3704,10 @@ fn next_folders<'a>(dirs: impl Iterator<Item = &'a str>, after: &str) -> Vec<Str
     let mut names: Vec<&str> = dirs.collect();
     names.sort_by(|a, b| natural_cmp(a, b));
     match names.iter().position(|name| *name == after) {
-        Some(pos) => names[pos + 1..].iter().map(|name| (*name).to_owned()).collect(),
+        Some(pos) => names[pos + 1..]
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect(),
         // A pasta de origem não está na listagem (sumiu do acervo): não dá para saber o que vem depois.
         None => Vec::new(),
     }
@@ -3242,7 +3747,11 @@ fn is_volume(name: &str) -> bool {
 
 /// Lista da tela de mangá: recorte pela inicial escolhida e, se há busca, o resultado dela (que
 /// `catalog::search` já ordena exato > prefixo > contém).
-fn filter_mangas(entries: &[catalog::Entry], query: &str, letter: Option<char>) -> Vec<catalog::Entry> {
+fn filter_mangas(
+    entries: &[catalog::Entry],
+    query: &str,
+    letter: Option<char>,
+) -> Vec<catalog::Entry> {
     let by_letter = |e: &&catalog::Entry| match letter {
         None => true,
         Some(letter) => catalog::initial_letter(&e.name) == Some(letter),
@@ -3250,7 +3759,11 @@ fn filter_mangas(entries: &[catalog::Entry], query: &str, letter: Option<char>) 
     if query.is_empty() {
         entries.iter().filter(by_letter).cloned().collect()
     } else {
-        catalog::search(entries, query).into_iter().filter(by_letter).cloned().collect()
+        catalog::search(entries, query)
+            .into_iter()
+            .filter(by_letter)
+            .cloned()
+            .collect()
     }
 }
 
@@ -3274,24 +3787,40 @@ fn next_chapter<'a>(names: impl Iterator<Item = &'a str>, current: &str) -> Opti
     chapters.get(pos + 1).map(|name| (*name).to_owned())
 }
 
-
-
 enum ReaderMsg {
     /// `index` é a página em que o leitor começa: a que ficou salva do capítulo, ou a primeira.
-    Opened { id: u64, pages: Vec<String>, index: usize, image: image::RgbaImage, source: ReaderSource },
+    Opened {
+        id: u64,
+        pages: Vec<String>,
+        index: usize,
+        image: image::RgbaImage,
+        source: ReaderSource,
+    },
     /// O arquivo é um contêiner: guarda capítulos, não páginas (o acervo tem `Caps. 101-200.zip`
     /// com 100 `.zip` dentro).
     Chapters { id: u64, chapters: Vec<String> },
-    Page { id: u64, index: usize, image: image::RgbaImage },
+    Page {
+        id: u64,
+        index: usize,
+        image: image::RgbaImage,
+    },
     /// Quanto do arquivo do capítulo (o `.rar`, ou o contêiner de onde ele sai) já desceu. O
     /// leitor desenha a barra com isto enquanto não tem página nenhuma para mostrar.
     Progress { id: u64, done: u64, total: u64 },
     /// `index` diz de qual página veio a falha: só a página atual derruba o leitor, vizinha
     /// que falhou é ignorada (a virada tenta de novo).
-    Failed { id: u64, index: Option<usize>, error: String },
+    Failed {
+        id: u64,
+        index: Option<usize>,
+        error: String,
+    },
     /// A pasta acabou e o próximo capítulo está na versão seguinte do mesmo título: já resolvido na
     /// thread, é só abrir.
-    NextChapter { id: u64, remote: String, title: String },
+    NextChapter {
+        id: u64,
+        remote: String,
+        title: String,
+    },
 }
 
 enum ReaderStatus {
@@ -3379,7 +3908,10 @@ impl<'a> RemoteZip<'a> {
 
     /// Busca o bloco que cobre `pos` (e pelo menos `want` bytes), sem passar do fim do arquivo.
     fn fill(&mut self, want: usize) -> std::io::Result<()> {
-        if self.cancel.is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Relaxed)) {
+        if self
+            .cancel
+            .is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Relaxed))
+        {
             return Err(std::io::Error::other("leitura cancelada"));
         }
         let start = self.pos - self.pos % REMOTE_BLOCK;
@@ -3411,7 +3943,8 @@ impl std::io::Read for RemoteZip<'_> {
         if self.pos >= self.len || buf.is_empty() {
             return Ok(0);
         }
-        let inside = self.pos >= self.block_start && (self.pos - self.block_start) < self.block.len() as u64;
+        let inside =
+            self.pos >= self.block_start && (self.pos - self.block_start) < self.block.len() as u64;
         if !inside {
             self.fill(buf.len())?;
         }
@@ -3466,7 +3999,13 @@ fn read_page(
 ) -> Result<Vec<u8>, String> {
     match source {
         ReaderSource::File => chapter::page(file, name),
-        ReaderSource::Remote { client, session, remote, len, tail } => {
+        ReaderSource::Remote {
+            client,
+            session,
+            remote,
+            len,
+            tail,
+        } => {
             let mut zip = RemoteZip::with_len(client, remote.clone(), *len, cancel, Some(tail));
             match chapter::page_from(&mut zip, name) {
                 // O token vale uma hora: aberto o capítulo, ele pode vencer antes da última página.
@@ -3492,7 +4031,10 @@ fn remote_is_zip(client: &anitsu::Client, remote: &str, name: &str) -> bool {
     match chapter::kind_of(name) {
         chapter::Kind::Zip => true,
         chapter::Kind::Rar => {
-            client.range(remote, 0, 7).ok().and_then(|head| chapter::kind_of_head(&head))
+            client
+                .range(remote, 0, 7)
+                .ok()
+                .and_then(|head| chapter::kind_of_head(&head))
                 == Some(chapter::Kind::Zip)
         }
         chapter::Kind::Image | chapter::Kind::Unsupported => false,
@@ -3502,7 +4044,12 @@ fn remote_is_zip(client: &anitsu::Client, remote: &str, name: &str) -> bool {
 /// O que um zip remoto entrega sem baixar o arquivo.
 enum RemoteContents {
     /// As páginas do capítulo, com a página inicial já decodificada e o tamanho do arquivo.
-    Pages { pages: Vec<String>, index: usize, image: image::RgbaImage, len: u64 },
+    Pages {
+        pages: Vec<String>,
+        index: usize,
+        image: image::RgbaImage,
+        len: u64,
+    },
     /// O arquivo guarda capítulos, não páginas.
     Chapters(Vec<String>),
 }
@@ -3527,7 +4074,12 @@ fn open_remote_contents(
     };
     let index = start.min(last);
     let image = chapter::decode(&chapter::page_from(&mut zip, &pages[index])?)?;
-    Ok(RemoteContents::Pages { pages, index, image, len })
+    Ok(RemoteContents::Pages {
+        pages,
+        index,
+        image,
+        len,
+    })
 }
 
 /// Teto do cache em `data_dir()/leitor/`. Cada capítulo extraído de um contêiner grava ~10 MB, então
@@ -3543,14 +4095,20 @@ struct CacheEntry {
 
 /// Quais arquivos saem para o cache caber no teto: os mais antigos primeiro. Os de `keep` (ver
 /// `ReaderState::protected_files`) e os `.part` de download em andamento nunca saem.
-fn cache_victims(entries: &[CacheEntry], ceiling: u64, keep: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+fn cache_victims(
+    entries: &[CacheEntry],
+    ceiling: u64,
+    keep: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
     let mut total: u64 = entries.iter().map(|entry| entry.size).sum();
     if total <= ceiling {
         return Vec::new();
     }
     let mut candidates: Vec<&CacheEntry> = entries
         .iter()
-        .filter(|entry| !keep.contains(&entry.path) && entry.path.extension().map_or(true, |ext| ext != "part"))
+        .filter(|entry| {
+            !keep.contains(&entry.path) && entry.path.extension().map_or(true, |ext| ext != "part")
+        })
         .collect();
     candidates.sort_by_key(|entry| entry.used);
     let mut victims = Vec::new();
@@ -3569,7 +4127,6 @@ const PAGE_CACHE: usize = 5;
 
 /// Até quantas páginas de distância a pré-busca vai (`atual ± PREFETCH`).
 const PREFETCH: usize = 2;
-
 
 struct Reader {
     id: u64,
@@ -3624,7 +4181,13 @@ fn open_contents(id: u64, file: &std::path::Path, start: usize) -> Result<Reader
             };
             let index = start.min(last);
             let image = chapter::decode(&chapter::page(file, &pages[index])?)?;
-            Ok(ReaderMsg::Opened { id, pages, index, image, source: ReaderSource::File })
+            Ok(ReaderMsg::Opened {
+                id,
+                pages,
+                index,
+                image,
+                source: ReaderSource::File,
+            })
         }
         chapter::Contents::Chapters(chapters) => Ok(ReaderMsg::Chapters { id, chapters }),
     }
@@ -3648,7 +4211,11 @@ impl LoadingNote<'_> {
             return;
         }
         self.last = Some(pct);
-        let _ = self.tx.send(ReaderMsg::Progress { id: self.id, done, total });
+        let _ = self.tx.send(ReaderMsg::Progress {
+            id: self.id,
+            done,
+            total,
+        });
         self.ctx.request_repaint();
     }
 }
@@ -3670,11 +4237,19 @@ fn apply_reader_msg(
         return false;
     }
     match msg {
-        ReaderMsg::Opened { pages, index, image, source, .. } => {
+        ReaderMsg::Opened {
+            pages,
+            index,
+            image,
+            source,
+            ..
+        } => {
             reader.source = source;
             reader.loading = None;
             let texture = load_tex(&format!("cbz-{id}"), &image);
-            reader.ratios.insert(index, image.height() as f32 / image.width() as f32);
+            reader
+                .ratios
+                .insert(index, image.height() as f32 / image.width() as f32);
             if reader.mode.is_webtoon() {
                 reader.texture = None;
                 if let Some(texture) = texture {
@@ -3694,7 +4269,9 @@ fn apply_reader_msg(
         ReaderMsg::Chapters { .. } => {}
         ReaderMsg::Page { index, image, .. } => {
             reader.pending.remove(&index);
-            reader.ratios.insert(index, image.height() as f32 / image.width() as f32);
+            reader
+                .ratios
+                .insert(index, image.height() as f32 / image.width() as f32);
             let Some(texture) = load_tex(&format!("cbz-{id}-{index}"), &image) else {
                 return false;
             };
@@ -3738,13 +4315,27 @@ fn apply_reader_msg(
 /// uma no contínuo, onde a tela mostra mais de uma página.
 fn trim_reader_cache(reader: &mut Reader) {
     let current = reader.index;
-    let window = if reader.mode.is_webtoon() { PREFETCH + 1 } else { PREFETCH };
-    let far: Vec<usize> = reader.cache.keys().copied().filter(|i| i.abs_diff(current) > window).collect();
+    let window = if reader.mode.is_webtoon() {
+        PREFETCH + 1
+    } else {
+        PREFETCH
+    };
+    let far: Vec<usize> = reader
+        .cache
+        .keys()
+        .copied()
+        .filter(|i| i.abs_diff(current) > window)
+        .collect();
     for index in far {
         reader.cache.remove(&index);
     }
     while reader.cache.len() > PAGE_CACHE {
-        let Some(farthest) = reader.cache.keys().copied().max_by_key(|i| i.abs_diff(current)) else {
+        let Some(farthest) = reader
+            .cache
+            .keys()
+            .copied()
+            .max_by_key(|i| i.abs_diff(current))
+        else {
             break;
         };
         reader.cache.remove(&farthest);
@@ -3754,7 +4345,9 @@ fn trim_reader_cache(reader: &mut Reader) {
 /// Mantém `data_dir()/leitor/` abaixo do teto, deixando em paz os arquivos de `keep`.
 fn prune_reader_cache(keep: &[std::path::PathBuf]) {
     let dir = reader_cache_dir();
-    let Ok(read) = std::fs::read_dir(&dir) else { return };
+    let Ok(read) = std::fs::read_dir(&dir) else {
+        return;
+    };
     let mut entries = Vec::new();
     for entry in read.flatten() {
         let Ok(meta) = entry.metadata() else { continue };
@@ -3808,7 +4401,11 @@ fn scan_folder(
     while let Some((path, rel)) = pending.pop() {
         let listing = client.list(&path).map_err(|e| e.to_string())?;
         for f in listing.files {
-            let child_rel = if rel.is_empty() { f.name.clone() } else { format!("{rel}/{}", f.name) };
+            let child_rel = if rel.is_empty() {
+                f.name.clone()
+            } else {
+                format!("{rel}/{}", f.name)
+            };
             let child = join_path(&path, &f.name);
             if f.is_directory {
                 dirs.push(child_rel.clone());
@@ -3835,7 +4432,8 @@ impl eframe::App for App {
         // Captura: sem ponteiro. Hover e tooltip dependem de onde o mouse do sistema está, e sem isto
         // duas capturas da mesma build saem diferentes só porque o mouse mudou de lugar.
         if self.frames_left.is_some() {
-            ui.ctx().input_mut(|i| i.pointer = egui::PointerState::default());
+            ui.ctx()
+                .input_mut(|i| i.pointer = egui::PointerState::default());
         }
         self.poll(ui.ctx());
         self.poll_catalog(ui.ctx());
@@ -3853,7 +4451,14 @@ impl eframe::App for App {
                 .downloads
                 .jobs
                 .lock()
-                .map(|j| j.iter().any(|job| job.started || job.waiting || (job.pause.load(std::sync::atomic::Ordering::Relaxed) && job.error.is_none())))
+                .map(|j| {
+                    j.iter().any(|job| {
+                        job.started
+                            || job.waiting
+                            || (job.pause.load(std::sync::atomic::Ordering::Relaxed)
+                                && job.error.is_none())
+                    })
+                })
                 .unwrap_or(false);
             if active {
                 self.downloads.save_queue();
@@ -3887,7 +4492,8 @@ impl eframe::App for App {
                 .unwrap_or(if self.demo { 120 } else { 240 });
             // Posição fixa no vídeo para a captura do player: quarenta quadros antes do disparo, para
             // a imagem cair no instante pedido sem depender de quanto o mpv andou até ali.
-            if let Ok(secs) = std::env::var("ANIGUI_SHOT_SEEK").map(|v| v.parse::<f64>().unwrap_or(0.0))
+            if let Ok(secs) =
+                std::env::var("ANIGUI_SHOT_SEEK").map(|v| v.parse::<f64>().unwrap_or(0.0))
                 && *left == shot_at + 40
                 && let Some(jogador) = &self.player.mpv
                 && let Ok(p) = jogador.lock()
@@ -3910,12 +4516,19 @@ impl eframe::App for App {
                                 rgba.extend_from_slice(&px.to_array());
                             }
                             let (w, h) = (img.width() as u32, img.height() as u32);
-                            if let Err(e) = image::save_buffer(&path, &rgba, w, h, image::ExtendedColorType::Rgba8) {
+                            if let Err(e) = image::save_buffer(
+                                &path,
+                                &rgba,
+                                w,
+                                h,
+                                image::ExtendedColorType::Rgba8,
+                            ) {
                                 eprintln!("screenshot falhou: {e}");
                             }
                         }
                     });
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Screenshot(cb));
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Screenshot(cb));
                 }
             }
             if *left == 0 {
@@ -3929,9 +4542,15 @@ impl eframe::App for App {
 }
 
 fn window_icon() -> Option<Arc<egui::IconData>> {
-    let img = image::load_from_memory(include_bytes!("../assets/anigui.png")).ok()?.to_rgba8();
+    let img = image::load_from_memory(include_bytes!("../assets/anigui.png"))
+        .ok()?
+        .to_rgba8();
     let (width, height) = img.dimensions();
-    Some(Arc::new(egui::IconData { rgba: img.into_raw(), width, height }))
+    Some(Arc::new(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    }))
 }
 
 fn columns_for_width(width: f32) -> usize {
@@ -3963,7 +4582,10 @@ fn fit_table_cols(stored: Option<[f32; 3]>, inner_w: f32, check_w: f32, action_w
 
 /// Arrasta a divisória entre a coluna `idx` e a próxima, sem deixar nenhuma abaixo do mínimo.
 fn drag_col(cols: [f32; 3], idx: usize, dx: f32) -> [f32; 3] {
-    let applied = dx.clamp(-(cols[idx] - COL_MIN[idx]), cols[idx + 1] - COL_MIN[idx + 1]);
+    let applied = dx.clamp(
+        -(cols[idx] - COL_MIN[idx]),
+        cols[idx + 1] - COL_MIN[idx + 1],
+    );
     let mut out = cols;
     out[idx] += applied;
     out[idx + 1] -= applied;
@@ -3971,7 +4593,10 @@ fn drag_col(cols: [f32; 3], idx: usize, dx: f32) -> [f32; 3] {
 }
 
 fn arg_value(args: &[String], key: &str) -> Option<String> {
-    args.iter().position(|a| a == key).and_then(|i| args.get(i + 1)).cloned()
+    args.iter()
+        .position(|a| a == key)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }
 
 fn value_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
@@ -3987,7 +4612,14 @@ fn display_name(session: &Value) -> String {
     // guardam o @ (handle) e o handle com o `#0000` antigo, que o Discord aposentou em 2023.
     for path in [
         &["user", "user_metadata", "custom_claims", "global_name"][..],
-        &["user", "identities", "0", "identity_data", "custom_claims", "global_name"][..],
+        &[
+            "user",
+            "identities",
+            "0",
+            "identity_data",
+            "custom_claims",
+            "global_name",
+        ][..],
         &["user", "user_metadata", "preferred_username"][..],
         &["user", "user_metadata", "full_name"][..],
         &["user", "user_metadata", "name"][..],
@@ -4043,7 +4675,10 @@ fn decode_cover(ctx: &egui::Context, bytes: &[u8], key: i64) -> Option<egui::Tex
 }
 
 fn decode_tex(ctx: &egui::Context, bytes: &[u8], name: &str) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(bytes).ok()?.thumbnail(360, 540).to_rgba8();
+    let img = image::load_from_memory(bytes)
+        .ok()?
+        .thumbnail(360, 540)
+        .to_rgba8();
     let (w, h) = (img.width().max(1), img.height().max(1));
     let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
     Some(ctx.load_texture(name.to_owned(), color, egui::TextureOptions::LINEAR))
@@ -4109,7 +4744,9 @@ fn pick_image() -> Option<std::path::PathBuf> {
     const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
     const OFN_EXPLORER: u32 = 0x0008_0000;
 
-    let filter: Vec<u16> = "Imagens\0*.png;*.jpg;*.jpeg\0Todos os arquivos\0*.*\0\0".encode_utf16().collect();
+    let filter: Vec<u16> = "Imagens\0*.png;*.jpg;*.jpeg\0Todos os arquivos\0*.*\0\0"
+        .encode_utf16()
+        .collect();
     let title: Vec<u16> = "Escolher capa\0".encode_utf16().collect();
     let mut file = vec![0u16; 1024];
     let mut ofn = OpenFileNameW {
@@ -4142,13 +4779,18 @@ fn pick_image() -> Option<std::path::PathBuf> {
         return None;
     }
     let len = file.iter().position(|&c| c == 0).unwrap_or(file.len());
-    Some(std::path::PathBuf::from(String::from_utf16_lossy(&file[..len])))
+    Some(std::path::PathBuf::from(String::from_utf16_lossy(
+        &file[..len],
+    )))
 }
 
 #[cfg(target_os = "macos")]
 fn pick_image() -> Option<std::path::PathBuf> {
     let script = r#"POSIX path of (choose file with prompt "Escolher capa" of type {"public.png","public.jpeg"})"#;
-    let out = std::process::Command::new("osascript").args(["-e", script]).output().ok()?;
+    let out = std::process::Command::new("osascript")
+        .args(["-e", script])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -4159,12 +4801,22 @@ fn pick_image() -> Option<std::path::PathBuf> {
 #[cfg(all(unix, not(target_os = "macos")))]
 fn pick_image() -> Option<std::path::PathBuf> {
     let zenity = std::process::Command::new("zenity")
-        .args(["--file-selection", "--title=Escolher capa", "--file-filter=Imagens | *.png *.jpg *.jpeg"])
+        .args([
+            "--file-selection",
+            "--title=Escolher capa",
+            "--file-filter=Imagens | *.png *.jpg *.jpeg",
+        ])
         .output();
     let out = match zenity {
         Ok(o) if o.status.success() => o,
         _ => std::process::Command::new("kdialog")
-            .args(["--title", "Escolher capa", "--getopenfilename", "", "*.png *.jpg *.jpeg"])
+            .args([
+                "--title",
+                "Escolher capa",
+                "--getopenfilename",
+                "",
+                "*.png *.jpg *.jpeg",
+            ])
             .output()
             .ok()?,
     };
@@ -4174,7 +4826,9 @@ fn pick_image() -> Option<std::path::PathBuf> {
 
 fn decode_avatar(ctx: &egui::Context, bytes: &[u8]) -> Option<egui::TextureHandle> {
     let img = image::load_from_memory(bytes).ok()?;
-    let img = img.resize_exact(64, 64, image::imageops::FilterType::Lanczos3).to_rgba8();
+    let img = img
+        .resize_exact(64, 64, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
     let mut pixels = img.into_raw();
     for y in 0..64u32 {
         for x in 0..64u32 {
@@ -4201,15 +4855,17 @@ fn refresh_cmd() -> eframe::Result<()> {
         std::process::exit(1);
     };
     match refresh_shared(&session) {
-        Ok(new) => {
-            match session_client(new) {
-                Ok((_, client)) => match client.list("") {
-                    Ok(l) => println!("REFRESH_OK folders={} files={}", l.files.iter().filter(|f| f.is_directory).count(), l.files.iter().filter(|f| !f.is_directory).count()),
-                    Err(e) => println!("REFRESH_OK_LIST_ERRO={e}"),
-                },
-                Err(e) => println!("REFRESH_SESSAO_ERRO={e}"),
-            }
-        }
+        Ok(new) => match session_client(new) {
+            Ok((_, client)) => match client.list("") {
+                Ok(l) => println!(
+                    "REFRESH_OK folders={} files={}",
+                    l.files.iter().filter(|f| f.is_directory).count(),
+                    l.files.iter().filter(|f| !f.is_directory).count()
+                ),
+                Err(e) => println!("REFRESH_OK_LIST_ERRO={e}"),
+            },
+            Err(e) => println!("REFRESH_SESSAO_ERRO={e}"),
+        },
         Err(e) => {
             eprintln!("FALHOU refresh: {e}");
             std::process::exit(1);
@@ -4335,7 +4991,11 @@ fn dl_cmd(path: String, resume: bool, stop_at: Option<u64>, ranges: u32) -> efra
             );
         }
         Err(anitsu::Error::Cancelled) => {
-            println!("CANCELLED bytes={} arquivo={}", done_now.load(Ordering::Relaxed), dest.display());
+            println!(
+                "CANCELLED bytes={} arquivo={}",
+                done_now.load(Ordering::Relaxed),
+                dest.display()
+            );
         }
         Err(e) => {
             eprintln!("FALHOU download: {e}");
@@ -4367,7 +5027,11 @@ fn live_data() -> eframe::Result<()> {
     match client.list("") {
         Ok(l) => {
             let folders = l.files.iter().filter(|f| f.is_directory).count();
-            println!("ROOT_OK folders={folders} files={} path={:?}", l.files.len() - folders, l.path);
+            println!(
+                "ROOT_OK folders={folders} files={} path={:?}",
+                l.files.len() - folders,
+                l.path
+            );
         }
         Err(e) => {
             eprintln!("FALHOU root: {e}");
@@ -4377,7 +5041,11 @@ fn live_data() -> eframe::Result<()> {
     match client.list("Animes") {
         Ok(l) => {
             let folders = l.files.iter().filter(|f| f.is_directory).count();
-            println!("SUBDIR_OK path={:?} folders={folders} files={}", l.path, l.files.len() - folders);
+            println!(
+                "SUBDIR_OK path={:?} folders={folders} files={}",
+                l.path,
+                l.files.len() - folders
+            );
         }
         Err(e) => eprintln!("FALHOU subdir: {e}"),
     }
@@ -4399,7 +5067,10 @@ fn net_check() -> eframe::Result<()> {
         .user_agent("AniGUI/0.1")
         .build()
         .expect("cliente");
-    match http.get(format!("{}/api/openapi.json", config::nuvem_url())).send() {
+    match http
+        .get(format!("{}/api/openapi.json", config::nuvem_url()))
+        .send()
+    {
         Ok(r) => {
             let status = r.status().as_u16();
             let body: Value = r.json().unwrap_or(Value::Null);
@@ -4408,7 +5079,10 @@ fn net_check() -> eframe::Result<()> {
         }
         Err(e) => println!("OPENAPI erro={e}"),
     }
-    match http.get(format!("{}/api/files", config::nuvem_url())).send() {
+    match http
+        .get(format!("{}/api/files", config::nuvem_url()))
+        .send()
+    {
         Ok(r) => println!("FILES_SEM_COOKIE status={}", r.status().as_u16()),
         Err(e) => println!("FILES_SEM_COOKIE erro={e}"),
     }
@@ -4445,7 +5119,11 @@ fn live_check() -> eframe::Result<()> {
     match client.list("") {
         Ok(l) => {
             let folders = l.files.iter().filter(|f| f.is_directory).count();
-            println!("LIST_OK folders={folders} files={} path={:?}", l.files.len() - folders, l.path);
+            println!(
+                "LIST_OK folders={folders} files={} path={:?}",
+                l.files.len() - folders,
+                l.path
+            );
         }
         Err(e) => {
             eprintln!("FALHOU list: {e}");
@@ -4473,7 +5151,9 @@ fn main() -> eframe::Result<()> {
     if let Some(p) = arg_value(&args, "--dl") {
         let resume = args.iter().any(|a| a == "--resume");
         let stop_at = arg_value(&args, "--stop-at").and_then(|v| v.parse::<u64>().ok());
-        let ranges = arg_value(&args, "--ranges").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
+        let ranges = arg_value(&args, "--ranges")
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(1);
         return dl_cmd(p, resume, stop_at, ranges);
     }
     if args.iter().any(|a| a == "--live-data") {
@@ -4499,7 +5179,13 @@ fn main() -> eframe::Result<()> {
             Ok(entries) => {
                 println!("MANGAS_OK n={}", entries.len());
                 for entry in entries.iter().take(3) {
-                    println!("{}\t{}\t{}\t{:?}", entry.title, entry.year.unwrap_or(0), entry.episodes.unwrap_or(0), entry.folder());
+                    println!(
+                        "{}\t{}\t{}\t{:?}",
+                        entry.title,
+                        entry.year.unwrap_or(0),
+                        entry.episodes.unwrap_or(0),
+                        entry.folder()
+                    );
                 }
                 // O que está torto no `mal_id` do catálogo publicado, para corrigir em overrides.json.
                 let (sem, repetidos) = manga::mal_id_issues(&entries);
@@ -4524,7 +5210,11 @@ fn main() -> eframe::Result<()> {
     }
     let smoke = args.iter().any(|a| a == "--smoke");
     let demo = args.iter().any(|a| a == "--demo");
-    let view = if args.iter().any(|a| a == "--list") { View::List } else { View::Grid };
+    let view = if args.iter().any(|a| a == "--list") {
+        View::List
+    } else {
+        View::Grid
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1296.0, 886.0])
         .with_min_inner_size([720.0, 560.0])
@@ -4541,7 +5231,10 @@ fn main() -> eframe::Result<()> {
         "AniGUI",
         options,
         Box::new(move |cc| {
-            let frames = std::env::var("ANIGUI_SHOT_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(if demo { 180 } else { 420 });
+            let frames = std::env::var("ANIGUI_SHOT_FRAMES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(if demo { 180 } else { 420 });
             Ok(Box::new(App::new(cc, smoke.then_some(frames), view, demo)))
         }),
     )
@@ -4554,7 +5247,10 @@ fn layout_rects(full: Rect) -> (Rect, Rect) {
         let transfer_h = 200.0_f32.min((full.height() - 48.0) * 0.35).max(140.0);
         let b = Rect::from_min_max(
             pos2(full.left() + 16.0, full.top() + 16.0),
-            pos2(full.right() - 16.0, (full.bottom() - 16.0 - transfer_h - 16.0).max(full.top() + 200.0)),
+            pos2(
+                full.right() - 16.0,
+                (full.bottom() - 16.0 - transfer_h - 16.0).max(full.top() + 200.0),
+            ),
         );
         let t = Rect::from_min_max(
             pos2(full.left() + 16.0, b.bottom() + 16.0),
@@ -4562,10 +5258,17 @@ fn layout_rects(full: Rect) -> (Rect, Rect) {
         );
         return (b, t);
     }
-    let transfer_w = if full.width() >= 1120.0 { TRANSFER_PANEL_WIDTH } else { 280.0 };
+    let transfer_w = if full.width() >= 1120.0 {
+        TRANSFER_PANEL_WIDTH
+    } else {
+        280.0
+    };
     let b = Rect::from_min_max(
         pos2(full.left() + 16.0, full.top() + 16.0),
-        pos2(full.right() - 16.0 - transfer_w - 16.0, full.bottom() - 16.0),
+        pos2(
+            full.right() - 16.0 - transfer_w - 16.0,
+            full.bottom() - 16.0,
+        ),
     );
     let t = Rect::from_min_max(
         pos2(b.right() + 16.0, full.top() + 16.0),
@@ -4610,12 +5313,19 @@ mod tests {
                         },
                     )
                     .unwrap();
-                    assert_eq!(fresh["access_token"], "a2", "quem esperou sai com o token novo");
+                    assert_eq!(
+                        fresh["access_token"], "a2",
+                        "quem esperou sai com o token novo"
+                    );
                 });
             }
         });
 
-        assert_eq!(chamadas.load(Ordering::SeqCst), 1, "um POST para o mesmo refresh token");
+        assert_eq!(
+            chamadas.load(Ordering::SeqCst),
+            1,
+            "um POST para o mesmo refresh token"
+        );
     }
 
     #[test]
@@ -4625,52 +5335,83 @@ mod tests {
             "access_token": "a1", "refresh_token": "r1", "expires_at": agora + 10
         });
 
-        assert!(!is_fresher(&atual, &atual.clone(), agora), "mesmo token não é sessão nova");
+        assert!(
+            !is_fresher(&atual, &atual.clone(), agora),
+            "mesmo token não é sessão nova"
+        );
 
         let girado = serde_json::json!({
             "access_token": "a2", "refresh_token": "r2", "expires_at": agora + 3600
         });
-        assert!(is_fresher(&atual, &girado, agora), "outra geração e viva vale mais");
+        assert!(
+            is_fresher(&atual, &girado, agora),
+            "outra geração e viva vale mais"
+        );
 
         let vencido = serde_json::json!({
             "access_token": "a2", "refresh_token": "r2", "expires_at": agora - 1
         });
-        assert!(!is_fresher(&atual, &vencido, agora), "sessão vencida não salva ninguém");
+        assert!(
+            !is_fresher(&atual, &vencido, agora),
+            "sessão vencida não salva ninguém"
+        );
 
         let sem_token = serde_json::json!({ "refresh_token": "r2" });
-        assert!(!is_fresher(&atual, &sem_token, agora), "cofre sem access_token não serve");
+        assert!(
+            !is_fresher(&atual, &sem_token, agora),
+            "cofre sem access_token não serve"
+        );
     }
 
     #[test]
     fn conta_sem_acesso_sai_do_loop_em_tres_tentativas() {
-        let sem_acesso = anitsu::Error::Status { status: 403, detail: "sem acesso".to_owned() };
+        let sem_acesso = anitsu::Error::Status {
+            status: 403,
+            detail: "sem acesso".to_owned(),
+        };
         assert_eq!(load_step(&sem_acesso, 1), LoadStep::Retry);
         assert_eq!(load_step(&sem_acesso, 2), LoadStep::Retry);
         assert_eq!(load_step(&sem_acesso, AUTH_ATTEMPTS), LoadStep::Denied);
 
-        let vencido = anitsu::Error::Status { status: 401, detail: "token".to_owned() };
+        let vencido = anitsu::Error::Status {
+            status: 401,
+            detail: "token".to_owned(),
+        };
         assert_eq!(load_step(&vencido, 1), LoadStep::Retry);
         assert_eq!(load_step(&vencido, AUTH_ATTEMPTS), LoadStep::Denied);
 
         // Servidor fora ou rede caída não podem derrubar a sessão do usuário.
-        let fora = anitsu::Error::Status { status: 503, detail: "fora do ar".to_owned() };
+        let fora = anitsu::Error::Status {
+            status: 503,
+            detail: "fora do ar".to_owned(),
+        };
         assert_eq!(load_step(&fora, 1), LoadStep::Fail);
         assert_eq!(load_step(&fora, AUTH_ATTEMPTS), LoadStep::Fail);
-        assert_eq!(load_step(&anitsu::Error::Cancelled, AUTH_ATTEMPTS), LoadStep::Fail);
+        assert_eq!(
+            load_step(&anitsu::Error::Cancelled, AUTH_ATTEMPTS),
+            LoadStep::Fail
+        );
     }
 
     #[test]
     fn aviso_de_estrela_cabe_no_canto_do_explorador() {
         let panel = Rect::from_min_size(pos2(16.0, 16.0), vec2(1000.0, 560.0));
         let card = notice_rect(panel, notice_top(panel), STAR_NOTICE_H);
-        assert_eq!(card.top(), panel.top() + 60.0 + 44.0 + 12.0, "abaixo do cabeçalho e da fileira de títulos");
+        assert_eq!(
+            card.top(),
+            panel.top() + 60.0 + 44.0 + 12.0,
+            "abaixo do cabeçalho e da fileira de títulos"
+        );
         assert_eq!(card.right(), panel.right() - 16.0);
         assert_eq!(card.width(), STAR_NOTICE_W);
 
         let (close, star) = star_notice_buttons(card);
         assert!(close.left() >= card.left() && star.right() <= card.right());
         assert!(star.left() >= close.right(), "os botões não se sobrepõem");
-        assert!(close.bottom() <= card.bottom(), "os botões ficam dentro do card");
+        assert!(
+            close.bottom() <= card.bottom(),
+            "os botões ficam dentro do card"
+        );
         assert!(close.top() > card.top() + 46.0, "abaixo do texto");
 
         // Janela estreita: o cabeçalho dobra para 100 e o card acompanha, sem sair do painel.
@@ -4688,13 +5429,19 @@ mod tests {
         let top = star.bottom() + NOTICE_GAP;
         let card = notice_rect(panel, top, ACERVO_NOTICE_H);
         assert_eq!(card.left(), star.left(), "mesma coluna");
-        assert!(card.top() >= star.bottom(), "um embaixo do outro, sem encostar");
+        assert!(
+            card.top() >= star.bottom(),
+            "um embaixo do outro, sem encostar"
+        );
 
         let button = acervo_notice_button(card);
         assert!(button.left() >= card.left() && button.right() <= card.right());
         assert!(button.bottom() <= card.bottom());
         // Duas linhas de texto com 14 px cada caem acima do botão.
-        assert!(card.top() + 30.0 + 14.0 + 14.0 <= button.top(), "texto não encosta no botão");
+        assert!(
+            card.top() + 30.0 + 14.0 + 14.0 <= button.top(),
+            "texto não encosta no botão"
+        );
     }
 
     #[test]
@@ -4785,10 +5532,25 @@ mod tests {
     }
     #[test]
     fn capitulos_de_abertura_e_encerramento_sao_reconhecidos() {
-        for t in ["Opening", "OP 1", "Abertura", "Intro", "opening theme", "オープニング"] {
+        for t in [
+            "Opening",
+            "OP 1",
+            "Abertura",
+            "Intro",
+            "opening theme",
+            "オープニング",
+        ] {
             assert_eq!(skip_kind(t), Some(SkipKind::Opening), "{t}");
         }
-        for t in ["Ending", "ED 2", "Encerramento", "Créditos", "Outro", "ending song", "エンディング"] {
+        for t in [
+            "Ending",
+            "ED 2",
+            "Encerramento",
+            "Créditos",
+            "Outro",
+            "ending song",
+            "エンディング",
+        ] {
             assert_eq!(skip_kind(t), Some(SkipKind::Ending), "{t}");
         }
         for t in ["Chapter 01", "Prologo", "Preview", "Next Episode"] {
@@ -4799,15 +5561,30 @@ mod tests {
     #[test]
     fn botao_de_pular_so_aparece_dentro_do_capitulo() {
         let chapters = [
-            player::Chapter { title: "Abertura".to_owned(), start: 60.0 },
-            player::Chapter { title: "Capítulo 1".to_owned(), start: 150.0 },
-            player::Chapter { title: "Encerramento".to_owned(), start: 1400.0 },
+            player::Chapter {
+                title: "Abertura".to_owned(),
+                start: 60.0,
+            },
+            player::Chapter {
+                title: "Capítulo 1".to_owned(),
+                start: 150.0,
+            },
+            player::Chapter {
+                title: "Encerramento".to_owned(),
+                start: 1400.0,
+            },
         ];
         assert_eq!(skip_chapter_at(&chapters, 1500.0, 30.0), None);
-        assert_eq!(skip_chapter_at(&chapters, 1500.0, 61.0), Some((SkipKind::Opening, 150.0)));
+        assert_eq!(
+            skip_chapter_at(&chapters, 1500.0, 61.0),
+            Some((SkipKind::Opening, 150.0))
+        );
         assert_eq!(skip_chapter_at(&chapters, 1500.0, 150.0), None);
         // O encerramento é o último capítulo: pular leva ao fim do arquivo.
-        assert_eq!(skip_chapter_at(&chapters, 1500.0, 1401.0), Some((SkipKind::Ending, 1500.0)));
+        assert_eq!(
+            skip_chapter_at(&chapters, 1500.0, 1401.0),
+            Some((SkipKind::Ending, 1500.0))
+        );
         assert_eq!(skip_chapter_at(&chapters, 1500.0, 1500.0), None);
     }
 
@@ -4824,16 +5601,26 @@ mod tests {
     fn table_cols_drag_respects_minimums_and_keeps_total() {
         let cols = [300.0, 150.0, 180.0];
         assert_eq!(drag_col(cols, 0, 50.0), [350.0, 100.0, 180.0]);
-        assert_eq!(drag_col(cols, 0, -1000.0), [COL_MIN[0], 150.0 + 300.0 - COL_MIN[0], 180.0]);
-        assert_eq!(drag_col(cols, 1, 1000.0), [300.0, 150.0 + 180.0 - COL_MIN[2], COL_MIN[2]]);
+        assert_eq!(
+            drag_col(cols, 0, -1000.0),
+            [COL_MIN[0], 150.0 + 300.0 - COL_MIN[0], 180.0]
+        );
+        assert_eq!(
+            drag_col(cols, 1, 1000.0),
+            [300.0, 150.0 + 180.0 - COL_MIN[2], COL_MIN[2]]
+        );
         // Sem arrastar vale o proporcional de antes; arrastando, o nome absorve o resize.
         let fit = fit_table_cols(None, 1000.0, 48.0, 72.0);
         assert_eq!(fit.iter().sum::<f32>(), 880.0);
-        assert_eq!(fit_table_cols(Some(cols), 900.0, 48.0, 72.0), [450.0, 150.0, 180.0]);
+        assert_eq!(
+            fit_table_cols(Some(cols), 900.0, 48.0, 72.0),
+            [450.0, 150.0, 180.0]
+        );
     }
 
     #[test]
-    fn grid_columns_follow_measured_breakpoints() {        assert_eq!(columns_for_width(600.0), 1);
+    fn grid_columns_follow_measured_breakpoints() {
+        assert_eq!(columns_for_width(600.0), 1);
         assert_eq!(columns_for_width(639.9), 1);
         assert_eq!(columns_for_width(640.0), 2);
         assert_eq!(columns_for_width(1023.9), 2);
@@ -4888,24 +5675,41 @@ mod tests {
         assert_eq!(safe_name(".."), "arquivo");
         assert_eq!(safe_name("a<b>c:d\"e|f?g*h.mkv"), "a_b_c_d_e_f_g_h.mkv");
         let long = safe_name(&format!("{}.mkv", "a".repeat(400)));
-        assert!(long.ends_with(".mkv") && long.chars().count() <= 150, "{long}");
+        assert!(
+            long.ends_with(".mkv") && long.chars().count() <= 150,
+            "{long}"
+        );
     }
 
     #[test]
     fn janela_estreita_empilha_a_fila_embaixo_do_explorador() {
-        let (browser, transfer) = layout_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 800.0)));
+        let (browser, transfer) =
+            layout_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 800.0)));
         assert_eq!((browser.left(), browser.right()), (16.0, 884.0));
-        assert_eq!(transfer.top(), browser.bottom() + 16.0, "a fila entra logo abaixo");
+        assert_eq!(
+            transfer.top(),
+            browser.bottom() + 16.0,
+            "a fila entra logo abaixo"
+        );
         assert_eq!(transfer.bottom(), 784.0);
         assert_eq!((transfer.left(), transfer.right()), (16.0, 884.0));
     }
 
     #[test]
     fn janela_larga_poe_a_fila_a_direita_com_a_largura_do_painel() {
-        let (browser, transfer) = layout_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 800.0)));
+        let (browser, transfer) =
+            layout_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 800.0)));
         assert_eq!(transfer.width(), TRANSFER_PANEL_WIDTH);
-        assert_eq!(browser.right(), transfer.left() - 16.0, "16 px entre os dois");
-        assert_eq!(browser.bottom(), 784.0, "lado a lado, os dois vão até embaixo");
+        assert_eq!(
+            browser.right(),
+            transfer.left() - 16.0,
+            "16 px entre os dois"
+        );
+        assert_eq!(
+            browser.bottom(),
+            784.0,
+            "lado a lado, os dois vão até embaixo"
+        );
         assert_eq!(transfer.bottom(), 784.0);
     }
 
@@ -4917,18 +5721,34 @@ mod tests {
 
     #[test]
     fn folder_download_paths_stay_inside_the_download_dir() {
-        assert_eq!(local_rel("Anime/01.mkv"), std::path::PathBuf::from("Anime").join("01.mkv"));
-        assert_eq!(local_rel("Anime eps/01 a.mkv"), std::path::PathBuf::from("Anime eps").join("01 a.mkv"));
+        assert_eq!(
+            local_rel("Anime/01.mkv"),
+            std::path::PathBuf::from("Anime").join("01.mkv")
+        );
+        assert_eq!(
+            local_rel("Anime eps/01 a.mkv"),
+            std::path::PathBuf::from("Anime eps").join("01 a.mkv")
+        );
         // `..`, caminhos absolutos e separadores alternativos não escapam da pasta.
-        for evil in ["../../etc/passwd", "..\\..\\x.mkv", "C:/Windows/x.mkv", "a/../../b.mkv", "//servidor/share"] {
+        for evil in [
+            "../../etc/passwd",
+            "..\\..\\x.mkv",
+            "C:/Windows/x.mkv",
+            "a/../../b.mkv",
+            "//servidor/share",
+        ] {
             let rel = local_rel(evil);
             assert!(
-                rel.components().all(|c| matches!(c, std::path::Component::Normal(_))),
+                rel.components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))),
                 "{evil} virou {rel:?}"
             );
             assert!(!rel.is_absolute(), "{evil} virou {rel:?}");
         }
-        assert_eq!(local_rel("Anime/*:?.mkv"), std::path::PathBuf::from("Anime").join("___.mkv"));
+        assert_eq!(
+            local_rel("Anime/*:?.mkv"),
+            std::path::PathBuf::from("Anime").join("___.mkv")
+        );
     }
 
     #[test]
@@ -4938,17 +5758,35 @@ mod tests {
         let season = "Animes/Letra N/Naruto/Temporada 1";
         assert_eq!(Layout::Anime.file_dir(file), path(&["Naruto"]));
         assert_eq!(Layout::Anime.folder_dir(season), path(&["Naruto"]));
-        assert_eq!(Layout::Acervo.file_dir(file), path(&["Naruto", "Temporada 1", "[Grupo] Naruto"]));
-        assert_eq!(Layout::Acervo.folder_dir(season), path(&["Naruto", "Temporada 1"]));
+        assert_eq!(
+            Layout::Acervo.file_dir(file),
+            path(&["Naruto", "Temporada 1", "[Grupo] Naruto"])
+        );
+        assert_eq!(
+            Layout::Acervo.folder_dir(season),
+            path(&["Naruto", "Temporada 1"])
+        );
         assert_eq!(Layout::Flat.file_dir(file), path(&[]));
         assert_eq!(Layout::Flat.folder_dir(season), path(&["Temporada 1"]));
         // Fora do índice por letra vale a última pasta; na raiz não há subpasta.
-        assert_eq!(Layout::Anime.file_dir("Filmes/Akira/Akira.mkv"), path(&["Akira"]));
-        assert_eq!(Layout::Anime.folder_dir("Animes/Letra N"), path(&["Letra N"]));
+        assert_eq!(
+            Layout::Anime.file_dir("Filmes/Akira/Akira.mkv"),
+            path(&["Akira"])
+        );
+        assert_eq!(
+            Layout::Anime.folder_dir("Animes/Letra N"),
+            path(&["Letra N"])
+        );
         assert_eq!(Layout::Anime.file_dir("solto.mkv"), path(&[]));
         // Nome inválido no Windows é limpo e `..` não escapa.
-        assert_eq!(Layout::Anime.folder_dir("Animes/Letra R/Re:Zero"), path(&["Re_Zero"]));
-        assert_eq!(Layout::Acervo.folder_dir("Animes/Letra R/../../x"), path(&["x"]));
+        assert_eq!(
+            Layout::Anime.folder_dir("Animes/Letra R/Re:Zero"),
+            path(&["Re_Zero"])
+        );
+        assert_eq!(
+            Layout::Acervo.folder_dir("Animes/Letra R/../../x"),
+            path(&["x"])
+        );
     }
 
     #[test]
@@ -4961,10 +5799,12 @@ mod tests {
         std::fs::write(anime.join("01.mkv"), b"abc").unwrap();
 
         let root = "Animes/Letra N/Naruto";
-        let plan = || vec![
-            (format!("{root}/T1/01.mkv"), "T1/01.mkv".to_owned(), 3),
-            (format!("{root}/T2/01.mkv"), "T2/01.mkv".to_owned(), 5),
-        ];
+        let plan = || {
+            vec![
+                (format!("{root}/T1/01.mkv"), "T1/01.mkv".to_owned(), 3),
+                (format!("{root}/T2/01.mkv"), "T2/01.mkv".to_owned(), 5),
+            ]
+        };
         let mut jobs = Vec::new();
         enqueue_plan_files(&mut jobs, &dir, Layout::Anime, root, plan());
         assert_eq!(jobs.len(), 1, "só o que falta");
@@ -4990,7 +5830,10 @@ mod tests {
         assert!(!is_folder_double(0.16, false));
         // O clique que abriu a pasta chega junto: não pode virar confirmação.
         assert!(!is_folder_double(0.0, true));
-        assert!(!is_folder_double(0.5, true), "fora da janela do duplo clique");
+        assert!(
+            !is_folder_double(0.5, true),
+            "fora da janela do duplo clique"
+        );
     }
 
     #[test]
@@ -4999,7 +5842,10 @@ mod tests {
         assert!(is_video("02.MP4"));
         assert!(!is_video("legenda.srt"));
         assert!(!is_video("sem-extensao"));
-        assert_eq!(anime_of("Animes/B/Naruto/01.mkv").as_deref(), Some("Animes/B/Naruto"));
+        assert_eq!(
+            anime_of("Animes/B/Naruto/01.mkv").as_deref(),
+            Some("Animes/B/Naruto")
+        );
         assert_eq!(anime_of("solto.mkv"), None);
     }
 
@@ -5103,10 +5949,31 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let mut jobs = Vec::new();
-        assert!(enqueue_download(&mut jobs, &dir, Layout::Anime, "A/OVA/01.mkv".into(), "01.mkv".into(), 100));
-        assert!(enqueue_download(&mut jobs, &dir, Layout::Anime, "B/OVA/01.mkv".into(), "01.mkv".into(), 100));
+        assert!(enqueue_download(
+            &mut jobs,
+            &dir,
+            Layout::Anime,
+            "A/OVA/01.mkv".into(),
+            "01.mkv".into(),
+            100
+        ));
+        assert!(enqueue_download(
+            &mut jobs,
+            &dir,
+            Layout::Anime,
+            "B/OVA/01.mkv".into(),
+            "01.mkv".into(),
+            100
+        ));
         // Duplicata exata ativa do mesmo remote é ignorada.
-        assert!(!enqueue_download(&mut jobs, &dir, Layout::Anime, "A/OVA/01.mkv".into(), "01.mkv".into(), 100));
+        assert!(!enqueue_download(
+            &mut jobs,
+            &dir,
+            Layout::Anime,
+            "A/OVA/01.mkv".into(),
+            "01.mkv".into(),
+            100
+        ));
         assert_eq!(jobs.len(), 2);
         let ova = dir.join("OVA");
         assert_eq!(jobs[0].dest, ova.join("01.mkv"));
@@ -5115,12 +5982,26 @@ mod tests {
         // Parcial órfão no disco também reserva o destino para não misturar bytes.
         std::fs::create_dir_all(&ova).unwrap();
         std::fs::write(ova.join("01 (2).mkv.part"), b"orphan").unwrap();
-        assert!(enqueue_download(&mut jobs, &dir, Layout::Anime, "C/OVA/01.mkv".into(), "01.mkv".into(), 100));
+        assert!(enqueue_download(
+            &mut jobs,
+            &dir,
+            Layout::Anime,
+            "C/OVA/01.mkv".into(),
+            "01.mkv".into(),
+            100
+        ));
         assert_eq!(jobs[2].dest, ova.join("01 (3).mkv"));
 
         #[cfg(target_os = "windows")]
         {
-            assert!(enqueue_download(&mut jobs, &dir, Layout::Anime, "D/OVA/01.MKV".into(), "01.MKV".into(), 100));
+            assert!(enqueue_download(
+                &mut jobs,
+                &dir,
+                Layout::Anime,
+                "D/OVA/01.MKV".into(),
+                "01.MKV".into(),
+                100
+            ));
             assert_eq!(jobs[3].dest, ova.join("01 (4).MKV"));
         }
 
@@ -5135,11 +6016,23 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
 
         let mut jobs = Vec::new();
-        enqueue_plan_files(&mut jobs, &dir, Layout::Flat, "Animes/OVA", vec![("Animes/OVA/01.mkv".into(), "01.mkv".into(), 100)]);
-        enqueue_plan_files(&mut jobs, &dir, Layout::Flat, "Animes/OVA", vec![
-            ("Animes/OVA/01.mkv".into(), "01.mkv".into(), 100),
-            ("Desenhos/OVA/01.mkv".into(), "01.mkv".into(), 100),
-        ]);
+        enqueue_plan_files(
+            &mut jobs,
+            &dir,
+            Layout::Flat,
+            "Animes/OVA",
+            vec![("Animes/OVA/01.mkv".into(), "01.mkv".into(), 100)],
+        );
+        enqueue_plan_files(
+            &mut jobs,
+            &dir,
+            Layout::Flat,
+            "Animes/OVA",
+            vec![
+                ("Animes/OVA/01.mkv".into(), "01.mkv".into(), 100),
+                ("Desenhos/OVA/01.mkv".into(), "01.mkv".into(), 100),
+            ],
+        );
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].dest, base.join("01.mkv"));
         assert_eq!(jobs[1].dest, base.join("01 (1).mkv"));
@@ -5148,8 +6041,20 @@ mod tests {
             &dir,
             Layout::Anime,
             vec![
-                QueueItem { name: "01.mkv".into(), remote: "A/OVA/01.mkv".into(), dest: "/outro/01.mkv".into(), done: 0, total: 10 },
-                QueueItem { name: "01.mkv".into(), remote: "B/OVA/01.mkv".into(), dest: "/outro/01.mkv".into(), done: 0, total: 10 },
+                QueueItem {
+                    name: "01.mkv".into(),
+                    remote: "A/OVA/01.mkv".into(),
+                    dest: "/outro/01.mkv".into(),
+                    done: 0,
+                    total: 10,
+                },
+                QueueItem {
+                    name: "01.mkv".into(),
+                    remote: "B/OVA/01.mkv".into(),
+                    dest: "/outro/01.mkv".into(),
+                    done: 0,
+                    total: 10,
+                },
             ],
         );
         assert_eq!(loaded.len(), 2);
@@ -5193,26 +6098,56 @@ mod tests {
     fn reader_keys_and_click_halves_follow_the_reading_mode() {
         use egui::Key;
         // LTR: seta direita avança, esquerda volta.
-        assert_eq!(reader_nav_for_key(ReaderMode::Ltr, Key::ArrowRight), Some(ReaderNav::Next));
-        assert_eq!(reader_nav_for_key(ReaderMode::Ltr, Key::ArrowLeft), Some(ReaderNav::Prev));
+        assert_eq!(
+            reader_nav_for_key(ReaderMode::Ltr, Key::ArrowRight),
+            Some(ReaderNav::Next)
+        );
+        assert_eq!(
+            reader_nav_for_key(ReaderMode::Ltr, Key::ArrowLeft),
+            Some(ReaderNav::Prev)
+        );
         // RTL: espelhado.
-        assert_eq!(reader_nav_for_key(ReaderMode::Rtl, Key::ArrowRight), Some(ReaderNav::Prev));
-        assert_eq!(reader_nav_for_key(ReaderMode::Rtl, Key::ArrowLeft), Some(ReaderNav::Next));
+        assert_eq!(
+            reader_nav_for_key(ReaderMode::Rtl, Key::ArrowRight),
+            Some(ReaderNav::Prev)
+        );
+        assert_eq!(
+            reader_nav_for_key(ReaderMode::Rtl, Key::ArrowLeft),
+            Some(ReaderNav::Next)
+        );
         for mode in [ReaderMode::Ltr, ReaderMode::Rtl] {
             // O que não é seta não muda com o modo.
             assert_eq!(reader_nav_for_key(mode, Key::Space), Some(ReaderNav::Next));
-            assert_eq!(reader_nav_for_key(mode, Key::PageDown), Some(ReaderNav::Next));
+            assert_eq!(
+                reader_nav_for_key(mode, Key::PageDown),
+                Some(ReaderNav::Next)
+            );
             assert_eq!(reader_nav_for_key(mode, Key::PageUp), Some(ReaderNav::Prev));
             assert_eq!(reader_nav_for_key(mode, Key::Home), Some(ReaderNav::First));
             assert_eq!(reader_nav_for_key(mode, Key::End), Some(ReaderNav::Last));
             assert_eq!(reader_nav_for_key(mode, Key::F), None);
         }
         // Contínuo: leitura vertical, nada de espelhar; as quatro setas navegam.
-        assert_eq!(reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowDown), Some(ReaderNav::Next));
-        assert_eq!(reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowUp), Some(ReaderNav::Prev));
-        assert_eq!(reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowRight), Some(ReaderNav::Next));
-        assert_eq!(reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowLeft), Some(ReaderNav::Prev));
-        assert_eq!(reader_nav_for_key(ReaderMode::Webtoon, Key::Space), Some(ReaderNav::Next));
+        assert_eq!(
+            reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowDown),
+            Some(ReaderNav::Next)
+        );
+        assert_eq!(
+            reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowUp),
+            Some(ReaderNav::Prev)
+        );
+        assert_eq!(
+            reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowRight),
+            Some(ReaderNav::Next)
+        );
+        assert_eq!(
+            reader_nav_for_key(ReaderMode::Webtoon, Key::ArrowLeft),
+            Some(ReaderNav::Prev)
+        );
+        assert_eq!(
+            reader_nav_for_key(ReaderMode::Webtoon, Key::Space),
+            Some(ReaderNav::Next)
+        );
         // Clique: em RTL a metade esquerda avança.
         assert_eq!(reader_half_nav(ReaderMode::Ltr, true), ReaderNav::Prev);
         assert_eq!(reader_half_nav(ReaderMode::Ltr, false), ReaderNav::Next);
@@ -5236,7 +6171,10 @@ mod tests {
         let body = egui::vec2(1000.0, 800.0);
         // Imagem maior que a janela: o arrasto para na borda.
         let image = egui::vec2(1600.0, 1200.0);
-        assert_eq!(clamp_pan(egui::vec2(5000.0, -5000.0), image, body), egui::vec2(300.0, -200.0));
+        assert_eq!(
+            clamp_pan(egui::vec2(5000.0, -5000.0), image, body),
+            egui::vec2(300.0, -200.0)
+        );
         // Imagem menor ou igual: não desloca nada.
         assert_eq!(
             clamp_pan(egui::vec2(50.0, 50.0), egui::vec2(600.0, 400.0), body),
@@ -5250,12 +6188,25 @@ mod tests {
         assert_eq!(ReaderMode::Rtl.next().as_str(), "webtoon");
         assert_eq!(ReaderMode::Webtoon.next().as_str(), "ltr");
         assert_eq!(ReaderMode::Webtoon.label(), "WEB");
-        let prefs = settings::Settings { reader_mode: "rtl".into(), ..settings::Settings::default() };
+        let prefs = settings::Settings {
+            reader_mode: "rtl".into(),
+            ..settings::Settings::default()
+        };
         assert_eq!(ReaderMode::of(&prefs), ReaderMode::Rtl);
-        let prefs = settings::Settings { reader_mode: "webtoon".into(), ..settings::Settings::default() };
+        let prefs = settings::Settings {
+            reader_mode: "webtoon".into(),
+            ..settings::Settings::default()
+        };
         assert_eq!(ReaderMode::of(&prefs), ReaderMode::Webtoon);
-        let prefs = settings::Settings { reader_mode: "vertical".into(), ..settings::Settings::default() };
-        assert_eq!(ReaderMode::of(&prefs), ReaderMode::Ltr, "valor inválido cai em LTR");
+        let prefs = settings::Settings {
+            reader_mode: "vertical".into(),
+            ..settings::Settings::default()
+        };
+        assert_eq!(
+            ReaderMode::of(&prefs),
+            ReaderMode::Ltr,
+            "valor inválido cai em LTR"
+        );
     }
 
     #[test]
@@ -5280,7 +6231,11 @@ mod tests {
         assert_eq!(webtoon_page_at(&tops, 199.0), 0);
         assert_eq!(webtoon_page_at(&tops, 200.0), 1);
         assert_eq!(webtoon_page_at(&tops, 350.0), 2);
-        assert_eq!(webtoon_page_at(&tops, 99_999.0), 3, "rolagem presa no fim fica na última");
+        assert_eq!(
+            webtoon_page_at(&tops, 99_999.0),
+            3,
+            "rolagem presa no fim fica na última"
+        );
         assert_eq!(webtoon_page_at(&[], 10.0), 0);
     }
 
@@ -5294,23 +6249,38 @@ mod tests {
         // Página central: no contínuo não há "página atual" única, todas moram no cache.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Page { id: 3, index: 1, image: img.clone() },
+            ReaderMsg::Page {
+                id: 3,
+                index: 1,
+                image: img.clone()
+            },
             |n, i| tex(&ctx, n, i),
         ));
-        assert!(reader.texture.is_none(), "o contínuo não usa a textura única");
+        assert!(
+            reader.texture.is_none(),
+            "o contínuo não usa a textura única"
+        );
         assert!(reader.cache.contains_key(&1));
         // Proporção guardada para empilhar o layout: 8 de altura por 4 de largura.
         assert_eq!(reader.ratios.get(&1), Some(&2.0));
         // Duas páginas adiante ainda entram (a coluna mostra mais de uma); quatro, não.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Page { id: 3, index: 3, image: img.clone() },
+            ReaderMsg::Page {
+                id: 3,
+                index: 3,
+                image: img.clone()
+            },
             |n, i| tex(&ctx, n, i),
         ));
         assert!(reader.cache.contains_key(&3));
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Page { id: 3, index: 5, image: img },
+            ReaderMsg::Page {
+                id: 3,
+                index: 5,
+                image: img
+            },
             |n, i| tex(&ctx, n, i),
         ));
         assert!(!reader.cache.contains_key(&5));
@@ -5318,7 +6288,10 @@ mod tests {
 
     /// Servidor mínimo que honra `Range`, para exercitar o leitor remoto sem acervo. Devolve a base
     /// e quantos bytes entregou, que é o que prova que o arquivo inteiro não desceu.
-    fn serve_ranges(body: Vec<u8>, throttle: usize) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>) {
+    fn serve_ranges(
+        body: Vec<u8>,
+        throttle: usize,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -5344,13 +6317,20 @@ mod tests {
                     continue;
                 }
                 let text = String::from_utf8_lossy(&req).to_lowercase();
-                let range = text.lines().find_map(|l| l.strip_prefix("range:")).map(|v| v.trim().to_owned());
+                let range = text
+                    .lines()
+                    .find_map(|l| l.strip_prefix("range:"))
+                    .map(|v| v.trim().to_owned());
                 let total = body.len() as u64;
                 let (start, end) = match range.as_deref().and_then(|r| r.strip_prefix("bytes=")) {
                     Some(spec) => {
                         let (a, b) = spec.split_once('-').unwrap_or((spec, ""));
                         let start: u64 = a.parse().unwrap_or(0);
-                        let end = if b.is_empty() { total - 1 } else { b.parse().unwrap_or(total - 1) };
+                        let end = if b.is_empty() {
+                            total - 1
+                        } else {
+                            b.parse().unwrap_or(total - 1)
+                        };
                         (start.min(total - 1), end.min(total - 1))
                     }
                     None => (0, total - 1),
@@ -5374,30 +6354,59 @@ mod tests {
         use std::time::{Duration, UNIX_EPOCH};
         let at = |secs| UNIX_EPOCH + Duration::from_secs(secs);
         let entries = vec![
-            CacheEntry { path: PathBuf::from("/leitor/a.zip"), size: 40, used: at(1) },
-            CacheEntry { path: PathBuf::from("/leitor/b.zip"), size: 40, used: at(3) },
-            CacheEntry { path: PathBuf::from("/leitor/c.zip"), size: 40, used: at(2) },
+            CacheEntry {
+                path: PathBuf::from("/leitor/a.zip"),
+                size: 40,
+                used: at(1),
+            },
+            CacheEntry {
+                path: PathBuf::from("/leitor/b.zip"),
+                size: 40,
+                used: at(3),
+            },
+            CacheEntry {
+                path: PathBuf::from("/leitor/c.zip"),
+                size: 40,
+                used: at(2),
+            },
         ];
         let old = Path::new("/capitulo-aberto.zip");
 
         // 120 no total com teto 50: saem os dois mais antigos (a e c), sobra o mais novo.
         assert_eq!(
             cache_victims(&entries, 50, &[old.to_path_buf()]),
-            vec![PathBuf::from("/leitor/a.zip"), PathBuf::from("/leitor/c.zip")]
+            vec![
+                PathBuf::from("/leitor/a.zip"),
+                PathBuf::from("/leitor/c.zip")
+            ]
         );
         // O capítulo aberto nunca sai, mesmo sendo o mais antigo.
         assert_eq!(
             cache_victims(&entries, 50, &[PathBuf::from("/leitor/a.zip")]),
-            vec![PathBuf::from("/leitor/c.zip"), PathBuf::from("/leitor/b.zip")]
+            vec![
+                PathBuf::from("/leitor/c.zip"),
+                PathBuf::from("/leitor/b.zip")
+            ]
         );
         // Dentro do teto nada sai.
         assert!(cache_victims(&entries, 500, &[old.to_path_buf()]).is_empty());
         // `.part` é download em andamento: fica, mesmo sendo o mais antigo e o maior.
         let downloading = vec![
-            CacheEntry { path: PathBuf::from("/leitor/x.zip.part"), size: 999, used: at(0) },
-            CacheEntry { path: PathBuf::from("/leitor/y.zip"), size: 40, used: at(5) },
+            CacheEntry {
+                path: PathBuf::from("/leitor/x.zip.part"),
+                size: 999,
+                used: at(0),
+            },
+            CacheEntry {
+                path: PathBuf::from("/leitor/y.zip"),
+                size: 40,
+                used: at(5),
+            },
         ];
-        assert_eq!(cache_victims(&downloading, 10, &[old.to_path_buf()]), vec![PathBuf::from("/leitor/y.zip")]);
+        assert_eq!(
+            cache_victims(&downloading, 10, &[old.to_path_buf()]),
+            vec![PathBuf::from("/leitor/y.zip")]
+        );
     }
 
     #[test]
@@ -5407,16 +6416,27 @@ mod tests {
         // Vizinha quebrada: não derruba o leitor e não volta para a fila.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Failed { id: 9, index: Some(1), error: "página 1: bytes inválidos".into() },
+            ReaderMsg::Failed {
+                id: 9,
+                index: Some(1),
+                error: "página 1: bytes inválidos".into()
+            },
             |_, _| None,
         ));
         assert!(reader.failed.contains(&1));
-        assert!(matches!(reader.status, ReaderStatus::Loading), "vizinha não muda a tela");
+        assert!(
+            matches!(reader.status, ReaderStatus::Loading),
+            "vizinha não muda a tela"
+        );
 
         // A página que está na tela é outra história: aí o leitor mostra o erro.
         assert!(apply_reader_msg(
             &mut reader,
-            ReaderMsg::Failed { id: 9, index: Some(2), error: "página 2: bytes inválidos".into() },
+            ReaderMsg::Failed {
+                id: 9,
+                index: Some(2),
+                error: "página 2: bytes inválidos".into()
+            },
             |_, _| None,
         ));
         assert!(matches!(reader.status, ReaderStatus::Failed(_)));
@@ -5470,16 +6490,30 @@ mod tests {
 
     #[test]
     fn lista_de_manga_filtra_por_letra_e_por_busca() {
-        let e = |name: &str| catalog::Entry { name: name.to_owned(), title: name.to_owned(), ..catalog::Entry::default() };
-        let entries = vec![e("Berserk (1989)"), e("Blue Lock (2018)"), e("Abara (2005)")];
+        let e = |name: &str| catalog::Entry {
+            name: name.to_owned(),
+            title: name.to_owned(),
+            ..catalog::Entry::default()
+        };
+        let entries = vec![
+            e("Berserk (1989)"),
+            e("Blue Lock (2018)"),
+            e("Abara (2005)"),
+        ];
 
         // Sem letra e sem busca: tudo.
         assert_eq!(filter_mangas(&entries, "", None).len(), 3);
         // Letra recorta pela inicial do nome da pasta.
-        let b: Vec<String> = filter_mangas(&entries, "", Some('B')).into_iter().map(|e| e.name).collect();
+        let b: Vec<String> = filter_mangas(&entries, "", Some('B'))
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
         assert_eq!(b, vec!["Berserk (1989)", "Blue Lock (2018)"]);
         // Busca do topo e letra se combinam.
-        let hits: Vec<String> = filter_mangas(&entries, "blue", Some('B')).into_iter().map(|e| e.name).collect();
+        let hits: Vec<String> = filter_mangas(&entries, "blue", Some('B'))
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
         assert_eq!(hits, vec!["Blue Lock (2018)"]);
         // Busca que só casa fora da letra escolhida não volta.
         assert!(filter_mangas(&entries, "abara", Some('B')).is_empty());
@@ -5494,7 +6528,10 @@ mod tests {
         assert!(!is_volume("cover.jpg"));
         // Volume mesmo: os três formatos que o leitor abre como capítulo único.
         assert!(is_volume("Sabaku no Harem Vol 01.rar"));
-        assert!(is_volume("Abara v01 (2009).CBZ"), "extensão em maiúsculas conta");
+        assert!(
+            is_volume("Abara v01 (2009).CBZ"),
+            "extensão em maiúsculas conta"
+        );
         assert!(is_volume("Cardcaptor Sakura Vol 01.cbr"));
     }
 
@@ -5506,14 +6543,38 @@ mod tests {
 
     #[test]
     fn next_chapter_follows_natural_order_and_skips_what_does_not_open() {
-        let names = ["Vol 10.cbz", "Vol 2.cbz", "cover.jpg", "Vol 1.cbz", "leia.txt"];
+        let names = [
+            "Vol 10.cbz",
+            "Vol 2.cbz",
+            "cover.jpg",
+            "Vol 1.cbz",
+            "leia.txt",
+        ];
         let list = || names.iter().copied();
-        assert_eq!(next_chapter(list(), "Vol 1.cbz"), Some("Vol 2.cbz".to_owned()));
-        assert_eq!(next_chapter(list(), "Vol 2.cbz"), Some("Vol 10.cbz".to_owned()), "ordem natural");
-        assert_eq!(next_chapter(list(), "Vol 10.cbz"), None, "o último não tem próximo");
-        assert_eq!(next_chapter(list(), "leia.txt"), None, "o que não abre no leitor não conta");
+        assert_eq!(
+            next_chapter(list(), "Vol 1.cbz"),
+            Some("Vol 2.cbz".to_owned())
+        );
+        assert_eq!(
+            next_chapter(list(), "Vol 2.cbz"),
+            Some("Vol 10.cbz".to_owned()),
+            "ordem natural"
+        );
+        assert_eq!(
+            next_chapter(list(), "Vol 10.cbz"),
+            None,
+            "o último não tem próximo"
+        );
+        assert_eq!(
+            next_chapter(list(), "leia.txt"),
+            None,
+            "o que não abre no leitor não conta"
+        );
         // `cover.jpg` é capítulo de uma página, então serve de ponto de partida.
-        assert_eq!(next_chapter(list(), "cover.jpg"), Some("Vol 1.cbz".to_owned()));
+        assert_eq!(
+            next_chapter(list(), "cover.jpg"),
+            Some("Vol 1.cbz".to_owned())
+        );
         assert_eq!(next_chapter(list(), "nao-existe.cbz"), None);
 
         // Contêiner esgotado continua no arquivo seguinte da pasta (caso do Blue Lock no acervo).
@@ -5546,20 +6607,33 @@ mod tests {
             ),
             (
                 "Mangás/Séries Mangás/Letra A/Abara (2005)/Versão Chrono",
-                (Vec::new(), vec!["[Chrono] Abara - Volume 02.rar".to_owned(), "[Chrono] Abara - Volume 01.rar".to_owned()]),
+                (
+                    Vec::new(),
+                    vec![
+                        "[Chrono] Abara - Volume 02.rar".to_owned(),
+                        "[Chrono] Abara - Volume 01.rar".to_owned(),
+                    ],
+                ),
             ),
             (
                 "Mangás/Séries Mangás/Letra A/Abara (2005)/Versão Panini",
                 (
                     Vec::new(),
-                    vec!["capa.jpg".to_owned(), "Abara v02 (2009).cbz".to_owned(), "Abara v01 (2009).cbz".to_owned()],
+                    vec![
+                        "capa.jpg".to_owned(),
+                        "Abara v02 (2009).cbz".to_owned(),
+                        "Abara v01 (2009).cbz".to_owned(),
+                    ],
                 ),
             ),
         ]
         .into_iter()
         .collect();
         let list = |path: &str| -> Result<(Vec<String>, Vec<String>), String> {
-            pastas.get(path).cloned().ok_or_else(|| format!("sem pasta {path}"))
+            pastas
+                .get(path)
+                .cloned()
+                .ok_or_else(|| format!("sem pasta {path}"))
         };
         let pasta = "Mangás/Séries Mangás/Letra A/Abara (2005)";
 
@@ -5567,14 +6641,21 @@ mod tests {
         assert_eq!(
             sibling_chapter(pasta, "Versão Chrono", &list).unwrap(),
             Some((
-                "Mangás/Séries Mangás/Letra A/Abara (2005)/Versão Panini/Abara v01 (2009).cbz".to_owned(),
+                "Mangás/Séries Mangás/Letra A/Abara (2005)/Versão Panini/Abara v01 (2009).cbz"
+                    .to_owned(),
                 "Abara v01 (2009).cbz".to_owned()
             ))
         );
         // Última versão: acaba ali, sem inventar capítulo.
-        assert_eq!(sibling_chapter(pasta, "Versão Panini", &list).unwrap(), None);
+        assert_eq!(
+            sibling_chapter(pasta, "Versão Panini", &list).unwrap(),
+            None
+        );
         // Pasta que não está na listagem (sumiu do acervo) não vira salto para o começo da lista.
-        assert_eq!(sibling_chapter(pasta, "Versão Fantasma", &list).unwrap(), None);
+        assert_eq!(
+            sibling_chapter(pasta, "Versão Fantasma", &list).unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -5626,7 +6707,8 @@ mod tests {
         // inteiro em vez de listar o contêiner, que é justamente o que o retry evita.
         let (base, _served) = serve_ranges(body, 1);
         let client = anitsu::Client::new(&base, "a=1").unwrap();
-        let mut source = RemoteZip::open(&client, "Mangás/x/Caps.zip".to_owned(), None, None).unwrap();
+        let mut source =
+            RemoteZip::open(&client, "Mangás/x/Caps.zip".to_owned(), None, None).unwrap();
         assert_eq!(
             chapter::contents_from(&mut source).unwrap(),
             chapter::Contents::Chapters(vec!["Cap. 1.zip".to_owned()])
@@ -5651,21 +6733,33 @@ mod tests {
                 *byte = (seed >> 16) as u8;
             }
             inner.write_all(&noise).unwrap();
-            zip.write_all(&inner.finish().unwrap().into_inner()).unwrap();
+            zip.write_all(&inner.finish().unwrap().into_inner())
+                .unwrap();
         }
         let body = zip.finish().unwrap().into_inner();
         let total = body.len();
-        assert!(total > 4_000_000, "contêiner pequeno demais para o teste valer: {total}");
+        assert!(
+            total > 4_000_000,
+            "contêiner pequeno demais para o teste valer: {total}"
+        );
 
         let (base, served) = serve_ranges(body, 0);
         let client = anitsu::Client::new(&base, "a=1").unwrap();
-        let mut source =
-            RemoteZip::open(&client, "Mangás/Serie/Caps. 1-1000.zip".to_owned(), None, None).unwrap();
+        let mut source = RemoteZip::open(
+            &client,
+            "Mangás/Serie/Caps. 1-1000.zip".to_owned(),
+            None,
+            None,
+        )
+        .unwrap();
         match chapter::contents_from(&mut source).unwrap() {
             chapter::Contents::Chapters(chapters) => {
                 assert_eq!(chapters.len(), 1000);
                 assert_eq!(chapters[0], "Cap. 1.zip");
-                assert_eq!(chapters[999], "Cap. 1000.zip", "ordem natural, não alfabética");
+                assert_eq!(
+                    chapters[999], "Cap. 1000.zip",
+                    "ordem natural, não alfabética"
+                );
             }
             other => panic!("esperava capítulos, veio {other:?}"),
         }
@@ -5680,7 +6774,12 @@ mod tests {
         // O ponto do exercício: listar e extrair custa uma fração do arquivo.
         let ranges = served.lock().unwrap().clone();
         let baixado: usize = ranges.iter().map(|(a, b)| (b - a + 1) as usize).sum();
-        assert!(baixado < total / 6, "baixou {baixado} de {total} bytes em {} pedidos: {:?}", ranges.len(), &ranges[..ranges.len().min(24)]);
+        assert!(
+            baixado < total / 6,
+            "baixou {baixado} de {total} bytes em {} pedidos: {:?}",
+            ranges.len(),
+            &ranges[..ranges.len().min(24)]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5694,7 +6793,12 @@ mod tests {
             let mut seed = page.wrapping_mul(2_654_435_761).wrapping_add(1);
             for pixel in img.pixels_mut() {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                *pixel = image::Rgba([(seed >> 24) as u8, (seed >> 16) as u8, (seed >> 8) as u8, 255]);
+                *pixel = image::Rgba([
+                    (seed >> 24) as u8,
+                    (seed >> 16) as u8,
+                    (seed >> 8) as u8,
+                    255,
+                ]);
             }
             let mut bytes = std::io::Cursor::new(Vec::new());
             img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
@@ -5708,7 +6812,10 @@ mod tests {
         }
         let body = zip.finish().unwrap().into_inner();
         let total = body.len();
-        assert!(total > 1_000_000, "arquivo pequeno demais para o teste valer: {total}");
+        assert!(
+            total > 1_000_000,
+            "arquivo pequeno demais para o teste valer: {total}"
+        );
 
         let (base, served) = serve_ranges(body, 0);
         let client = anitsu::Client::new(&base, "a=1").unwrap();
@@ -5717,7 +6824,9 @@ mod tests {
         let tail = std::sync::Arc::new(RemoteTail::new());
         let (pages, index, len) =
             match open_remote_contents(&client, "Mangás/x/Cap 01.cbz", 4, None, &tail).unwrap() {
-                RemoteContents::Pages { pages, index, len, .. } => (pages, index, len),
+                RemoteContents::Pages {
+                    pages, index, len, ..
+                } => (pages, index, len),
                 RemoteContents::Chapters(_) => panic!("capítulo único tem páginas, não capítulos"),
             };
         assert_eq!(pages.len(), 60);
@@ -5735,8 +6844,18 @@ mod tests {
         };
         // O bloco do fim veio na abertura e ficou guardado: a página seguinte custa um pedido só.
         let antes = served.lock().unwrap().len();
-        let bytes = read_page(&source, std::path::Path::new("nao-existe.cbz"), "6.png", None).unwrap();
-        assert_eq!(bytes, page_png(6), "a página que veio por Range é a do zip, byte a byte");
+        let bytes = read_page(
+            &source,
+            std::path::Path::new("nao-existe.cbz"),
+            "6.png",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            bytes,
+            page_png(6),
+            "a página que veio por Range é a do zip, byte a byte"
+        );
         assert_eq!(
             served.lock().unwrap().len(),
             antes + 1,
@@ -5746,7 +6865,11 @@ mod tests {
         // O ponto do exercício: abrir e virar uma página custa uma fração do arquivo.
         let ranges = served.lock().unwrap().clone();
         let baixado: usize = ranges.iter().map(|(a, b)| (b - a + 1) as usize).sum();
-        assert!(baixado < total / 2, "baixou {baixado} de {total} bytes em {} pedidos", ranges.len());
+        assert!(
+            baixado < total / 2,
+            "baixou {baixado} de {total} bytes em {} pedidos",
+            ranges.len()
+        );
     }
 
     #[test]
@@ -5778,7 +6901,13 @@ mod tests {
         };
         // O leitor fechou: a thread da página que estava na fila não pede mais nada.
         let cancel = std::sync::atomic::AtomicBool::new(true);
-        let erro = read_page(&source, std::path::Path::new("x.cbz"), "1.png", Some(&cancel)).unwrap_err();
+        let erro = read_page(
+            &source,
+            std::path::Path::new("x.cbz"),
+            "1.png",
+            Some(&cancel),
+        )
+        .unwrap_err();
         assert!(erro.contains("cancelada"), "veio: {erro}");
         assert_eq!(
             served.lock().unwrap().len(),
@@ -5795,7 +6924,8 @@ mod tests {
             .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        zip.start_file("1.png", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.start_file("1.png", zip::write::SimpleFileOptions::default())
+            .unwrap();
         zip.write_all(&png.into_inner()).unwrap();
         let body = zip.finish().unwrap().into_inner();
 
@@ -5812,7 +6942,11 @@ mod tests {
         // RAR de verdade: um pedido de cabeçalho e o caminho volta a ser o download.
         let (base2, served2) = serve_ranges(b"Rar!\x1a\x07\x01\x00nao importa".to_vec(), 0);
         let client2 = anitsu::Client::new(&base2, "a=1").unwrap();
-        assert!(!remote_is_zip(&client2, "Mangás/x/Cap 03.cbr", "Cap 03.cbr"));
+        assert!(!remote_is_zip(
+            &client2,
+            "Mangás/x/Cap 03.cbr",
+            "Cap 03.cbr"
+        ));
         assert_eq!(served2.lock().unwrap().len(), 1, "um pedido e desiste");
     }
 
@@ -5820,13 +6954,25 @@ mod tests {
     fn a_barra_do_abrindo_fica_centrada_e_respeita_piso_e_teto() {
         let body = Rect::from_min_size(pos2(0.0, 46.0), vec2(1000.0, 800.0));
         let bar = loading_bar_rect(body);
-        assert_eq!(bar.center(), body.center(), "centralizada na área do leitor");
+        assert_eq!(
+            bar.center(),
+            body.center(),
+            "centralizada na área do leitor"
+        );
         assert_eq!(bar.height(), 8.0);
 
         let estreita = Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 600.0));
-        assert_eq!(loading_bar_rect(estreita).width(), 180.0, "janela estreita encosta no piso");
+        assert_eq!(
+            loading_bar_rect(estreita).width(),
+            180.0,
+            "janela estreita encosta no piso"
+        );
         let larga = Rect::from_min_size(pos2(0.0, 0.0), vec2(2000.0, 600.0));
-        assert_eq!(loading_bar_rect(larga).width(), 380.0, "janela larga encosta no teto");
+        assert_eq!(
+            loading_bar_rect(larga).width(),
+            380.0,
+            "janela larga encosta no teto"
+        );
     }
 
     #[test]
@@ -5834,11 +6980,19 @@ mod tests {
         let mut reader = reader_for_test(1, 0);
         let aplicado = apply_reader_msg(
             &mut reader,
-            ReaderMsg::Progress { id: 1, done: 30, total: 100 },
+            ReaderMsg::Progress {
+                id: 1,
+                done: 30,
+                total: 100,
+            },
             |_, _| None,
         );
         assert!(aplicado);
-        assert_eq!(reader.loading, Some((30, 100)), "a tela desenha a barra com isto");
+        assert_eq!(
+            reader.loading,
+            Some((30, 100)),
+            "a tela desenha a barra com isto"
+        );
 
         let img = image::RgbaImage::new(2, 2);
         apply_reader_msg(
@@ -5852,14 +7006,22 @@ mod tests {
             },
             |_, _| None,
         );
-        assert_eq!(reader.loading, None, "com a página na mão, a barra sai de cena");
+        assert_eq!(
+            reader.loading, None,
+            "com a página na mão, a barra sai de cena"
+        );
     }
 
     #[test]
     fn o_progresso_do_arquivo_avisa_uma_vez_por_porcentagem() {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = egui::Context::default();
-        let mut note = LoadingNote { tx: &tx, ctx: &ctx, id: 9, last: None };
+        let mut note = LoadingNote {
+            tx: &tx,
+            ctx: &ctx,
+            id: 9,
+            last: None,
+        };
         // Três blocos de 64 KB dentro do mesmo 1%: um recado só.
         for done in [0, 20, 60] {
             note.report(done, 10_000);
@@ -5882,7 +7044,12 @@ mod tests {
         let a2 = reader_cache_file("Mangás/Mangá A/Capítulo 01.cbz", "Capítulo 01.cbz");
         assert_ne!(a, b);
         assert_eq!(a, a2);
-        assert!(a.file_name().unwrap().to_string_lossy().ends_with("Capítulo 01.cbz"));
+        assert!(
+            a.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with("Capítulo 01.cbz")
+        );
     }
 
     fn reader_for_test(id: u64, pages: usize) -> Reader {
@@ -5913,7 +7080,11 @@ mod tests {
         }
     }
 
-    fn tex(ctx: &egui::Context, name: &str, image: &image::RgbaImage) -> Option<egui::TextureHandle> {
+    fn tex(
+        ctx: &egui::Context,
+        name: &str,
+        image: &image::RgbaImage,
+    ) -> Option<egui::TextureHandle> {
         Some(texture_from(ctx, name, image))
     }
 
@@ -5924,7 +7095,13 @@ mod tests {
 
         assert!(apply_reader_msg(
             &mut reader,
-            ReaderMsg::Opened { id: 2, pages: vec!["b1.png".into(), "b2.png".into()], index: 0, image: img.clone(), source: ReaderSource::File },
+            ReaderMsg::Opened {
+                id: 2,
+                pages: vec!["b1.png".into(), "b2.png".into()],
+                index: 0,
+                image: img.clone(),
+                source: ReaderSource::File
+            },
             |_, _| None,
         ));
         assert!(matches!(reader.status, ReaderStatus::Ready));
@@ -5933,17 +7110,31 @@ mod tests {
         // Respostas atrasadas do capítulo 1 (Opened, Page e Failed) não afetam o capítulo 2.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Opened { id: 1, pages: vec!["a1.png".into()], index: 0, image: img.clone(), source: ReaderSource::File },
+            ReaderMsg::Opened {
+                id: 1,
+                pages: vec!["a1.png".into()],
+                index: 0,
+                image: img.clone(),
+                source: ReaderSource::File
+            },
             |_, _| None,
         ));
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Page { id: 1, index: 0, image: img.clone() },
+            ReaderMsg::Page {
+                id: 1,
+                index: 0,
+                image: img.clone()
+            },
             |_, _| None,
         ));
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Failed { id: 1, index: None, error: "download cancelado".into() },
+            ReaderMsg::Failed {
+                id: 1,
+                index: None,
+                error: "download cancelado".into()
+            },
             |_, _| None,
         ));
         assert!(matches!(reader.status, ReaderStatus::Ready));
@@ -5953,18 +7144,29 @@ mod tests {
         // pré-busca); quando o índice chega nela, aí sim aparece.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Page { id: 2, index: 1, image: img.clone() },
+            ReaderMsg::Page {
+                id: 2,
+                index: 1,
+                image: img.clone()
+            },
             |_, _| None,
         ));
         reader.index = 1;
         let ctx = egui::Context::default();
         assert!(apply_reader_msg(
             &mut reader,
-            ReaderMsg::Page { id: 2, index: 1, image: img },
+            ReaderMsg::Page {
+                id: 2,
+                index: 1,
+                image: img
+            },
             |n, i| tex(&ctx, n, i),
         ));
         assert!(matches!(reader.status, ReaderStatus::Ready));
-        assert!(reader.texture.is_some(), "página atual precisa aparecer na tela");
+        assert!(
+            reader.texture.is_some(),
+            "página atual precisa aparecer na tela"
+        );
     }
 
     #[test]
@@ -5976,7 +7178,11 @@ mod tests {
         // Página atual: aparece.
         assert!(apply_reader_msg(
             &mut reader,
-            ReaderMsg::Page { id: 1, index: 0, image: img.clone() },
+            ReaderMsg::Page {
+                id: 1,
+                index: 0,
+                image: img.clone()
+            },
             |n, i| tex(&ctx, n, i),
         ));
         assert!(matches!(reader.status, ReaderStatus::Ready));
@@ -5985,15 +7191,26 @@ mod tests {
         // Vizinha: entra no cache e não mexe na tela.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Page { id: 1, index: 1, image: img.clone() },
+            ReaderMsg::Page {
+                id: 1,
+                index: 1,
+                image: img.clone()
+            },
             |n, i| tex(&ctx, n, i),
         ));
-        assert!(reader.cache.contains_key(&1), "vizinha deveria ficar pronta em memória");
+        assert!(
+            reader.cache.contains_key(&1),
+            "vizinha deveria ficar pronta em memória"
+        );
 
         // Longe demais para valer memória: descartada.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Page { id: 1, index: 5, image: img.clone() },
+            ReaderMsg::Page {
+                id: 1,
+                index: 5,
+                image: img.clone()
+            },
             |n, i| tex(&ctx, n, i),
         ));
         assert!(!reader.cache.contains_key(&5));
@@ -6002,7 +7219,11 @@ mod tests {
         reader.pending.insert(2);
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Page { id: 1, index: 2, image: img.clone() },
+            ReaderMsg::Page {
+                id: 1,
+                index: 2,
+                image: img.clone()
+            },
             |n, i| tex(&ctx, n, i),
         ));
         assert!(!reader.pending.contains(&2));
@@ -6010,7 +7231,11 @@ mod tests {
         // Falha de vizinha não derruba a página atual.
         assert!(!apply_reader_msg(
             &mut reader,
-            ReaderMsg::Failed { id: 1, index: Some(3), error: "sem página".into() },
+            ReaderMsg::Failed {
+                id: 1,
+                index: Some(3),
+                error: "sem página".into()
+            },
             |n, i| tex(&ctx, n, i),
         ));
         assert!(matches!(reader.status, ReaderStatus::Ready));
@@ -6023,10 +7248,16 @@ mod tests {
         let mut reader = reader_for_test(1, 20);
         reader.index = 10;
         for index in 0..20usize {
-            reader.cache.insert(index, texture_from(&ctx, &format!("t{index}"), &img));
+            reader
+                .cache
+                .insert(index, texture_from(&ctx, &format!("t{index}"), &img));
         }
         trim_reader_cache(&mut reader);
-        assert!(reader.cache.len() <= PAGE_CACHE, "cache ficou com {}", reader.cache.len());
+        assert!(
+            reader.cache.len() <= PAGE_CACHE,
+            "cache ficou com {}",
+            reader.cache.len()
+        );
         assert!(
             reader.cache.keys().all(|i| i.abs_diff(10) <= PREFETCH),
             "sobrou página longe: {:?}",
@@ -6049,7 +7280,12 @@ mod tests {
 
     #[test]
     fn download_speed_ignores_resume_offset_and_measures_real_rate() {
-        let mut job = new_job("a.mkv".into(), "a.mkv".into(), std::path::PathBuf::from("a.mkv"), 500_000_000);
+        let mut job = new_job(
+            "a.mkv".into(),
+            "a.mkv".into(),
+            std::path::PathBuf::from("a.mkv"),
+            500_000_000,
+        );
         let t0 = std::time::Instant::now();
         // Retomada de 200 MB já em disco não deve inflar velocidade.
         job.record_progress(200_000_000, 500_000_000, t0);
@@ -6058,7 +7294,11 @@ mod tests {
         // 10 MB baixados em 1 segundo real -> ~10 MB/s (80 Mbps).
         let t1 = t0 + std::time::Duration::from_secs(1);
         job.record_progress(210_000_000, 500_000_000, t1);
-        assert!((job.speed_bps - 10_000_000.0).abs() < 1.0, "got {}", job.speed_bps);
+        assert!(
+            (job.speed_bps - 10_000_000.0).abs() < 1.0,
+            "got {}",
+            job.speed_bps
+        );
         assert_eq!(format_speed(10_485_760.0), "10.0 MB/s (83.9 Mbps)");
     }
 
@@ -6117,12 +7357,21 @@ mod tests {
             },
         );
 
-        assert!(matches!(&app.phase, Phase::Ready), "o login concluído libera a tela");
+        assert!(
+            matches!(&app.phase, Phase::Ready),
+            "o login concluído libera a tela"
+        );
         assert_eq!(app.explorer.path, "Animes");
         assert!(app.explorer.listing.is_some());
         assert_eq!(app.explorer.scroll, 0.0, "a tela volta ao topo");
-        assert!(app.explorer.selected.is_empty(), "a seleção da sessão anterior não sobrevive");
-        assert!(app.session.note.is_none(), "nota do login anterior sai de cena");
+        assert!(
+            app.explorer.selected.is_empty(),
+            "a seleção da sessão anterior não sobrevive"
+        );
+        assert!(
+            app.session.note.is_none(),
+            "nota do login anterior sai de cena"
+        );
         assert!(app.session.url.is_none());
         assert!(app.session.value.is_some());
         assert_eq!(app.session.discord_name.as_deref(), Some("Bryan_"));
@@ -6153,7 +7402,10 @@ mod tests {
 
         app.apply_failed(&ctx, "HTTP 401 Unauthorized".to_owned());
 
-        assert!(matches!(&app.phase, Phase::LoggedOut), "401 é token vencido: volta para o login");
+        assert!(
+            matches!(&app.phase, Phase::LoggedOut),
+            "401 é token vencido: volta para o login"
+        );
         assert!(app.explorer.listing.is_none());
 
         let sessao = serde_json::json!({"access_token": "a"});
@@ -6181,8 +7433,16 @@ mod tests {
 
         assert!(!app.catalog.search_loading, "a busca terminou");
         assert!(app.rx.is_none());
-        assert_eq!(app.catalog.hits, vec![entrada_do_catalogo("Naruto")], "o catálogo local cobre a consulta");
-        let guardado = app.catalog.search.as_ref().expect("a tela precisa saber que não houve resultado");
+        assert_eq!(
+            app.catalog.hits,
+            vec![entrada_do_catalogo("Naruto")],
+            "o catálogo local cobre a consulta"
+        );
+        let guardado = app
+            .catalog
+            .search
+            .as_ref()
+            .expect("a tela precisa saber que não houve resultado");
         assert!(guardado.results.is_empty());
         assert_eq!(guardado.query, "naru");
     }
@@ -6205,17 +7465,34 @@ mod tests {
         }));
 
         assert!(!app.catalog.search_loading);
-        assert!(app.catalog.hits.is_empty(), "com resposta do servidor a busca local sai de cena");
-        assert_eq!(app.catalog.search.as_ref().map(|s| s.results.len()), Some(1));
+        assert!(
+            app.catalog.hits.is_empty(),
+            "com resposta do servidor a busca local sai de cena"
+        );
+        assert_eq!(
+            app.catalog.search.as_ref().map(|s| s.results.len()),
+            Some(1)
+        );
     }
 
     #[test]
     fn mensagem_de_outra_abertura_nao_mexe_no_leitor() {
         let mut reader = reader_for_test(7, 3);
 
-        let mudou = apply_reader_msg(&mut reader, ReaderMsg::Progress { id: 8, done: 5, total: 10 }, |_, _| None);
+        let mudou = apply_reader_msg(
+            &mut reader,
+            ReaderMsg::Progress {
+                id: 8,
+                done: 5,
+                total: 10,
+            },
+            |_, _| None,
+        );
 
         assert!(!mudou);
-        assert!(reader.loading.is_none(), "abertura antiga não escreve no leitor de agora");
+        assert!(
+            reader.loading.is_none(),
+            "abertura antiga não escreve no leitor de agora"
+        );
     }
 }

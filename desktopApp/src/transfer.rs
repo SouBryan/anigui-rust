@@ -58,7 +58,11 @@ fn job_status(job: &Job, paused: bool) -> (String, egui::Color32, egui::Color32)
     if job.cancelled {
         ("Cancelado".to_owned(), MUTED(), MUTED())
     } else if let Some(e) = &job.error {
-        (format!("Erro: {}", truncate(e, 24)), DESTRUCTIVE(), DESTRUCTIVE())
+        (
+            format!("Erro: {}", truncate(e, 24)),
+            DESTRUCTIVE(),
+            DESTRUCTIVE(),
+        )
     } else if job.finished {
         ("Concluído".to_owned(), SUCCESS(), SUCCESS())
     } else if paused || !job.started {
@@ -66,21 +70,33 @@ fn job_status(job: &Job, paused: bool) -> (String, egui::Color32, egui::Color32)
     } else if job.waiting {
         ("Na fila".to_owned(), MUTED(), MUTED())
     } else {
-        (format!("{}%", job_pct(job.done, job.total)), MUTED(), PRIMARY())
+        (
+            format!("{}%", job_pct(job.done, job.total)),
+            MUTED(),
+            PRIMARY(),
+        )
     }
 }
 
 /// Linha de detalhe do cartão: tamanho baixado e, enquanto baixa, a velocidade.
 fn job_detail(job: &Job, downloading: bool) -> String {
     if job.total > 0 {
-        let base = format!("{} / {}", format_size(job.done as i64), format_size(job.total as i64));
+        let base = format!(
+            "{} / {}",
+            format_size(job.done as i64),
+            format_size(job.total as i64)
+        );
         if downloading && job.speed_bps > 0.0 {
             format!("{base} · {}", format_speed(job.speed_bps))
         } else {
             base
         }
     } else if downloading && job.speed_bps > 0.0 {
-        format!("{} · {}", format_size(job.done as i64), format_speed(job.speed_bps))
+        format!(
+            "{} · {}",
+            format_size(job.done as i64),
+            format_speed(job.speed_bps)
+        )
     } else {
         String::new()
     }
@@ -155,9 +171,19 @@ impl App {
     }
 
     /// Cabeçalho: título e os três botões que agem na fila inteira. Devolve a área da lista.
-    fn transfer_header(&self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, action: &mut TransferAction) -> Rect {
+    fn transfer_header(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        rect: Rect,
+        action: &mut TransferAction,
+    ) -> Rect {
         let header = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_H));
-        p.hline(header.left()..=header.right(), header.bottom(), Stroke::new(1.0, BORDER_HALF()));
+        p.hline(
+            header.left()..=header.right(),
+            header.bottom(),
+            Stroke::new(1.0, BORDER_HALF()),
+        );
         let cy = header.center().y;
         icons::draw(
             p,
@@ -167,13 +193,21 @@ impl App {
             2.0,
         );
         let title_size = if header.width() < 300.0 { 16.0 } else { 18.0 };
-        text(p, pos2(header.left() + 42.0, cy - 10.0), "Transferências", font(title_size, 600), FOREGROUND());
+        text(
+            p,
+            pos2(header.left() + 42.0, cy - 10.0),
+            "Transferências",
+            font(title_size, 600),
+            FOREGROUND(),
+        );
 
         // Fila: pausar/retomar todos os ativos e cancelar todos.
         let has_active = self.downloads.any_active();
         let any_paused = self.downloads.any_paused();
-        let cancel_r = Rect::from_min_size(pos2(header.right() - 44.0, cy - 16.0), vec2(32.0, 32.0));
-        let pause_r = Rect::from_min_size(pos2(cancel_r.left() - 36.0, cy - 16.0), vec2(32.0, 32.0));
+        let cancel_r =
+            Rect::from_min_size(pos2(header.right() - 44.0, cy - 16.0), vec2(32.0, 32.0));
+        let pause_r =
+            Rect::from_min_size(pos2(cancel_r.left() - 36.0, cy - 16.0), vec2(32.0, 32.0));
         let clean_r = Rect::from_min_size(pos2(pause_r.left() - 36.0, cy - 16.0), vec2(32.0, 32.0));
         let has_done = self.downloads.has_done();
         if icon_button(
@@ -199,7 +233,11 @@ impl App {
                 rect: pause_r,
                 id: ui.scope_id().with("queue-pause"),
                 enabled: has_active,
-                tooltip: if any_paused { "Retomar fila" } else { "Pausar fila" },
+                tooltip: if any_paused {
+                    "Retomar fila"
+                } else {
+                    "Pausar fila"
+                },
             },
             if any_paused { Icon::Play } else { Icon::Pause },
             FOREGROUND(),
@@ -232,20 +270,31 @@ impl App {
     fn transfer_empty(&self, p: &egui::Painter, list_rect: Rect, action: &mut TransferAction) {
         icons::draw(
             p,
-            Rect::from_center_size(pos2(list_rect.center().x, list_rect.center().y - 22.0), vec2(28.0, 28.0)),
+            Rect::from_center_size(
+                pos2(list_rect.center().x, list_rect.center().y - 22.0),
+                vec2(28.0, 28.0),
+            ),
             Icon::Download,
             MUTED(),
             2.0,
         );
-        centered(p, list_rect.center().x, list_rect.center().y + 4.0, "Nenhuma transferência");
+        centered(
+            p,
+            list_rect.center().x,
+            list_rect.center().y + 4.0,
+            "Nenhuma transferência",
+        );
         let hint = match &self.downloads.plan {
             Some(name) => format!(
                 "Mapeando «{name}»… {} itens",
-                self.downloads.plan_seen.load(std::sync::atomic::Ordering::Relaxed)
+                self.downloads
+                    .plan_seen
+                    .load(std::sync::atomic::Ordering::Relaxed)
             ),
             None => "Um clique para reproduzir. Dois para baixar.".to_owned(),
         };
-        let mut job = egui::text::LayoutJob::simple(hint, font(12.0, 400), MUTED(), list_rect.width());
+        let mut job =
+            egui::text::LayoutJob::simple(hint, font(12.0, 400), MUTED(), list_rect.width());
         job.halign = egui::Align::Center;
         job.wrap.max_rows = 2;
         let hint = p.layout_job(job);
@@ -255,12 +304,22 @@ impl App {
     }
 
     /// A fila: rolagem, os cartões visíveis e o que eles pediram no fim do quadro.
-    fn transfer_list(&self, ui: &mut egui::Ui, p: &egui::Painter, list_rect: Rect, jobs: &[Job], action: &mut TransferAction) {
+    fn transfer_list(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        list_rect: Rect,
+        jobs: &[Job],
+        action: &mut TransferAction,
+    ) {
         let mut scroll = self.downloads.scroll;
         if ui.rect_contains_pointer(list_rect) {
             scroll -= ui.input(|i| i.smooth_scroll_delta.y);
         }
-        let scroll = scroll.clamp(0.0, max_scroll(list_total_h(jobs.len()), list_rect.height()));
+        let scroll = scroll.clamp(
+            0.0,
+            max_scroll(list_total_h(jobs.len()), list_rect.height()),
+        );
         action.scroll = Some(scroll);
 
         let clipped = p.with_clip_rect(p.clip_rect().intersect(list_rect));
@@ -275,23 +334,50 @@ impl App {
     }
 
     /// Um cartão da fila: nome, estado, detalhe, os dois botões e a barra de progresso.
-    fn transfer_card(&self, ui: &mut egui::Ui, tp: &egui::Painter, card: Rect, job: &Job, action: &mut TransferAction) {
+    fn transfer_card(
+        &self,
+        ui: &mut egui::Ui,
+        tp: &egui::Painter,
+        card: Rect,
+        job: &Job,
+        action: &mut TransferAction,
+    ) {
         tp.rect_filled(card, CornerRadius::same(RADIUS_TABLE), SECONDARY_HALF());
-        tp.rect_stroke(card, CornerRadius::same(RADIUS_TABLE), Stroke::new(1.0, BORDER_HALF()), StrokeKind::Inside);
+        tp.rect_stroke(
+            card,
+            CornerRadius::same(RADIUS_TABLE),
+            Stroke::new(1.0, BORDER_HALF()),
+            StrokeKind::Inside,
+        );
 
         let paused = job.pause.load(std::sync::atomic::Ordering::Relaxed);
         let (status_label, status_color, bar_color) = job_status(job, paused);
         let status_label = truncate_w(tp, &status_label, font(12.0, 500), card.width() - 154.0);
         let sw = text_width_p(tp, &status_label, font(12.0, 500));
-        text(tp, pos2(card.right() - 84.0 - sw, card.top() + 11.0), &status_label, font(12.0, 500), status_color);
+        text(
+            tp,
+            pos2(card.right() - 84.0 - sw, card.top() + 11.0),
+            &status_label,
+            font(12.0, 500),
+            status_color,
+        );
 
         // Nome ocupa só o que sobra à esquerda do status e dos dois botões.
         let name_w = (card.width() - CARD_BUTTONS_W - sw).max(40.0);
         let name = truncate_w(tp, &job.name, font(13.0, 500), name_w);
-        text(tp, pos2(card.left() + 12.0, card.top() + 10.0), &name, font(13.0, 500), FOREGROUND());
+        text(
+            tp,
+            pos2(card.left() + 12.0, card.top() + 10.0),
+            &name,
+            font(13.0, 500),
+            FOREGROUND(),
+        );
 
         let active = job.is_active();
-        let play_btn = Rect::from_min_size(pos2(card.right() - 76.0, card.top() + 6.0), vec2(32.0, 32.0));
+        let play_btn = Rect::from_min_size(
+            pos2(card.right() - 76.0, card.top() + 6.0),
+            vec2(32.0, 32.0),
+        );
         if icon_button(
             ui,
             tp,
@@ -299,9 +385,17 @@ impl App {
                 rect: play_btn,
                 id: ui.scope_id().with(("job-pause", job.id)),
                 enabled: active,
-                tooltip: if paused || !job.started { "Retomar" } else { "Pausar" },
+                tooltip: if paused || !job.started {
+                    "Retomar"
+                } else {
+                    "Pausar"
+                },
             },
-            if paused || !job.started { Icon::Play } else { Icon::Pause },
+            if paused || !job.started {
+                Icon::Play
+            } else {
+                Icon::Pause
+            },
             FOREGROUND(),
         )
         .clicked()
@@ -313,7 +407,10 @@ impl App {
             }
         }
 
-        let dis_btn = Rect::from_min_size(pos2(card.right() - 40.0, card.top() + 6.0), vec2(32.0, 32.0));
+        let dis_btn = Rect::from_min_size(
+            pos2(card.right() - 40.0, card.top() + 6.0),
+            vec2(32.0, 32.0),
+        );
         if icon_button(
             ui,
             tp,
@@ -335,19 +432,37 @@ impl App {
             }
         }
 
-        let downloading = !paused && job.started && !job.waiting && !job.finished && !job.cancelled && job.error.is_none();
+        let downloading = !paused
+            && job.started
+            && !job.waiting
+            && !job.finished
+            && !job.cancelled
+            && job.error.is_none();
         let detail_line = job_detail(job, downloading);
         if !detail_line.is_empty() {
             let detail_w = (card.width() - 24.0).max(40.0);
             let detail = truncate_w(tp, &detail_line, font(11.0, 400), detail_w);
-            text(tp, pos2(card.left() + 12.0, card.top() + 31.0), &detail, font(11.0, 400), MUTED());
+            text(
+                tp,
+                pos2(card.left() + 12.0, card.top() + 31.0),
+                &detail,
+                font(11.0, 400),
+                MUTED(),
+            );
         }
 
-        let bar = Rect::from_min_size(pos2(card.left() + 12.0, card.bottom() - 16.0), vec2(card.width() - 24.0, 4.0));
+        let bar = Rect::from_min_size(
+            pos2(card.left() + 12.0, card.bottom() - 16.0),
+            vec2(card.width() - 24.0, 4.0),
+        );
         tp.rect_filled(bar, CornerRadius::same(2), BORDER());
         let frac = bar_frac(job.done, job.total);
         if frac > 0.0 {
-            tp.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, 4.0)), CornerRadius::same(2), bar_color);
+            tp.rect_filled(
+                Rect::from_min_size(bar.min, vec2(bar.width() * frac, 4.0)),
+                CornerRadius::same(2),
+                bar_color,
+            );
         }
     }
 }
@@ -384,7 +499,11 @@ mod tests {
     fn a_porcentagem_nao_divide_por_zero_e_para_no_total() {
         assert_eq!(job_pct(0, 0), 0);
         assert_eq!(job_pct(50, 200), 25);
-        assert_eq!(job_pct(300, 200), 100, "done maior que total não passa de 100%");
+        assert_eq!(
+            job_pct(300, 200),
+            100,
+            "done maior que total não passa de 100%"
+        );
         assert_eq!(job_pct(2, 3), 67);
     }
 
@@ -407,7 +526,11 @@ mod tests {
         assert_eq!(label, "10%");
         assert_eq!((cor, cor_barra), (MUTED(), PRIMARY()));
 
-        assert_eq!(job_status(&j, true).0, "Pausado", "pausado ganha do progresso");
+        assert_eq!(
+            job_status(&j, true).0,
+            "Pausado",
+            "pausado ganha do progresso"
+        );
 
         j.waiting = true;
         assert_eq!(job_status(&j, false).0, "Na fila", "esperando vaga");
@@ -423,7 +546,11 @@ mod tests {
         assert_eq!(cor, DESTRUCTIVE());
 
         j.cancelled = true;
-        assert_eq!(job_status(&j, false).0, "Cancelado", "cancelado ganha de tudo");
+        assert_eq!(
+            job_status(&j, false).0,
+            "Cancelado",
+            "cancelado ganha de tudo"
+        );
     }
 
     #[test]
@@ -431,12 +558,22 @@ mod tests {
         let mut j = job(1, 734003200, 1468006400);
         j.speed_bps = 5.0 * 1024.0 * 1024.0;
 
-        assert_eq!(job_detail(&j, true), format!("700 MB / 1.4 GB · {}", format_speed(j.speed_bps)));
-        assert_eq!(job_detail(&j, false), "700 MB / 1.4 GB", "parado não mostra velocidade");
+        assert_eq!(
+            job_detail(&j, true),
+            format!("700 MB / 1.4 GB · {}", format_speed(j.speed_bps))
+        );
+        assert_eq!(
+            job_detail(&j, false),
+            "700 MB / 1.4 GB",
+            "parado não mostra velocidade"
+        );
 
         let mut sem_total = job(2, 1048576, 0);
         sem_total.speed_bps = 1024.0 * 1024.0;
-        assert_eq!(job_detail(&sem_total, true), format!("1.0 MB · {}", format_speed(sem_total.speed_bps)));
+        assert_eq!(
+            job_detail(&sem_total, true),
+            format!("1.0 MB · {}", format_speed(sem_total.speed_bps))
+        );
         assert_eq!(job_detail(&sem_total, false), "");
     }
 
@@ -445,14 +582,26 @@ mod tests {
         assert_eq!(list_total_h(4), 4.0 * (CARD_H + GAP) - GAP);
         assert_eq!(list_total_h(1), CARD_H);
 
-        assert_eq!(max_scroll(500.0, 700.0), 0.0, "fila menor que a lista não rola");
+        assert_eq!(
+            max_scroll(500.0, 700.0),
+            0.0,
+            "fila menor que a lista não rola"
+        );
         assert_eq!(max_scroll(700.0, 500.0), 200.0);
 
         let lista = Rect::from_min_size(pos2(10.0, 100.0), vec2(300.0, 400.0));
         let primeiro = card_rect(lista, 0, 0.0);
         let segundo = card_rect(lista, 1, 0.0);
         assert_eq!(primeiro.top(), 100.0);
-        assert_eq!(segundo.top() - primeiro.top(), CARD_H + GAP, "o respiro entre cartões");
-        assert_eq!(card_rect(lista, 1, 30.0).top(), segundo.top() - 30.0, "a rolagem sobe o cartão");
+        assert_eq!(
+            segundo.top() - primeiro.top(),
+            CARD_H + GAP,
+            "o respiro entre cartões"
+        );
+        assert_eq!(
+            card_rect(lista, 1, 30.0).top(),
+            segundo.top() - 30.0,
+            "a rolagem sobe o cartão"
+        );
     }
 }

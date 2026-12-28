@@ -1,11 +1,11 @@
 //! Discord Rich Presence: thread própria, sem travar a UI. Discord fechado = tenta de novo depois.
 
+use discordipc::Client;
 use discordipc::activity::{Activity, ActivityType, Assets, Button, Timestamps};
 use discordipc::packet::Packet;
-use discordipc::Client;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Key do asset em Rich Presence > Art Assets no Developer Portal.
@@ -81,12 +81,22 @@ impl Presence {
         let generic = Arc::new(AtomicBool::new(false));
         // Nos testes não há Discord do outro lado: sem thread, o canal só descarta o que chega.
         if cfg!(test) {
-            return Self { tx: mpsc::channel().0, last: None, generic };
+            return Self {
+                tx: mpsc::channel().0,
+                last: None,
+                generic,
+            };
         }
         let flag = generic.clone();
         let (tx, rx) = mpsc::channel();
-        let _ = std::thread::Builder::new().name("discord-rpc".into()).spawn(move || run(rx, flag));
-        Self { tx, last: None, generic }
+        let _ = std::thread::Builder::new()
+            .name("discord-rpc".into())
+            .spawn(move || run(rx, flag));
+        Self {
+            tx,
+            last: None,
+            generic,
+        }
     }
 
     /// Troca o estilo; quando muda, o próximo `update` reenvia mesmo que o estado seja o mesmo.
@@ -101,15 +111,37 @@ impl Presence {
         if let Some(last) = &self.last {
             let same = match (last, &state) {
                 (
-                    State::Watching { title: ta, episode: ea, cover: ca, start: Some(sa), end: enda, audio: xa, link: la },
-                    State::Watching { title: tb, episode: eb, cover: cb, start: Some(sb), end: endb, audio: yb, link: lb },
+                    State::Watching {
+                        title: ta,
+                        episode: ea,
+                        cover: ca,
+                        start: Some(sa),
+                        end: enda,
+                        audio: xa,
+                        link: la,
+                    },
+                    State::Watching {
+                        title: tb,
+                        episode: eb,
+                        cover: cb,
+                        start: Some(sb),
+                        end: endb,
+                        audio: yb,
+                        link: lb,
+                    },
                 ) => {
                     let end_ok = match (enda, endb) {
                         (Some(a), Some(b)) => (a - b).abs() <= 3,
                         (None, None) => true,
                         _ => false,
                     };
-                    ta == tb && ea == eb && ca == cb && xa == yb && la == lb && (sa - sb).abs() <= 3 && end_ok
+                    ta == tb
+                        && ea == eb
+                        && ca == cb
+                        && xa == yb
+                        && la == lb
+                        && (sa - sb).abs() <= 3
+                        && end_ok
                 }
                 _ => last == &state,
             };
@@ -123,7 +155,10 @@ impl Presence {
 }
 
 pub fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// Resolve título limpo do anime, número do episódio e capa da AniAPI a partir do caminho remoto.
@@ -146,7 +181,10 @@ pub fn resolve_media(
 
     if let Some(entries) = catalog {
         if !folder.is_empty() {
-            if let Some(entry) = entries.iter().find(|e| e.folder().eq_ignore_ascii_case(folder)) {
+            if let Some(entry) = entries
+                .iter()
+                .find(|e| e.folder().eq_ignore_ascii_case(folder))
+            {
                 return info_from_entry(entry, episode);
             }
             if !parent_folder.is_empty() {
@@ -161,7 +199,10 @@ pub fn resolve_media(
                         return info_from_entry(entry, episode);
                     }
                 }
-                if let Some(entry) = entries.iter().find(|e| e.folder().eq_ignore_ascii_case(parent_folder)) {
+                if let Some(entry) = entries
+                    .iter()
+                    .find(|e| e.folder().eq_ignore_ascii_case(parent_folder))
+                {
                     return info_from_entry(entry, with_subfolder(subfolder, episode));
                 }
             }
@@ -192,7 +233,11 @@ pub fn resolve_media(
 
     let cleaned = clean_media_title(fallback_title);
     MediaInfo {
-        title: if cleaned.is_empty() { fallback_title.to_owned() } else { cleaned },
+        title: if cleaned.is_empty() {
+            fallback_title.to_owned()
+        } else {
+            cleaned
+        },
         episode,
         cover: None,
         mal_id: None,
@@ -202,7 +247,10 @@ pub fn resolve_media(
 /// Entrada do catálogo cuja pasta está acima do arquivo: `Animes/Letra B/Serie/[2022] Serie/[BD]
 /// Serie/ep.mkv` casa com `Animes/Letra B/Serie`. Exige a barra depois do nome, senão `Naruto`
 /// casaria com `Naruto Shippuden`, e fica com a pasta mais funda quando o catálogo tem as duas.
-fn deepest_ancestor<'a>(entries: &'a [crate::catalog::Entry], folder: &str) -> Option<&'a crate::catalog::Entry> {
+fn deepest_ancestor<'a>(
+    entries: &'a [crate::catalog::Entry],
+    folder: &str,
+) -> Option<&'a crate::catalog::Entry> {
     let bytes = folder.as_bytes();
     entries
         .iter()
@@ -232,12 +280,34 @@ fn info_from_entry(entry: &crate::catalog::Entry, episode: Option<String>) -> Me
         entry.title.trim().to_owned()
     };
     let cover = (!entry.image.trim().is_empty()).then(|| entry.image.trim().to_owned());
-    MediaInfo { title, episode, cover, mal_id: entry.mal_id }
+    MediaInfo {
+        title,
+        episode,
+        cover,
+        mal_id: entry.mal_id,
+    }
 }
 
 fn strip_brackets_and_ext(raw: &str) -> String {
     let no_ext = match raw.rsplit_once('.') {
-        Some((stem, ext)) if matches!(ext.to_ascii_lowercase().as_str(), "mkv" | "mp4" | "avi" | "webm" | "mov" | "m4v" | "mp3" | "flac" | "ogg" | "opus" | "aac") => stem,
+        Some((stem, ext))
+            if matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "mkv"
+                    | "mp4"
+                    | "avi"
+                    | "webm"
+                    | "mov"
+                    | "m4v"
+                    | "mp3"
+                    | "flac"
+                    | "ogg"
+                    | "opus"
+                    | "aac"
+            ) =>
+        {
+            stem
+        }
         _ => raw,
     };
     let mut out = String::with_capacity(no_ext.len());
@@ -260,13 +330,38 @@ fn strip_brackets_and_ext(raw: &str) -> String {
 }
 
 fn is_tech_token(tok: &str) -> bool {
-    let low = tok.trim_matches(|c: char| !c.is_alphanumeric()).to_ascii_lowercase();
+    let low = tok
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_ascii_lowercase();
     matches!(
         low.as_str(),
-        "1080p" | "720p" | "480p" | "2160p" | "4k" | "x264" | "x265" | "h264" | "h265"
-            | "hevc" | "av1" | "10bit" | "8bit" | "bd" | "bdrip" | "web" | "webrip"
-            | "webdl" | "dual" | "dublado" | "legendado" | "aac" | "flac"
-    ) || (low.contains('x') && low.split('x').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
+        "1080p"
+            | "720p"
+            | "480p"
+            | "2160p"
+            | "4k"
+            | "x264"
+            | "x265"
+            | "h264"
+            | "h265"
+            | "hevc"
+            | "av1"
+            | "10bit"
+            | "8bit"
+            | "bd"
+            | "bdrip"
+            | "web"
+            | "webrip"
+            | "webdl"
+            | "dual"
+            | "dublado"
+            | "legendado"
+            | "aac"
+            | "flac"
+    ) || (low.contains('x')
+        && low
+            .split('x')
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
 }
 
 fn clean_media_title(raw: &str) -> String {
@@ -275,7 +370,10 @@ fn clean_media_title(raw: &str) -> String {
         .split_whitespace()
         .filter(|t| !is_tech_token(t))
         .collect();
-    tokens.join(" ").trim_matches(|c: char| c == '-' || c == ' ').to_owned()
+    tokens
+        .join(" ")
+        .trim_matches(|c: char| c == '-' || c == ' ')
+        .to_owned()
 }
 
 /// Extrai número de episódio (`Episódio 01`) de nomes de arquivos variados sem inventar quando ausente.
@@ -364,7 +462,11 @@ fn clip(s: &str) -> String {
 /// com o catálogo na mão vale mais dizer qual capítulo está aberto.
 fn reading_lines(title: &str, series: Option<&str>, page: usize, pages: usize) -> (String, String) {
     let details = clip(series.unwrap_or(title));
-    let pages_text = if pages > 0 { format!("Página {} de {}", page + 1, pages) } else { "Abrindo...".to_owned() };
+    let pages_text = if pages > 0 {
+        format!("Página {} de {}", page + 1, pages)
+    } else {
+        "Abrindo...".to_owned()
+    };
     let state = match series {
         Some(_) => clip(&format!("{title} · {pages_text}")),
         None => clip(&pages_text),
@@ -375,15 +477,25 @@ fn reading_lines(title: &str, series: Option<&str>, page: usize, pages: usize) -
 /// Cartão com a capa e o selo da marca no canto (`small_image`): o logo do AniGUI no estilo `app`, o
 /// do MyAnimeList no `generico`. Sem capa, o logo grande é o próprio selo.
 fn cover_assets(cover: Option<&str>, text: &str, generic: bool) -> Assets {
-    let logo = if generic { (MAL_IMAGE, "MyAnimeList") } else { (LARGE_IMAGE, "AniGUI") };
+    let logo = if generic {
+        (MAL_IMAGE, "MyAnimeList")
+    } else {
+        (LARGE_IMAGE, "AniGUI")
+    };
     match cover {
-        Some(url) => Assets::new().large_image(url, Some(text)).small_image(logo.0, Some(logo.1)),
+        Some(url) => Assets::new()
+            .large_image(url, Some(text))
+            .small_image(logo.0, Some(logo.1)),
         None => Assets::new().large_image(logo.0, Some(logo.1)),
     }
 }
 
 fn activity(state: &State, idle_since: i64, generic: bool) -> Activity {
-    let logo = if generic { (MAL_IMAGE, "MyAnimeList") } else { (LARGE_IMAGE, "AniGUI") };
+    let logo = if generic {
+        (MAL_IMAGE, "MyAnimeList")
+    } else {
+        (LARGE_IMAGE, "AniGUI")
+    };
     let default_assets = Assets::new().large_image(logo.0, Some(logo.1));
     match state {
         State::Disabled => Activity::new(),
@@ -400,7 +512,15 @@ fn activity(state: &State, idle_since: i64, generic: bool) -> Activity {
                 .timestamps(Timestamps::new().start(idle_since))
                 .assets(default_assets)
         }
-        State::Watching { title, episode, cover, start, end, audio, link } => {
+        State::Watching {
+            title,
+            episode,
+            cover,
+            start,
+            end,
+            audio,
+            link,
+        } => {
             let assets = cover_assets(cover.as_deref(), &clip(title), generic);
             let action = match (start, audio) {
                 (None, _) => "Pausado",
@@ -412,7 +532,11 @@ fn activity(state: &State, idle_since: i64, generic: bool) -> Activity {
                 None => action.to_owned(),
             };
             let mut a = Activity::new()
-                .kind(if *audio { ActivityType::Listening } else { ActivityType::Watching })
+                .kind(if *audio {
+                    ActivityType::Listening
+                } else {
+                    ActivityType::Watching
+                })
                 .details(clip(title))
                 .state(clip(&state_text))
                 .assets(assets);
@@ -428,12 +552,24 @@ fn activity(state: &State, idle_since: i64, generic: bool) -> Activity {
             }
             a
         }
-        State::Reading { title, series, page, pages, start, cover, link } => {
+        State::Reading {
+            title,
+            series,
+            page,
+            pages,
+            start,
+            cover,
+            link,
+        } => {
             let (details, state) = reading_lines(title, series.as_deref(), *page, *pages);
             let assets = cover_assets(cover.as_deref(), &details, generic);
             // `Watching` é o tipo que o Discord desenha como "Assistindo" (não existe "Lendo"). O nome da
             // Application aparece no cartão em qualquer tipo; quem o troca é o id escolhido em `app_id`.
-            let kind = if generic { ActivityType::Watching } else { ActivityType::Playing };
+            let kind = if generic {
+                ActivityType::Watching
+            } else {
+                ActivityType::Playing
+            };
             let mut a = Activity::new()
                 .kind(kind)
                 .details(details)
@@ -455,7 +591,9 @@ fn app_id(state: &State, generic: bool) -> &'static str {
         return crate::config::discord_client_id();
     }
     match state {
-        State::Reading { .. } | State::Idle(IdleArea::Mangas) => crate::config::discord_client_id_generic_manga(),
+        State::Reading { .. } | State::Idle(IdleArea::Mangas) => {
+            crate::config::discord_client_id_generic_manga()
+        }
         _ => crate::config::discord_client_id_generic(),
     }
 }
@@ -487,7 +625,9 @@ fn run(rx: Receiver<State>, generic: Arc<AtomicBool>) {
         while let Ok(s) = rx.try_recv() {
             pending = Some(s);
         }
-        let Some(state) = pending.clone() else { continue };
+        let Some(state) = pending.clone() else {
+            continue;
+        };
         if matches!(state, State::Disabled) {
             if let Some(c) = client.take() {
                 let _ = c.send_and_wait(Packet::new_activity(None, None));
@@ -527,7 +667,11 @@ fn run(rx: Receiver<State>, generic: Arc<AtomicBool>) {
             }
         }
         let c = client.as_ref().unwrap();
-        if matches!(state, State::Idle(_)) && last_sent.as_ref().is_some_and(|l| !matches!(l, State::Idle(_))) {
+        if matches!(state, State::Idle(_))
+            && last_sent
+                .as_ref()
+                .is_some_and(|l| !matches!(l, State::Idle(_)))
+        {
             idle_since = now();
         }
         let packet = Packet::new_activity(Some(&activity(&state, idle_since, style)), None);
@@ -568,7 +712,9 @@ mod tests {
             source: String::new(),
         }];
         let info = resolve_media(
-            Some("Animes/Letra F/Futari wa Pretty Cure/[Aenianos]_Futari_wa_Pretty_Cure_01_[960x720][290930D1].mkv"),
+            Some(
+                "Animes/Letra F/Futari wa Pretty Cure/[Aenianos]_Futari_wa_Pretty_Cure_01_[960x720][290930D1].mkv",
+            ),
             "[Aenianos]_Futari_wa_Pretty_Cure_01_[960x720][290930D1].mkv",
             Some(&catalog),
         );
@@ -576,7 +722,10 @@ mod tests {
         assert_eq!(info.episode.as_deref(), Some("Episódio 01"));
         // O botão "abrir no MyAnimeList" do cabeçalho usa este id: sem ele, o botão não aparece.
         assert_eq!(info.mal_id, Some(1519));
-        assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/1/1.jpg"));
+        assert_eq!(
+            info.cover.as_deref(),
+            Some("https://cdn.myanimelist.net/images/anime/1/1.jpg")
+        );
     }
 
     #[test]
@@ -596,7 +745,10 @@ mod tests {
         );
         assert_eq!(info.title, "B't X");
         assert_eq!(info.episode.as_deref(), Some("Temporada 1 · Episódio 12"));
-        assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/2/2.jpg"));
+        assert_eq!(
+            info.cover.as_deref(),
+            Some("https://cdn.myanimelist.net/images/anime/2/2.jpg")
+        );
     }
 
     #[test]
@@ -612,14 +764,23 @@ mod tests {
             ..Default::default()
         }];
         let info = resolve_media(
-            Some("Animes/Letra B/Bocchi the Rock/[2022] Bocchi the Rock!/Bocchi the Rock [BD 1080p x265 OPUS][DUAL][Anipakku]/Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL][Anipakku].mkv"),
+            Some(
+                "Animes/Letra B/Bocchi the Rock/[2022] Bocchi the Rock!/Bocchi the Rock [BD 1080p x265 OPUS][DUAL][Anipakku]/Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL][Anipakku].mkv",
+            ),
             "Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL][Anipakku].mkv",
             Some(&catalog),
         );
         assert_eq!(info.title, "Bocchi the Rock!");
         assert_eq!(info.episode.as_deref(), Some("Episódio 01"));
-        assert_eq!(info.mal_id, Some(47917), "sem isto o botão do MyAnimeList não aparece");
-        assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/3/3.jpg"));
+        assert_eq!(
+            info.mal_id,
+            Some(47917),
+            "sem isto o botão do MyAnimeList não aparece"
+        );
+        assert_eq!(
+            info.cover.as_deref(),
+            Some("https://cdn.myanimelist.net/images/anime/3/3.jpg")
+        );
     }
 
     #[test]
@@ -637,7 +798,11 @@ mod tests {
             "[Anitsu] Naruto Shippuden - 12.mkv",
             Some(&catalog),
         );
-        assert!(info.title.starts_with("Naruto Shippuden"), "veio: {}", info.title);
+        assert!(
+            info.title.starts_with("Naruto Shippuden"),
+            "veio: {}",
+            info.title
+        );
         assert!(info.mal_id.is_none());
     }
 
@@ -662,20 +827,34 @@ mod tests {
             },
         ];
         let info = resolve_media(
-            Some("Animes/Letra S/Seihantai na Kimi to Boku/2nd Season/[Anitsu] Seihantai na Kimi to Boku 2nd Season - 01.mkv"),
+            Some(
+                "Animes/Letra S/Seihantai na Kimi to Boku/2nd Season/[Anitsu] Seihantai na Kimi to Boku 2nd Season - 01.mkv",
+            ),
             "[Anitsu] Seihantai na Kimi to Boku 2nd Season - 01.mkv",
             Some(&catalog),
         );
         assert_eq!(info.title, "You and I Are Polar Opposites 2nd Season");
         assert_eq!(info.episode.as_deref(), Some("Episódio 01"));
-        assert_eq!(info.cover.as_deref(), Some("https://cdn.myanimelist.net/images/anime/11/11.jpg"));
+        assert_eq!(
+            info.cover.as_deref(),
+            Some("https://cdn.myanimelist.net/images/anime/11/11.jpg")
+        );
     }
 
     #[test]
     fn extracts_common_episode_formats_and_skips_movies_without_number() {
-        assert_eq!(extract_episode("Anime - 04 [1080p].mkv").as_deref(), Some("Episódio 04"));
-        assert_eq!(extract_episode("Anime Ep 15.mp4").as_deref(), Some("Episódio 15"));
-        assert_eq!(extract_episode("Anime S02E03v2.mkv").as_deref(), Some("Episódio 03"));
+        assert_eq!(
+            extract_episode("Anime - 04 [1080p].mkv").as_deref(),
+            Some("Episódio 04")
+        );
+        assert_eq!(
+            extract_episode("Anime Ep 15.mp4").as_deref(),
+            Some("Episódio 15")
+        );
+        assert_eq!(
+            extract_episode("Anime S02E03v2.mkv").as_deref(),
+            Some("Episódio 03")
+        );
         assert_eq!(extract_episode("Kimi no Na wa [BD 1080p].mkv"), None);
     }
 
@@ -705,10 +884,22 @@ mod tests {
         assert_eq!(app_id(&vendo, false), crate::config::discord_client_id());
 
         // Genérico: mangá (lendo ou navegando) tem app própria; o resto sai pela de anime.
-        assert_eq!(app_id(&lendo, true), crate::config::discord_client_id_generic_manga());
-        assert_eq!(app_id(&State::Idle(IdleArea::Mangas), true), crate::config::discord_client_id_generic_manga());
-        assert_eq!(app_id(&vendo, true), crate::config::discord_client_id_generic());
-        assert_eq!(app_id(&State::Idle(IdleArea::Acervo), true), crate::config::discord_client_id_generic());
+        assert_eq!(
+            app_id(&lendo, true),
+            crate::config::discord_client_id_generic_manga()
+        );
+        assert_eq!(
+            app_id(&State::Idle(IdleArea::Mangas), true),
+            crate::config::discord_client_id_generic_manga()
+        );
+        assert_eq!(
+            app_id(&vendo, true),
+            crate::config::discord_client_id_generic()
+        );
+        assert_eq!(
+            app_id(&State::Idle(IdleArea::Acervo), true),
+            crate::config::discord_client_id_generic()
+        );
     }
 
     #[test]
@@ -725,12 +916,18 @@ mod tests {
         let cartao = activity(&lendo, 0, true);
         // É o que vai no pacote: o Discord desenha a partir daqui.
         let json = serde_json::to_string(&cartao).unwrap();
-        let botao = cartao.buttons.expect("cartão de leitura devia ter botão").remove(0);
+        let botao = cartao
+            .buttons
+            .expect("cartão de leitura devia ter botão")
+            .remove(0);
         assert_eq!(botao.label, "Ver no MyAnimeList");
         assert_eq!(botao.url, "https://myanimelist.net/manga/103851");
 
         assert!(json.contains("\"buttons\""), "pacote sem buttons: {json}");
-        assert!(json.contains("myanimelist.net/manga/103851"), "url fora do pacote: {json}");
+        assert!(
+            json.contains("myanimelist.net/manga/103851"),
+            "url fora do pacote: {json}"
+        );
 
         // Assistindo também leva, junto da barra de progresso.
         let vendo = State::Watching {
@@ -765,7 +962,10 @@ mod tests {
         // Caso real: arquivo `Capitulo 32.cbz` dentro de `5-toubun no Hanayome (2017)`.
         assert_eq!(
             reading_lines("Capitulo 32.cbz", Some("5-toubun no Hanayome"), 7, 20),
-            ("5-toubun no Hanayome".to_owned(), "Capitulo 32.cbz · Página 8 de 20".to_owned())
+            (
+                "5-toubun no Hanayome".to_owned(),
+                "Capitulo 32.cbz · Página 8 de 20".to_owned()
+            )
         );
         // Sem catálogo sobra o nome do arquivo, e aí repetir ele embaixo seria à toa.
         assert_eq!(
@@ -781,7 +981,9 @@ mod tests {
     #[test]
     fn o_nome_do_arquivo_vira_titulo_sem_o_ruido_do_pack() {
         assert_eq!(
-            strip_brackets_and_ext("[Anipakku] Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL].mkv"),
+            strip_brackets_and_ext(
+                "[Anipakku] Bocchi the Rock - 01 [BD 1080p x265 OPUS][DUAL].mkv"
+            ),
             " Bocchi the Rock - 01 "
         );
         assert_eq!(
@@ -808,12 +1010,19 @@ mod tests {
         assert_eq!(format_episode_num("9"), "Episódio 09");
         assert_eq!(format_episode_num("10"), "Episódio 10");
         assert_eq!(format_episode_num("104"), "Episódio 104");
-        assert_eq!(format_episode_num("????"), "Episódio 00", "lixo não derruba a formatação");
+        assert_eq!(
+            format_episode_num("????"),
+            "Episódio 00",
+            "lixo não derruba a formatação"
+        );
     }
 
     #[test]
     fn subpasta_entra_antes_do_episodio_com_separador() {
-        assert_eq!(with_subfolder("", Some("Episódio 01".to_owned())).as_deref(), Some("Episódio 01"));
+        assert_eq!(
+            with_subfolder("", Some("Episódio 01".to_owned())).as_deref(),
+            Some("Episódio 01")
+        );
         assert_eq!(with_subfolder("", None), None);
         assert_eq!(
             with_subfolder("Temporada 2", Some("Episódio 01".to_owned())).as_deref(),
@@ -832,7 +1041,10 @@ mod tests {
             ..Default::default()
         };
         let info = info_from_entry(&completo, Some("Episódio 01".to_owned()));
-        assert_eq!(info.title, "Futari wa Precure", "o título do catálogo ganha do nome da pasta");
+        assert_eq!(
+            info.title, "Futari wa Precure",
+            "o título do catálogo ganha do nome da pasta"
+        );
         assert_eq!(info.cover.as_deref(), Some("https://cdn/1.jpg"));
         assert_eq!(info.mal_id, Some(1519));
 
@@ -843,7 +1055,10 @@ mod tests {
             ..Default::default()
         };
         let info = info_from_entry(&sem_titulo, None);
-        assert_eq!(info.title, "Pasta Sem Catalogo", "sem título, vale o nome da pasta");
+        assert_eq!(
+            info.title, "Pasta Sem Catalogo",
+            "sem título, vale o nome da pasta"
+        );
         assert!(info.cover.is_none(), "imagem vazia não vira capa");
         assert!(info.mal_id.is_none());
     }

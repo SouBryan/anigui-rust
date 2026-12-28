@@ -111,7 +111,6 @@ fn default_player() -> String {
     "embedded".to_owned()
 }
 
-
 /// Estado das preferências: o que está salvo, o que o formulário está editando, o modal aberto
 /// (configurações ou sobre) e a transição de tema que o modal dispara na hora.
 pub struct SettingsState {
@@ -174,7 +173,8 @@ impl SettingsState {
             return;
         }
         self.current.theme = value.to_owned();
-        self.transition.start(ctx, origin, theme::Mode::parse(value));
+        self.transition
+            .start(ctx, origin, theme::Mode::parse(value));
     }
 }
 
@@ -216,7 +216,10 @@ impl Settings {
         if !matches!(self.player.as_str(), "embedded" | "mpv" | "vlc") {
             self.player = default_player();
         }
-        if !matches!(self.theme.as_str(), "dark" | "light" | "twice" | "twice-dark") {
+        if !matches!(
+            self.theme.as_str(),
+            "dark" | "light" | "twice" | "twice-dark"
+        ) {
             self.theme = default_theme();
         }
         if !matches!(self.reader_mode.as_str(), "ltr" | "rtl" | "webtoon") {
@@ -225,7 +228,10 @@ impl Settings {
         if !matches!(self.discord_presence_style.as_str(), "app" | "generico") {
             self.discord_presence_style = default_presence_style();
         }
-        if !matches!(self.acervo_notice_period.as_str(), "week" | "fortnight" | "month") {
+        if !matches!(
+            self.acervo_notice_period.as_str(),
+            "week" | "fortnight" | "month"
+        ) {
             self.acervo_notice_period = default_acervo_notice();
         }
         self.mpv_path = self.mpv_path.trim().to_owned();
@@ -264,7 +270,13 @@ mod tests {
 
     #[test]
     fn clamps_limits_and_restores_default_dir() {
-        let s = Settings { download_dir: "  ".into(), threads: 99, concurrency: 0, ..Settings::default() }.clamped();
+        let s = Settings {
+            download_dir: "  ".into(),
+            threads: 99,
+            concurrency: 0,
+            ..Settings::default()
+        }
+        .clamped();
         assert_eq!(s.threads, 4);
         assert_eq!(s.concurrency, 1);
         assert_eq!(s.download_dir, Settings::default().download_dir);
@@ -272,7 +284,8 @@ mod tests {
 
     #[test]
     fn old_settings_get_new_defaults() {
-        let s: Settings = serde_json::from_str(r#"{"download_dir":"D","threads":2,"concurrency":3}"#).unwrap();
+        let s: Settings =
+            serde_json::from_str(r#"{"download_dir":"D","threads":2,"concurrency":3}"#).unwrap();
         assert_eq!(s.theme, "dark");
         assert_eq!(s.download_layout, "flat");
         assert_eq!(s.player, "embedded");
@@ -287,15 +300,27 @@ mod tests {
 
     #[test]
     fn download_layout_keeps_valid_values_only() {
-        for (value, expected) in [("anime", "anime"), ("acervo", "acervo"), ("flat", "flat"), ("xis", "flat")] {
-            let s = Settings { download_layout: value.into(), ..Settings::default() }.clamped();
+        for (value, expected) in [
+            ("anime", "anime"),
+            ("acervo", "acervo"),
+            ("flat", "flat"),
+            ("xis", "flat"),
+        ] {
+            let s = Settings {
+                download_layout: value.into(),
+                ..Settings::default()
+            }
+            .clamped();
             assert_eq!(s.download_layout, expected);
         }
     }
 
     #[test]
     fn reader_mode_falls_back_to_ltr() {
-        let s: Settings = serde_json::from_str(r#"{"download_dir":"D","threads":1,"concurrency":1,"reader_mode":"vertical"}"#).unwrap();
+        let s: Settings = serde_json::from_str(
+            r#"{"download_dir":"D","threads":1,"concurrency":1,"reader_mode":"vertical"}"#,
+        )
+        .unwrap();
         assert_eq!(s.clamped().reader_mode, "ltr");
         let s: Settings = serde_json::from_str(r#"{"download_dir":"D","threads":1,"concurrency":1,"reader_mode":"rtl","reader_fit_width":true}"#).unwrap();
         assert_eq!(s.clone().clamped().reader_mode, "rtl");
@@ -304,17 +329,26 @@ mod tests {
 
     #[test]
     fn volume_defaults_to_70_and_clamps() {
-        let s: Settings = serde_json::from_str(r#"{"download_dir":"D","threads":2,"concurrency":3}"#).unwrap();
+        let s: Settings =
+            serde_json::from_str(r#"{"download_dir":"D","threads":2,"concurrency":3}"#).unwrap();
         assert_eq!(s.volume_video, 70);
         assert_eq!(s.volume_audio, 70);
-        let s = Settings { volume_video: 130, volume_audio: 0, ..Settings::default() }.clamped();
+        let s = Settings {
+            volume_video: 130,
+            volume_audio: 0,
+            ..Settings::default()
+        }
+        .clamped();
         assert_eq!(s.volume_video, 100);
         assert_eq!(s.volume_audio, 0);
     }
     #[test]
     fn cancelar_o_modal_volta_para_o_que_estava_salvo() {
         let mut st = SettingsState::new(Settings::default());
-        st.backup = Some(Settings { threads: 8, ..Settings::default() });
+        st.backup = Some(Settings {
+            threads: 8,
+            ..Settings::default()
+        });
         st.current.threads = 3;
         st.error = Some("destino inválido".to_owned());
         st.modal = Some(Modal::Settings);
@@ -338,18 +372,23 @@ mod tests {
     #[test]
     fn cancelar_desfaz_a_troca_de_tema() {
         let ctx = egui::Context::default();
-        let mut st = SettingsState::new(Settings { theme: "dark".to_owned(), ..Settings::default() });
+        let mut st = SettingsState::new(Settings {
+            theme: "dark".to_owned(),
+            ..Settings::default()
+        });
         st.backup = Some(st.current.clone());
         st.current.theme = "light".to_owned();
         st.cancel(&ctx);
-        assert_eq!(st.current.theme, "dark", "o tema aplicado na hora volta no cancelar");
+        assert_eq!(
+            st.current.theme, "dark",
+            "o tema aplicado na hora volta no cancelar"
+        );
     }
     #[test]
     fn json_antigo_recebe_os_padroes_que_faltam() {
-        let s: Settings = serde_json::from_str(
-            r#"{"download_dir":"D:/AniGUI","threads":2,"concurrency":1}"#,
-        )
-        .unwrap();
+        let s: Settings =
+            serde_json::from_str(r#"{"download_dir":"D:/AniGUI","threads":2,"concurrency":1}"#)
+                .unwrap();
         let padrao = Settings::default();
         assert_eq!(s.theme, padrao.theme);
         assert_eq!(s.player, padrao.player);
@@ -363,7 +402,8 @@ mod tests {
     fn json_sem_os_tres_campos_antigos_nao_perde_o_resto() {
         // Sem default, faltar um destes fazia o parse falhar e o app voltava ao de fábrica todo.
         let s: Settings =
-            serde_json::from_str(r#"{"theme":"twice","volume_video":40,"reader_mode":"rtl"}"#).unwrap();
+            serde_json::from_str(r#"{"theme":"twice","volume_video":40,"reader_mode":"rtl"}"#)
+                .unwrap();
         assert_eq!(s.theme, "twice", "o que estava no JSON sobrevive");
         assert_eq!(s.volume_video, 40);
         assert_eq!(s.reader_mode, "rtl");

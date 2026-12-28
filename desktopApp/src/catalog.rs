@@ -142,7 +142,11 @@ impl CatalogState {
         Self {
             catalog_mode,
             entries: if demo { None } else { load_cache(CACHE_SECS) },
-            manga_entries: if demo { None } else { manga::load_cache(manga::CACHE_SECS) },
+            manga_entries: if demo {
+                None
+            } else {
+                manga::load_cache(manga::CACHE_SECS)
+            },
             ..Default::default()
         }
     }
@@ -233,8 +237,14 @@ impl CatalogState {
 
     /// Cobre a busca: com catálogo em memória a filtragem é exata e local.
     pub(crate) fn search_hits_now(&self) -> Vec<Entry> {
-        let Some(entries) = &self.entries else { return Vec::new() };
-        search(entries, &self.query).into_iter().take(400).cloned().collect()
+        let Some(entries) = &self.entries else {
+            return Vec::new();
+        };
+        search(entries, &self.query)
+            .into_iter()
+            .take(400)
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn ensure_cover(&mut self, entry: &Entry) {
@@ -320,18 +330,26 @@ pub fn fetch(report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Entry>, String>
         }
         let body: serde_json::Value = resp.json().map_err(|e| format!("catálogo: {e}"))?;
         total = body["total"].as_u64().unwrap_or(0) as usize;
-        let Some(items) = body["animes"].as_array() else { break };
+        let Some(items) = body["animes"].as_array() else {
+            break;
+        };
         if items.is_empty() {
             break;
         }
         for item in items {
-            let Some(id) = item["id"].as_i64() else { continue };
-            let Some(name) = item["name"].as_str() else { continue };
+            let Some(id) = item["id"].as_i64() else {
+                continue;
+            };
+            let Some(name) = item["name"].as_str() else {
+                continue;
+            };
             if name.trim().is_empty() {
                 continue;
             }
             let jikan = match &item["jikan"] {
-                serde_json::Value::String(s) => serde_json::from_str::<serde_json::Value>(s).unwrap_or_default(),
+                serde_json::Value::String(s) => {
+                    serde_json::from_str::<serde_json::Value>(s).unwrap_or_default()
+                }
                 v => v.clone(),
             };
             let title = jikan["title_english"]
@@ -388,7 +406,11 @@ pub fn matches(text: &str, query: &str) -> bool {
     if n.contains(&q) {
         return true;
     }
-    let words: Vec<String> = query.split_whitespace().map(normalize).filter(|w| !w.is_empty()).collect();
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(normalize)
+        .filter(|w| !w.is_empty())
+        .collect();
     words.len() > 1 && words.iter().all(|w| n.contains(w))
 }
 
@@ -454,7 +476,11 @@ pub fn search<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a Entry> {
     if qn.is_empty() {
         return Vec::new();
     }
-    let words: Vec<String> = query.split_whitespace().map(normalize).filter(|w| !w.is_empty()).collect();
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(normalize)
+        .filter(|w| !w.is_empty())
+        .collect();
     let mut hits: Vec<(i32, &Entry)> = Vec::new();
     for entry in entries {
         let mut best = 0;
@@ -482,7 +508,10 @@ pub fn search<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a Entry> {
             hits.push((best, entry));
         }
     }
-    hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase())));
+    hits.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
+    });
     hits.into_iter().map(|(_, e)| e).collect()
 }
 
@@ -491,7 +520,12 @@ mod tests {
     use super::*;
 
     fn entry(id: i64, name: &str, title: &str) -> Entry {
-        Entry { id, name: name.to_owned(), title: title.to_owned(), ..Entry::default() }
+        Entry {
+            id,
+            name: name.to_owned(),
+            title: title.to_owned(),
+            ..Entry::default()
+        }
     }
 
     #[test]
@@ -506,12 +540,19 @@ mod tests {
         let entries = vec![
             entry(1, "Radiant", "Radiant"),
             entry(2, "Re-Kan", "Re-Kan"),
-            entry(3, "Re-Zero kara Hajimeru Isekai Seikatsu", "Re:Zero kara Hajimeru Isekai Seikatsu"),
+            entry(
+                3,
+                "Re-Zero kara Hajimeru Isekai Seikatsu",
+                "Re:Zero kara Hajimeru Isekai Seikatsu",
+            ),
             entry(4, "Naruto", "Naruto"),
         ];
         let hits = search(&entries, "re:zero");
         assert_eq!(hits.first().map(|e| e.id), Some(3));
-        assert!(hits.iter().all(|e| e.id == 3), "Ruído do servidor não deve voltar: {hits:?}");
+        assert!(
+            hits.iter().all(|e| e.id == 3),
+            "Ruído do servidor não deve voltar: {hits:?}"
+        );
         assert_eq!(search(&entries, "naruto").first().map(|e| e.id), Some(4));
         assert!(search(&entries, "zero").iter().any(|e| e.id == 3));
     }
@@ -541,7 +582,11 @@ mod tests {
 
     #[test]
     fn folder_joins_path_name() {
-        let e = Entry { path: "Animes/Letra R".into(), name: "Re-Zero".into(), ..Entry::default() };
+        let e = Entry {
+            path: "Animes/Letra R".into(),
+            name: "Re-Zero".into(),
+            ..Entry::default()
+        };
         assert_eq!(e.folder(), "Animes/Letra R/Re-Zero");
     }
     #[test]
@@ -549,9 +594,16 @@ mod tests {
         let mut st = CatalogState::default();
         st.progress = Some((3, 6));
         st.error = Some("rede caiu".to_owned());
-        st.apply_catalog(Msg::CatalogReady(vec![entry(1, "Bocchi the Rock", "Bocchi the Rock")]));
+        st.apply_catalog(Msg::CatalogReady(vec![entry(
+            1,
+            "Bocchi the Rock",
+            "Bocchi the Rock",
+        )]));
         assert_eq!(st.entries.as_ref().map(|e| e.len()), Some(1));
-        assert!(st.progress.is_none(), "a barra de progresso sai quando o catalogo chega");
+        assert!(
+            st.progress.is_none(),
+            "a barra de progresso sai quando o catalogo chega"
+        );
         assert!(st.error.is_none(), "catalogo novo apaga o erro antigo");
     }
 
@@ -562,7 +614,10 @@ mod tests {
         st.apply_catalog(Msg::CatalogFailed("caiu".to_owned()));
         assert!(st.progress.is_none());
         assert_eq!(st.error.as_deref(), Some("caiu"));
-        assert!(st.entries.is_none(), "erro nao pode deixar catalogo pela metade");
+        assert!(
+            st.entries.is_none(),
+            "erro nao pode deixar catalogo pela metade"
+        );
     }
 
     #[test]
@@ -570,15 +625,25 @@ mod tests {
         let mut st = CatalogState::default();
         st.manga_filter_for = Some((String::new(), None, 0));
         st.manga_filter = vec![entry(9, "velho", "velho")];
-        st.apply_mangas(Msg::MangaReady(vec![entry(1, "Toutosugite", "Toutosugite")]));
-        assert!(st.manga_filter_for.is_none(), "filtro velho nao pode sobreviver a lista nova");
+        st.apply_mangas(Msg::MangaReady(vec![entry(
+            1,
+            "Toutosugite",
+            "Toutosugite",
+        )]));
+        assert!(
+            st.manga_filter_for.is_none(),
+            "filtro velho nao pode sobreviver a lista nova"
+        );
         assert_eq!(st.manga_entries.as_ref().map(|e| e.len()), Some(1));
     }
 
     #[test]
     fn a_busca_local_usa_o_catalogo_e_para_em_400() {
         let mut st = CatalogState::default();
-        assert!(st.search_hits_now().is_empty(), "sem catalogo nao ha o que buscar");
+        assert!(
+            st.search_hits_now().is_empty(),
+            "sem catalogo nao ha o que buscar"
+        );
 
         st.entries = Some(vec![
             entry(1, "Bocchi the Rock", "Bocchi the Rock"),
@@ -588,7 +653,15 @@ mod tests {
         st.query = "bocchi".to_owned();
         assert_eq!(st.search_hits_now().len(), 2);
 
-        st.entries = Some((0..450).map(|i| entry(i, &format!("Bocchi {i}"), "Bocchi")).collect());
-        assert_eq!(st.search_hits_now().len(), 400, "a pagina de busca nao lista o catalogo inteiro");
+        st.entries = Some(
+            (0..450)
+                .map(|i| entry(i, &format!("Bocchi {i}"), "Bocchi"))
+                .collect(),
+        );
+        assert_eq!(
+            st.search_hits_now().len(),
+            400,
+            "a pagina de busca nao lista o catalogo inteiro"
+        );
     }
 }

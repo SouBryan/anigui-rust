@@ -23,7 +23,10 @@ pub struct History {
 
 impl History {
     pub fn new(spot: Spot) -> Self {
-        Self { spots: vec![spot], idx: 0 }
+        Self {
+            spots: vec![spot],
+            idx: 0,
+        }
     }
 
     pub fn push(&mut self, spot: Spot) {

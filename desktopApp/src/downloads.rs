@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::media::{local_rel, safe_name, Layout};
+use crate::media::{Layout, local_rel, safe_name};
 use crate::{anitsu, vault};
 
 static NEXT_JOB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -108,7 +108,12 @@ pub struct CoverCache<T> {
 
 impl<T> CoverCache<T> {
     pub fn new(budget: u64) -> Self {
-        Self { map: HashMap::new(), clock: std::cell::Cell::new(0), total: 0, budget }
+        Self {
+            map: HashMap::new(),
+            clock: std::cell::Cell::new(0),
+            total: 0,
+            budget,
+        }
     }
 
     fn tick(&self) -> u64 {
@@ -131,14 +136,28 @@ impl<T> CoverCache<T> {
 
     pub fn insert_pending(&mut self, id: i64) {
         let now = self.tick();
-        if let Some(old) = self.map.insert(id, CoverEntry { tex: None, weight: 0, last: std::cell::Cell::new(now) }) {
+        if let Some(old) = self.map.insert(
+            id,
+            CoverEntry {
+                tex: None,
+                weight: 0,
+                last: std::cell::Cell::new(now),
+            },
+        ) {
             self.total = self.total.saturating_sub(old.weight);
         }
     }
 
     pub fn insert_loaded(&mut self, id: i64, tex: T, weight: u64) {
         let now = self.tick();
-        if let Some(old) = self.map.insert(id, CoverEntry { tex: Some(tex), weight, last: std::cell::Cell::new(now) }) {
+        if let Some(old) = self.map.insert(
+            id,
+            CoverEntry {
+                tex: Some(tex),
+                weight,
+                last: std::cell::Cell::new(now),
+            },
+        ) {
             self.total = self.total.saturating_sub(old.weight);
         }
         self.total += weight;
@@ -174,12 +193,18 @@ pub fn queue_file() -> std::path::PathBuf {
 }
 
 pub fn load_queue(dir: &std::path::Path, layout: Layout) -> Vec<Job> {
-    let Ok(raw) = std::fs::read_to_string(queue_file()) else { return Vec::new() };
+    let Ok(raw) = std::fs::read_to_string(queue_file()) else {
+        return Vec::new();
+    };
     let items: Vec<QueueItem> = serde_json::from_str(&raw).unwrap_or_default();
     dedup_loaded_queue(dir, layout, items)
 }
 
-pub fn dedup_loaded_queue(dir: &std::path::Path, layout: Layout, items: Vec<QueueItem>) -> Vec<Job> {
+pub fn dedup_loaded_queue(
+    dir: &std::path::Path,
+    layout: Layout,
+    items: Vec<QueueItem>,
+) -> Vec<Job> {
     let mut out = Vec::new();
     let mut reserved: Vec<std::path::PathBuf> = Vec::new();
     for i in items {
@@ -190,7 +215,10 @@ pub fn dedup_loaded_queue(dir: &std::path::Path, layout: Layout, items: Vec<Queu
         let mut dest = queue_dest(dir, layout, &i);
         if dest.exists() || reserved.iter().any(|p| same_dest(p, &dest)) {
             let parent = dest.parent().unwrap_or(dir);
-            let leaf = dest.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
+            let leaf = dest
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("arquivo");
             dest = unique_dest_with(parent, leaf, &reserved, false);
         }
         reserved.push(dest.clone());
@@ -221,10 +249,15 @@ pub fn dedup_loaded_queue(dir: &std::path::Path, layout: Layout, items: Vec<Queu
 /// e sem `..`; senão refaz pela regra segura, na pasta do `layout` (fila pode ser editada à mão).
 pub fn queue_dest(dir: &std::path::Path, layout: Layout, i: &QueueItem) -> std::path::PathBuf {
     let old = std::path::Path::new(&i.dest);
-    let inside = old.starts_with(dir) && !old.components().any(|c| matches!(c, std::path::Component::ParentDir));
+    let inside = old.starts_with(dir)
+        && !old
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
     match old.file_name().and_then(|n| n.to_str()) {
         Some(leaf) if inside && safe_name(leaf) == leaf => old.to_path_buf(),
-        _ => dir.join(layout.file_dir(&i.remote)).join(safe_name(&i.name)),
+        _ => dir
+            .join(layout.file_dir(&i.remote))
+            .join(safe_name(&i.name)),
     }
 }
 
@@ -255,7 +288,11 @@ pub fn same_dest(a: &std::path::Path, b: &std::path::Path) -> bool {
     }
 }
 
-pub fn dest_taken(candidate: &std::path::Path, reserved: &[std::path::PathBuf], check_partials: bool) -> bool {
+pub fn dest_taken(
+    candidate: &std::path::Path,
+    reserved: &[std::path::PathBuf],
+    check_partials: bool,
+) -> bool {
     candidate.exists()
         || (check_partials && anitsu::has_partial_files(candidate))
         || reserved.iter().any(|p| same_dest(p, candidate))
@@ -272,8 +309,15 @@ pub fn unique_dest_with(
         return candidate;
     }
     let path = std::path::Path::new(name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("arquivo");
-    let ext = path.extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("arquivo");
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
     for n in 1..1000 {
         let candidate = dir.join(format!("{stem} ({n}){ext}"));
         if !dest_taken(&candidate, reserved, check_partials) {
@@ -292,7 +336,9 @@ pub fn load_favorites() -> Vec<String> {
 }
 
 pub fn load_favorites_from(path: &std::path::Path) -> Vec<String> {
-    let Ok(raw) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
     let list: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
     let mut out = Vec::new();
     for item in list {
@@ -369,7 +415,11 @@ impl DownloadsState {
     /// Fila vazia no modo demo, senão a que ficou em disco.
     pub fn new(demo: bool, dir: &std::path::Path, layout: Layout) -> Self {
         Self {
-            jobs: Arc::new(Mutex::new(if demo { Vec::new() } else { load_queue(dir, layout) })),
+            jobs: Arc::new(Mutex::new(if demo {
+                Vec::new()
+            } else {
+                load_queue(dir, layout)
+            })),
             gate: Arc::new((Mutex::new(0), Condvar::new())),
             scroll: 0.0,
             plan: None,
@@ -396,7 +446,9 @@ impl DownloadsState {
     /// Algum download da fila está pausado, o que faz o botão virar "Retomar fila". Conta também
     /// quem ainda não começou: a fila restaurada do disco chega toda pausada, esperando o retomar.
     pub fn any_paused(&self) -> bool {
-        self.snapshot().iter().any(|j| j.is_active() && j.pause.load(std::sync::atomic::Ordering::Relaxed))
+        self.snapshot()
+            .iter()
+            .any(|j| j.is_active() && j.pause.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// Tem alguém concluído ou cancelado na fila, para habilitar o "limpar".
@@ -447,7 +499,8 @@ impl DownloadsState {
         if let Ok(mut jobs) = self.jobs.lock()
             && let Some(job) = find_job_mut(&mut jobs, id)
         {
-            job.pause.store(!paused, std::sync::atomic::Ordering::Relaxed);
+            job.pause
+                .store(!paused, std::sync::atomic::Ordering::Relaxed);
             job.reset_speed();
         }
     }
@@ -550,8 +603,17 @@ pub fn enqueue_download(
     if jobs.iter().any(|j| j.is_active() && j.remote == remote) {
         return false;
     }
-    let reserved: Vec<std::path::PathBuf> = jobs.iter().filter(|j| j.is_active()).map(|j| j.dest.clone()).collect();
-    let dest = unique_dest_with(&dir.join(layout.file_dir(&remote)), &safe_name(&name), &reserved, true);
+    let reserved: Vec<std::path::PathBuf> = jobs
+        .iter()
+        .filter(|j| j.is_active())
+        .map(|j| j.dest.clone())
+        .collect();
+    let dest = unique_dest_with(
+        &dir.join(layout.file_dir(&remote)),
+        &safe_name(&name),
+        &reserved,
+        true,
+    );
     jobs.push(new_job(remote, name, dest, size));
     true
 }
@@ -560,9 +622,18 @@ pub fn enqueue_download(
 /// Temporadas juntas repetem nome (`01.mkv`), então só o tamanho diz se é o mesmo episódio.
 fn already_downloaded(dir: &std::path::Path, name: &str, size: i64) -> bool {
     let path = std::path::Path::new(name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("arquivo");
-    let ext = path.extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
-    let same = |file: std::path::PathBuf| std::fs::metadata(file).is_ok_and(|m| size <= 0 || m.len() == size as u64);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("arquivo");
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    let same = |file: std::path::PathBuf| {
+        std::fs::metadata(file).is_ok_and(|m| size <= 0 || m.len() == size as u64)
+    };
     same(dir.join(name)) || (1..100).any(|n| same(dir.join(format!("{stem} ({n}){ext}"))))
 }
 
@@ -575,7 +646,11 @@ pub fn enqueue_plan_files(
     files: Vec<(String, String, i64)>,
 ) {
     let base = dir.join(layout.folder_dir(root));
-    let mut reserved: Vec<std::path::PathBuf> = jobs.iter().filter(|j| j.is_active()).map(|j| j.dest.clone()).collect();
+    let mut reserved: Vec<std::path::PathBuf> = jobs
+        .iter()
+        .filter(|j| j.is_active())
+        .map(|j| j.dest.clone())
+        .collect();
     for (remote, rel, size) in files {
         if jobs.iter().any(|j| j.is_active() && j.remote == remote) {
             continue;
@@ -584,7 +659,11 @@ pub fn enqueue_plan_files(
         if layout == Layout::Anime {
             // Baixar uma letra inteira ainda separa por anime; fora do índice vale a pasta baixada.
             let indexed = remote.split('/').any(|p| p.starts_with("Letra "));
-            let parent = if indexed { dir.join(layout.file_dir(&remote)) } else { base.clone() };
+            let parent = if indexed {
+                dir.join(layout.file_dir(&remote))
+            } else {
+                base.clone()
+            };
             let name = safe_name(&leaf);
             if already_downloaded(&parent, &name, size) {
                 continue;
@@ -600,7 +679,10 @@ pub fn enqueue_plan_files(
         }
         let dest = if reserved.iter().any(|p| same_dest(p, &raw_dest)) {
             let parent = raw_dest.parent().unwrap_or(&base);
-            let leaf = raw_dest.file_name().and_then(|n| n.to_str()).unwrap_or("arquivo");
+            let leaf = raw_dest
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("arquivo");
             unique_dest_with(parent, leaf, &reserved, true)
         } else {
             raw_dest
@@ -627,7 +709,12 @@ mod tests {
     }
 
     fn trabalho(nome: &str) -> Job {
-        new_job(format!("https://x/{nome}.mkv"), nome.to_owned(), std::path::PathBuf::from(format!("{nome}.mkv")), 100)
+        new_job(
+            format!("https://x/{nome}.mkv"),
+            nome.to_owned(),
+            std::path::PathBuf::from(format!("{nome}.mkv")),
+            100,
+        )
     }
 
     fn rodando(nome: &str) -> Job {
@@ -646,12 +733,20 @@ mod tests {
         outro.pause = Arc::new(AtomicBool::new(true));
         let estado = fila(vec![esperando, outro]);
 
-        assert!(estado.any_paused(), "sem isso o botão ficaria em pausar e não faria nada");
+        assert!(
+            estado.any_paused(),
+            "sem isso o botão ficaria em pausar e não faria nada"
+        );
         assert!(!estado.any_active(), "nada está rodando ainda");
 
         estado.pause_all(false);
         assert!(!estado.any_paused(), "retomar libera a fila toda");
-        assert!(estado.snapshot().iter().all(|j| !j.pause.load(Ordering::Relaxed)));
+        assert!(
+            estado
+                .snapshot()
+                .iter()
+                .all(|j| !j.pause.load(Ordering::Relaxed))
+        );
     }
 
     #[test]
@@ -666,7 +761,14 @@ mod tests {
         let mut pausado = rodando("pausado");
         pausado.pause = Arc::new(AtomicBool::new(true));
 
-        let estado = fila(vec![rodando("ativo"), concluido, cancelado, com_erro, pausado, trabalho("esperando")]);
+        let estado = fila(vec![
+            rodando("ativo"),
+            concluido,
+            cancelado,
+            com_erro,
+            pausado,
+            trabalho("esperando"),
+        ]);
         assert!(estado.any_paused(), "um começado já estava pausado");
         assert!(estado.any_active());
 
@@ -675,9 +777,18 @@ mod tests {
         assert!(jobs[0].pause.load(Ordering::Relaxed), "o que baixa pausa");
         assert!(!jobs[1].pause.load(Ordering::Relaxed), "concluído não mexe");
         assert!(!jobs[2].pause.load(Ordering::Relaxed), "cancelado não mexe");
-        assert!(!jobs[3].pause.load(Ordering::Relaxed), "quem falhou não mexe");
-        assert!(jobs[4].pause.load(Ordering::Relaxed), "quem já estava pausado continua");
-        assert!(jobs[5].pause.load(Ordering::Relaxed), "quem espera a vez também pausa");
+        assert!(
+            !jobs[3].pause.load(Ordering::Relaxed),
+            "quem falhou não mexe"
+        );
+        assert!(
+            jobs[4].pause.load(Ordering::Relaxed),
+            "quem já estava pausado continua"
+        );
+        assert!(
+            jobs[5].pause.load(Ordering::Relaxed),
+            "quem espera a vez também pausa"
+        );
         assert!(estado.any_paused());
 
         estado.pause_all(false);
@@ -694,12 +805,18 @@ mod tests {
 
         estado.toggle_pause(id, false);
         let job = &estado.snapshot()[0];
-        assert!(job.pause.load(Ordering::Relaxed), "estava baixando, clicar pausa");
+        assert!(
+            job.pause.load(Ordering::Relaxed),
+            "estava baixando, clicar pausa"
+        );
         assert_eq!(job.speed_bps, 0.0, "velocidade antiga não vale mais");
         assert!(job.speed_sample_at.is_none());
 
         estado.toggle_pause(id, true);
-        assert!(!estado.snapshot()[0].pause.load(Ordering::Relaxed), "estava pausado, clicar retoma");
+        assert!(
+            !estado.snapshot()[0].pause.load(Ordering::Relaxed),
+            "estava pausado, clicar retoma"
+        );
     }
 
     #[test]
@@ -708,16 +825,33 @@ mod tests {
         concluido.finished = true;
         let mut com_erro = trabalho("erro");
         com_erro.error = Some("404".to_owned());
-        let estado = fila(vec![rodando("ativo"), trabalho("esperando"), concluido, com_erro]);
+        let estado = fila(vec![
+            rodando("ativo"),
+            trabalho("esperando"),
+            concluido,
+            com_erro,
+        ]);
 
         estado.cancel_all();
         let jobs = estado.snapshot();
-        assert!(jobs[0].cancel.load(Ordering::Relaxed), "quem baixa recebe o sinal");
-        assert!(!jobs[0].cancelled, "ele sai da lista quando a thread terminar");
+        assert!(
+            jobs[0].cancel.load(Ordering::Relaxed),
+            "quem baixa recebe o sinal"
+        );
+        assert!(
+            !jobs[0].cancelled,
+            "ele sai da lista quando a thread terminar"
+        );
         assert!(jobs[1].cancelled, "quem esperava sai na hora");
         assert!(!jobs[2].cancelled, "concluído fica como está");
-        assert!(!jobs[2].cancel.load(Ordering::Relaxed), "sinal de cancelamento é só para quem roda");
-        assert!(!jobs[3].cancelled, "quem falhou mantém o erro para o usuário ver");
+        assert!(
+            !jobs[2].cancel.load(Ordering::Relaxed),
+            "sinal de cancelamento é só para quem roda"
+        );
+        assert!(
+            !jobs[3].cancelled,
+            "quem falhou mantém o erro para o usuário ver"
+        );
         assert!(jobs[3].error.is_some());
     }
 
@@ -735,8 +869,14 @@ mod tests {
         estado.mark_cancelled(&[id3]);
 
         let jobs = estado.snapshot();
-        assert!(jobs[0].cancel.load(Ordering::Relaxed), "só o pedido recebe o sinal");
-        assert!(!jobs[1].cancel.load(Ordering::Relaxed), "o vizinho segue baixando");
+        assert!(
+            jobs[0].cancel.load(Ordering::Relaxed),
+            "só o pedido recebe o sinal"
+        );
+        assert!(
+            !jobs[1].cancel.load(Ordering::Relaxed),
+            "o vizinho segue baixando"
+        );
         assert!(jobs[2].cancelled, "quem não começou é marcado direto");
         assert!(jobs.iter().all(|j| j.id != id2 || !j.cancelled));
     }
@@ -747,7 +887,12 @@ mod tests {
         pronto.finished = true;
         let mut com_erro = trabalho("erro");
         com_erro.error = Some("404".to_owned());
-        let estado = fila(vec![pronto, rodando("ativo"), com_erro, trabalho("esperando")]);
+        let estado = fila(vec![
+            pronto,
+            rodando("ativo"),
+            com_erro,
+            trabalho("esperando"),
+        ]);
         assert!(estado.has_done());
 
         estado.clean_done();
@@ -760,7 +905,10 @@ mod tests {
         let dir = std::path::Path::new("AniGUI-testes/downloads");
         let ocupado = vec![dir.join("Bocchi - 01.mkv")];
         // Sem nada no disco, o primeiro pedido fica com o nome limpo.
-        assert_eq!(unique_dest_with(dir, "Naruto - 01.mkv", &[], false), dir.join("Naruto - 01.mkv"));
+        assert_eq!(
+            unique_dest_with(dir, "Naruto - 01.mkv", &[], false),
+            dir.join("Naruto - 01.mkv")
+        );
         // O mesmo nome já reservado na fila vira " (1)".
         assert_eq!(
             unique_dest_with(dir, "Bocchi - 01.mkv", &ocupado, false),
@@ -778,17 +926,29 @@ mod tests {
         let alto = std::path::Path::new("AniGUI-testes/BOCCHI - 01.MKV");
         let baixo = std::path::Path::new("anigui-testes/bocchi - 01.mkv");
         #[cfg(windows)]
-        assert!(same_dest(alto, baixo), "no Windows o caminho não diferencia caixa");
+        assert!(
+            same_dest(alto, baixo),
+            "no Windows o caminho não diferencia caixa"
+        );
         #[cfg(not(windows))]
-        assert!(!same_dest(alto, baixo), "fora do Windows a comparação é exata");
+        assert!(
+            !same_dest(alto, baixo),
+            "fora do Windows a comparação é exata"
+        );
     }
 
     #[test]
     fn destino_na_fila_conta_como_ocupado() {
         let dir = std::path::Path::new("AniGUI-testes/nao-existe");
         let reservado = dir.join("a.mkv");
-        assert!(dest_taken(&reservado, &[reservado.clone()], false), "a própria fila reserva o nome");
-        assert!(!dest_taken(&dir.join("b.mkv"), &[reservado], false), "nome livre passa");
+        assert!(
+            dest_taken(&reservado, &[reservado.clone()], false),
+            "a própria fila reserva o nome"
+        );
+        assert!(
+            !dest_taken(&dir.join("b.mkv"), &[reservado], false),
+            "nome livre passa"
+        );
     }
 
     #[test]
@@ -801,7 +961,10 @@ mod tests {
             done: 0,
             total: 0,
         };
-        assert_eq!(queue_dest(dir, Layout::Flat, &dentro), std::path::Path::new("C:/AniGUI-testes/downloads/Bocchi - 01.mkv"));
+        assert_eq!(
+            queue_dest(dir, Layout::Flat, &dentro),
+            std::path::Path::new("C:/AniGUI-testes/downloads/Bocchi - 01.mkv")
+        );
 
         // Destino fora da pasta (ou com nome inseguro) volta para o nome tratado.
         let fora = QueueItem {
@@ -811,6 +974,9 @@ mod tests {
             done: 0,
             total: 0,
         };
-        assert_eq!(queue_dest(dir, Layout::Flat, &fora), dir.join("Bocchi - 01.mkv"));
+        assert_eq!(
+            queue_dest(dir, Layout::Flat, &fora),
+            dir.join("Bocchi - 01.mkv")
+        );
     }
 }

@@ -40,10 +40,14 @@ fn save_cache(entries: &[Entry]) -> Result<(), String> {
 /// de anime usa o mesmo espaço de arquivos — negativo garante que um id de mangá nunca reescreva a
 /// capa de um anime.
 pub fn parse_page(body: &serde_json::Value) -> Vec<Entry> {
-    let Some(items) = body["mangas"].as_array() else { return Vec::new() };
+    let Some(items) = body["mangas"].as_array() else {
+        return Vec::new();
+    };
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        let (Some(id), Some(name)) = (item["id"].as_i64(), item["name"].as_str()) else { continue };
+        let (Some(id), Some(name)) = (item["id"].as_i64(), item["name"].as_str()) else {
+            continue;
+        };
         if name.trim().is_empty() {
             continue;
         }
@@ -119,7 +123,10 @@ pub fn series_for<'a>(entries: &'a [Entry], remote: &str) -> Option<&'a Entry> {
         if folder.is_empty() || !remote.starts_with(&folder) {
             continue;
         }
-        if best.map(|b| folder.len() > b.folder().len()).unwrap_or(true) {
+        if best
+            .map(|b| folder.len() > b.folder().len())
+            .unwrap_or(true)
+        {
             best = Some(entry);
         }
     }
@@ -147,7 +154,11 @@ pub fn anilist_id(entry: &Entry) -> Option<i64> {
 /// MyAnimeList) e os ids que aparecem em duas séries (uma delas está com o metadado da outra). É o
 /// relatório do `--mangas`: quem mantém a API corrige em `data/overrides.json`, e não aqui.
 pub fn mal_id_issues(entries: &[Entry]) -> (Vec<String>, Vec<(i64, Vec<String>)>) {
-    let sem = entries.iter().filter(|e| e.mal_id.is_none()).map(|e| e.name.clone()).collect();
+    let sem = entries
+        .iter()
+        .filter(|e| e.mal_id.is_none())
+        .map(|e| e.name.clone())
+        .collect();
     let mut por_id: Vec<(i64, Vec<String>)> = Vec::new();
     for entry in entries {
         let Some(id) = entry.mal_id else { continue };
@@ -190,7 +201,10 @@ mod tests {
         assert_eq!(entries[0].title, "Sabaku no Harem");
         assert_eq!(entries[0].episodes, Some(10));
         assert_eq!(entries[0].year, Some(2014));
-        assert_eq!(entries[0].folder(), "Mangás/Séries Mangás/Letra S/Sabaku no Harem (2014)");
+        assert_eq!(
+            entries[0].folder(),
+            "Mangás/Séries Mangás/Letra S/Sabaku no Harem (2014)"
+        );
     }
 
     #[test]
@@ -216,7 +230,11 @@ mod tests {
                 { "id": 3, "name": "Do MAL (2003)", "source": "mal" }
             ]
         }));
-        assert_eq!(anilist_id(&entries[0]), Some(158536), "o id do Entry é negativo; o do link não");
+        assert_eq!(
+            anilist_id(&entries[0]),
+            Some(158536),
+            "o id do Entry é negativo; o do link não"
+        );
         assert_eq!(anilist_id(&entries[1]), None);
         assert_eq!(anilist_id(&entries[2]), None);
     }
@@ -224,15 +242,25 @@ mod tests {
     #[test]
     fn id_do_mal_vem_da_api_e_nulo_nao_quebra() {
         let entries = parse_page(&body());
-        assert_eq!(entries[0].mal_id, Some(37755), "é o id do botão do MyAnimeList");
-        assert_eq!(entries[1].mal_id, None, "série sem id no MAL não inventa um");
+        assert_eq!(
+            entries[0].mal_id,
+            Some(37755),
+            "é o id do botão do MyAnimeList"
+        );
+        assert_eq!(
+            entries[1].mal_id, None,
+            "série sem id no MAL não inventa um"
+        );
     }
 
     #[test]
     fn titulo_em_ingles_vence_e_nulo_nao_quebra() {
         let entries = parse_page(&body());
         assert_eq!(entries[1].title, "One Piece");
-        assert_eq!(entries[1].episodes, None, "série em andamento vem sem volumes");
+        assert_eq!(
+            entries[1].episodes, None,
+            "série em andamento vem sem volumes"
+        );
         assert_eq!(entries[1].image, "", "capa nula vira string vazia");
     }
 
@@ -272,7 +300,10 @@ mod tests {
         assert_eq!(repetidos[0].0, 10);
         assert_eq!(
             repetidos[0].1,
-            vec!["Com id (2001)".to_owned(), "Outra com o mesmo (2003)".to_owned()]
+            vec![
+                "Com id (2001)".to_owned(),
+                "Outra com o mesmo (2003)".to_owned()
+            ]
         );
 
         // Catálogo sadio não inventa problema.
@@ -284,24 +315,47 @@ mod tests {
     #[test]
     fn serie_do_arquivo_aberto_vem_da_pasta_de_titulo() {
         let entries = entradas();
-        let remote = "Mangás/Séries Mangás/Letra S/Sabaku no Harem (2014)/Sabaku no Harem Vol 01.rar";
+        let remote =
+            "Mangás/Séries Mangás/Letra S/Sabaku no Harem (2014)/Sabaku no Harem Vol 01.rar";
         let serie = series_for(&entries, remote).expect("devia achar a série");
-        assert_eq!(serie.title, "Sabaku no Harem", "é o nome que vai para o presence");
+        assert_eq!(
+            serie.title, "Sabaku no Harem",
+            "é o nome que vai para o presence"
+        );
         assert_eq!(serie.image, "https://s4.anilist.co/x.jpg");
         // Arquivo fora de qualquer pasta do catálogo não tem série.
         assert!(series_for(&entries, "Mangás/Séries Mangás/Letra Z/Outro (2001)/a.rar").is_none());
         // Série sem capa no catálogo ainda é achada: o nome aparece, só a capa fica de fora.
         let sem_capa = "Mangás/Séries Mangás/Letra O/One Piece (1997)/One Piece Vol 01.cbz";
-        assert_eq!(series_for(&entries, sem_capa).map(|entry| entry.title.as_str()), Some("One Piece"));
-        assert_eq!(series_for(&entries, sem_capa).map(|entry| entry.image.as_str()), Some(""));
+        assert_eq!(
+            series_for(&entries, sem_capa).map(|entry| entry.title.as_str()),
+            Some("One Piece")
+        );
+        assert_eq!(
+            series_for(&entries, sem_capa).map(|entry| entry.image.as_str()),
+            Some("")
+        );
     }
 
     #[test]
     fn serie_pega_a_pasta_mais_funda() {
-        let curta = Entry { id: -1, name: "Abara (2005)".into(), path: "Mangás/A".into(), image: "curta".into(), ..Entry::default() };
-        let funda = Entry { id: -2, name: "Chrono".into(), path: "Mangás/A/Abara (2005)".into(), image: "funda".into(), ..Entry::default() };
+        let curta = Entry {
+            id: -1,
+            name: "Abara (2005)".into(),
+            path: "Mangás/A".into(),
+            image: "curta".into(),
+            ..Entry::default()
+        };
+        let funda = Entry {
+            id: -2,
+            name: "Chrono".into(),
+            path: "Mangás/A/Abara (2005)".into(),
+            image: "funda".into(),
+            ..Entry::default()
+        };
         let entries = vec![curta, funda];
-        let serie = series_for(&entries, "Mangás/A/Abara (2005)/Chrono/01.rar").expect("devia achar a versão");
+        let serie = series_for(&entries, "Mangás/A/Abara (2005)/Chrono/01.rar")
+            .expect("devia achar a versão");
         assert_eq!(serie.image, "funda", "a capa é a da pasta mais funda");
         assert_eq!(serie.name, "Chrono");
     }
@@ -311,9 +365,21 @@ mod tests {
         let entries = entradas();
         let pasta = "Mangás/Séries Mangás/Letra S/Sabaku no Harem (2014)";
         assert_eq!(volume_gap(&entries, pasta, 4), Some((4, 10)));
-        assert_eq!(volume_gap(&entries, pasta, 10), None, "completo não ganha selo");
-        assert_eq!(volume_gap(&entries, pasta, 12), None, "sobra não ganha selo");
-        assert_eq!(volume_gap(&entries, pasta, 0), None, "pasta só com subpastas não ganha selo");
+        assert_eq!(
+            volume_gap(&entries, pasta, 10),
+            None,
+            "completo não ganha selo"
+        );
+        assert_eq!(
+            volume_gap(&entries, pasta, 12),
+            None,
+            "sobra não ganha selo"
+        );
+        assert_eq!(
+            volume_gap(&entries, pasta, 0),
+            None,
+            "pasta só com subpastas não ganha selo"
+        );
 
         // Série em andamento (volumes nulos) nunca é marcada.
         let em_andamento = "Mangás/Séries Mangás/Letra O/One Piece (1997)";
@@ -328,6 +394,10 @@ mod tests {
         let hits = crate::catalog::search(&entries, "sabaku");
         assert_eq!(hits.first().map(|e| e.id), Some(-85829));
         // E o ano dentro do nome da pasta não atrapalha a busca por título.
-        assert!(crate::catalog::search(&entries, "one piece").iter().any(|e| e.id == -13));
+        assert!(
+            crate::catalog::search(&entries, "one piece")
+                .iter()
+                .any(|e| e.id == -13)
+        );
     }
 }

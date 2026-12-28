@@ -14,7 +14,13 @@ pub(crate) fn loading_bar_rect(body: Rect) -> Rect {
 
 /// O "abrindo mangá" com a barra do arquivo que está descendo, no lugar do texto seco: mesma
 /// linguagem do cartão de download (trilho de borda, preenchimento no acento, tamanho embaixo).
-fn reader_loading(p: &egui::Painter, body: Rect, msg: &str, color: Color32, progress: Option<(u64, u64)>) {
+fn reader_loading(
+    p: &egui::Painter,
+    body: Rect,
+    msg: &str,
+    color: Color32,
+    progress: Option<(u64, u64)>,
+) {
     let Some((done, total)) = progress else {
         let x = body.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
         text(p, pos2(x, body.center().y), msg, font(13.0, 500), color);
@@ -29,9 +35,19 @@ fn reader_loading(p: &egui::Painter, body: Rect, msg: &str, color: Color32, prog
         let cheio = Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height()));
         p.rect_filled(cheio, CornerRadius::same(4), PRIMARY());
     }
-    let detalhe = format!("{} / {}", format_size(done as i64), format_size(total as i64));
+    let detalhe = format!(
+        "{} / {}",
+        format_size(done as i64),
+        format_size(total as i64)
+    );
     let dx = bar.center().x - text_width_p(p, &detalhe, font(12.0, 400)) / 2.0;
-    text(p, pos2(dx, bar.bottom() + 10.0), &detalhe, font(12.0, 400), MUTED());
+    text(
+        p,
+        pos2(dx, bar.bottom() + 10.0),
+        &detalhe,
+        font(12.0, 400),
+        MUTED(),
+    );
 }
 
 /// Altura das pílulas da barra do leitor (FIT, modo, MAL) e o respiro entre elas.
@@ -108,31 +124,51 @@ impl App {
     /// que os cliques pediram.
     fn reader_draw(&self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) -> ReaderAction {
         let mut action = ReaderAction::default();
-        let Some(view) = self.reader.current.as_ref().map(ReaderView::of) else { return action };
+        let Some(view) = self.reader.current.as_ref().map(ReaderView::of) else {
+            return action;
+        };
         p.rect_filled(full, CornerRadius::ZERO, Color32::from_rgb(9, 9, 12));
 
         let bar = Rect::from_min_size(full.min, vec2(full.width(), 46.0));
         p.rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(14, 14, 18));
-        text(p, pos2(bar.left() + 18.0, bar.center().y - 9.0), &view.title, font(13.5, 600), FOREGROUND());
-        text(p, pos2(bar.center().x, bar.center().y - 9.0), &view.counter, font(13.0, 500), MUTED());
+        text(
+            p,
+            pos2(bar.left() + 18.0, bar.center().y - 9.0),
+            &view.title,
+            font(13.5, 600),
+            FOREGROUND(),
+        );
+        text(
+            p,
+            pos2(bar.center().x, bar.center().y - 9.0),
+            &view.counter,
+            font(13.0, 500),
+            MUTED(),
+        );
 
         // Controles, da direita para a esquerda: fechar, zoom, encaixe e modo de leitura.
-        let close = Rect::from_min_size(pos2(bar.right() - 46.0, bar.center().y - 15.0), vec2(30.0, 30.0));
-        let close_clicked =
-            icon_button(
-                ui,
-                p,
-                ButtonSpec {
-                    rect: close,
-                    id: ui.scope_id().with("reader-close"),
-                    enabled: true,
-                    tooltip: "Fechar (Esc)",
-                },
-                Icon::X,
-                FOREGROUND(),
-            ).clicked();
+        let close = Rect::from_min_size(
+            pos2(bar.right() - 46.0, bar.center().y - 15.0),
+            vec2(30.0, 30.0),
+        );
+        let close_clicked = icon_button(
+            ui,
+            p,
+            ButtonSpec {
+                rect: close,
+                id: ui.scope_id().with("reader-close"),
+                enabled: true,
+                tooltip: "Fechar (Esc)",
+            },
+            Icon::X,
+            FOREGROUND(),
+        )
+        .clicked();
         let zoom_rect = Rect::from_min_size(
-            pos2(close.left() - ZOOM_PILL_W - PILL_GAP, bar.center().y - PILL_H / 2.0),
+            pos2(
+                close.left() - ZOOM_PILL_W - PILL_GAP,
+                bar.center().y - PILL_H / 2.0,
+            ),
             vec2(ZOOM_PILL_W, PILL_H),
         );
         let zoom_clicked = reader_pill(
@@ -148,7 +184,13 @@ impl App {
         )
         .clicked();
         // No contínuo a coluna já acompanha a largura: o encaixe não tem o que alternar.
-        let fit_rect = Rect::from_min_size(pos2(zoom_rect.left() - PILL_W - PILL_GAP, bar.center().y - PILL_H / 2.0), vec2(PILL_W, PILL_H));
+        let fit_rect = Rect::from_min_size(
+            pos2(
+                zoom_rect.left() - PILL_W - PILL_GAP,
+                bar.center().y - PILL_H / 2.0,
+            ),
+            vec2(PILL_W, PILL_H),
+        );
         let fit_clicked = !view.mode.is_webtoon()
             && reader_pill(
                 ui,
@@ -161,9 +203,16 @@ impl App {
                 },
                 "FIT",
             )
-                .clicked();
-        let mode_left = if view.mode.is_webtoon() { fit_rect.left() } else { fit_rect.left() - PILL_W - PILL_GAP };
-        let mode_rect = Rect::from_min_size(pos2(mode_left, bar.center().y - PILL_H / 2.0), vec2(PILL_W, PILL_H));
+            .clicked();
+        let mode_left = if view.mode.is_webtoon() {
+            fit_rect.left()
+        } else {
+            fit_rect.left() - PILL_W - PILL_GAP
+        };
+        let mode_rect = Rect::from_min_size(
+            pos2(mode_left, bar.center().y - PILL_H / 2.0),
+            vec2(PILL_W, PILL_H),
+        );
         let mode_clicked = reader_pill(
             ui,
             p,
@@ -180,7 +229,13 @@ impl App {
         // botão leva para lá, com a marca em vez do texto.
         let mal_id = self.reader_mal_id();
         let anilist_id = self.reader_anilist_id();
-        let mal_rect = Rect::from_min_size(pos2(mode_rect.left() - PILL_W - PILL_GAP, bar.center().y - PILL_H / 2.0), vec2(PILL_W, PILL_H));
+        let mal_rect = Rect::from_min_size(
+            pos2(
+                mode_rect.left() - PILL_W - PILL_GAP,
+                bar.center().y - PILL_H / 2.0,
+            ),
+            vec2(PILL_W, PILL_H),
+        );
         let mal_clicked = if mal_id.is_some() {
             reader_pill(
                 ui,
@@ -193,7 +248,7 @@ impl App {
                 },
                 "MAL",
             )
-                .clicked()
+            .clicked()
         } else if anilist_id.is_some() {
             reader_pill_anilist(
                 ui,
@@ -205,7 +260,7 @@ impl App {
                     tooltip: "Abrir no AniList",
                 },
             )
-                .clicked()
+            .clicked()
         } else {
             false
         };
@@ -238,7 +293,14 @@ impl App {
 
     /// Uma página por vez: encaixa na janela (ou na largura), arrasta quando passa da tela e vira
     /// clicando numa metade — invertida em RTL.
-    fn reader_paged(&self, ui: &mut egui::Ui, p: &egui::Painter, body: Rect, view: &ReaderView, action: &mut ReaderAction) {
+    fn reader_paged(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        body: Rect,
+        view: &ReaderView,
+        action: &mut ReaderAction,
+    ) {
         // Encaixe: `FIT` usa a largura toda (a altura pede arrasto); o normal cabe inteiro na janela
         // e nunca amplia além do tamanho original.
         let fit_scale = |size: egui::Vec2| {
@@ -259,7 +321,13 @@ impl App {
             );
         } else if let Some(err) = &view.error {
             let x = body.center().x - text_width_p(p, err, font(13.0, 500)) / 2.0;
-            text(p, pos2(x, body.center().y), err, font(13.0, 500), Color32::from_rgb(220, 120, 120));
+            text(
+                p,
+                pos2(x, body.center().y),
+                err,
+                font(13.0, 500),
+                Color32::from_rgb(220, 120, 120),
+            );
         } else {
             reader_loading(p, body, "Abrindo mangá…", MUTED(), view.loading);
         }
@@ -270,16 +338,29 @@ impl App {
             action.zoom = Some(wheel);
         }
         // Arrastar move a página ampliada; clicar numa metade vira (invertido em RTL).
-        let area = ui.interact(body, ui.scope_id().with("reader-body"), Sense::click_and_drag());
+        let area = ui.interact(
+            body,
+            ui.scope_id().with("reader-body"),
+            Sense::click_and_drag(),
+        );
         if area.dragged() {
-            let moved = clamp_pan(view.pan + area.drag_delta(), scaled.unwrap_or(body.size()), body.size());
+            let moved = clamp_pan(
+                view.pan + area.drag_delta(),
+                scaled.unwrap_or(body.size()),
+                body.size(),
+            );
             action.pan = Some(moved);
         }
         if area.clicked() {
-            let left = area.interact_pointer_pos().map(|pos| pos.x < body.center().x).unwrap_or(false);
+            let left = area
+                .interact_pointer_pos()
+                .map(|pos| pos.x < body.center().x)
+                .unwrap_or(false);
             match reader_half_nav(view.mode, left) {
                 ReaderNav::Prev => action.goto = Some(view.index.saturating_sub(1)),
-                ReaderNav::Next if view.index >= view.pages.saturating_sub(1) => action.next_chapter = true,
+                ReaderNav::Next if view.index >= view.pages.saturating_sub(1) => {
+                    action.next_chapter = true
+                }
                 ReaderNav::Next => action.goto = Some(view.index + 1),
                 ReaderNav::First => action.goto = Some(0),
                 ReaderNav::Last => action.goto = Some(view.pages.saturating_sub(1)),
@@ -289,7 +370,14 @@ impl App {
 
     /// Coluna contínua: as páginas empilham na largura da janela e a rolagem substitui a virada.
     /// Página ainda não decodificada vira bloco vazio, para o layout não pular quando ela chega.
-    fn reader_webtoon(&self, ui: &mut egui::Ui, p: &egui::Painter, body: Rect, view: &ReaderView, action: &mut ReaderAction) {
+    fn reader_webtoon(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        body: Rect,
+        view: &ReaderView,
+        action: &mut ReaderAction,
+    ) {
         if view.pages == 0 {
             let (msg, color) = match &view.error {
                 Some(err) => (err.as_str(), Color32::from_rgb(220, 120, 120)),
@@ -321,26 +409,43 @@ impl App {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         let clipped = p.with_clip_rect(p.clip_rect().intersect(body));
         for index in 0..view.pages {
-            let rect = Rect::from_min_size(pos2(left, body.top() + tops[index] - scroll), vec2(width, heights[index]));
+            let rect = Rect::from_min_size(
+                pos2(left, body.top() + tops[index] - scroll),
+                vec2(width, heights[index]),
+            );
             if !body.intersects(rect) {
                 continue;
             }
             match view.cache.get(&index) {
                 Some(tex) => clipped.image(tex.id(), rect, uv, Color32::WHITE),
-                None => clipped.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(18, 18, 24)),
+                None => {
+                    clipped.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(18, 18, 24))
+                }
             };
         }
 
         // O contador segue a página que ocupa o centro da janela: é o que se está lendo.
         let index = webtoon_page_at(&tops, scroll + body.height() * 0.5);
-        action.webtoon = Some(WebtoonRest { scroll, step: body.height(), index });
+        action.webtoon = Some(WebtoonRest {
+            scroll,
+            step: body.height(),
+            index,
+        });
     }
 }
 
 /// Altura de cada página na coluna contínua: `largura × proporção`. Página ainda não decodificada
 /// usa a proporção da primeira que já chegou (ou 1,4), então o layout não pula quando ela chega.
-pub(crate) fn webtoon_layout(pages: usize, width: f32, ratios: &std::collections::HashMap<usize, f32>) -> (Vec<f32>, Vec<f32>) {
-    let fallback = ratios.get(&0).copied().or_else(|| ratios.values().next().copied()).unwrap_or(1.4);
+pub(crate) fn webtoon_layout(
+    pages: usize,
+    width: f32,
+    ratios: &std::collections::HashMap<usize, f32>,
+) -> (Vec<f32>, Vec<f32>) {
+    let fallback = ratios
+        .get(&0)
+        .copied()
+        .or_else(|| ratios.values().next().copied())
+        .unwrap_or(1.4);
     let mut tops = Vec::with_capacity(pages);
     let mut heights = Vec::with_capacity(pages);
     let mut y = 0.0;
@@ -372,7 +477,10 @@ pub(crate) fn webtoon_page_at(tops: &[f32], focus: f32) -> usize {
 /// Arrasto preso à imagem: nunca sobra vazio além da borda quando a página é maior que a janela.
 pub(crate) fn clamp_pan(pan: egui::Vec2, image: egui::Vec2, body: egui::Vec2) -> egui::Vec2 {
     let limit = ((image - body) / 2.0).max(egui::Vec2::ZERO);
-    egui::vec2(pan.x.clamp(-limit.x, limit.x), pan.y.clamp(-limit.y, limit.y))
+    egui::vec2(
+        pan.x.clamp(-limit.x, limit.x),
+        pan.y.clamp(-limit.y, limit.y),
+    )
 }
 
 /// O que os cliques do leitor pedem, para aplicar depois de desenhar.

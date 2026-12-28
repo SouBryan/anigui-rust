@@ -50,7 +50,8 @@ struct Api {
     free: unsafe extern "C" fn(*mut c_void),
     render_create: unsafe extern "C" fn(*mut RenderCtx, Handle, *mut RenderParam) -> c_int,
     render: unsafe extern "C" fn(RenderCtx, *mut RenderParam) -> c_int,
-    render_set_update: unsafe extern "C" fn(RenderCtx, Option<extern "C" fn(*mut c_void)>, *mut c_void),
+    render_set_update:
+        unsafe extern "C" fn(RenderCtx, Option<extern "C" fn(*mut c_void)>, *mut c_void),
     render_free: unsafe extern "C" fn(RenderCtx),
     terminate_destroy: unsafe extern "C" fn(Handle),
     request_log_messages: unsafe extern "C" fn(Handle, *const c_char) -> c_int,
@@ -95,7 +96,9 @@ unsafe impl Sync for Api {}
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 
 fn api() -> Result<&'static Api, String> {
-    API.get_or_init(|| unsafe { load() }).as_ref().map_err(Clone::clone)
+    API.get_or_init(|| unsafe { load() })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 #[cfg(target_os = "windows")]
@@ -110,7 +113,9 @@ unsafe fn load() -> Result<Api, String> {
     if let Ok(custom) = std::env::var("ANIGUI_LIBMPV") {
         tried.push(std::path::PathBuf::from(custom));
     }
-    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
     // Também até três pastas acima do exe: a build de debug roda em target/debug, com o libmpv
     // na raiz do desktopApp.
     let mut dirs: Vec<std::path::PathBuf> = exe_dir.iter().cloned().collect();
@@ -155,7 +160,8 @@ unsafe fn load() -> Result<Api, String> {
     }
     // O toast corta em 96 colunas: o aviso acionável vem antes do detalhe do dyld.
     #[cfg(target_os = "macos")]
-    const MSG: &str = "libmpv não carregou (macOS 15+ tem player embutido): use MPV ou VLC externo.";
+    const MSG: &str =
+        "libmpv não carregou (macOS 15+ tem player embutido): use MPV ou VLC externo.";
     #[cfg(not(target_os = "macos"))]
     const MSG: &str = "libmpv não encontrado: instale o pacote mpv/libmpv ou defina ANIGUI_LIBMPV.";
     // O detalhe (todos os caminhos tentados) vai para o stderr, que no debug vira anigui-debug.log.
@@ -186,18 +192,45 @@ fn build_api(lib: libloading::Library) -> Result<Api, String> {
     Ok(Api {
         create: f!("mpv_create", unsafe extern "C" fn() -> Handle),
         init: f!("mpv_initialize", unsafe extern "C" fn(Handle) -> c_int),
-        set_option: f!("mpv_set_option_string", unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int),
-        command: f!("mpv_command", unsafe extern "C" fn(Handle, *mut *const c_char) -> c_int),
-        get_property: f!("mpv_get_property", unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int),
-        get_property_string: f!("mpv_get_property_string", unsafe extern "C" fn(Handle, *const c_char) -> *mut c_char),
+        set_option: f!(
+            "mpv_set_option_string",
+            unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int
+        ),
+        command: f!(
+            "mpv_command",
+            unsafe extern "C" fn(Handle, *mut *const c_char) -> c_int
+        ),
+        get_property: f!(
+            "mpv_get_property",
+            unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int
+        ),
+        get_property_string: f!(
+            "mpv_get_property_string",
+            unsafe extern "C" fn(Handle, *const c_char) -> *mut c_char
+        ),
         free: f!("mpv_free", unsafe extern "C" fn(*mut c_void)),
-        render_create: f!("mpv_render_context_create", unsafe extern "C" fn(*mut RenderCtx, Handle, *mut RenderParam) -> c_int),
-        render: f!("mpv_render_context_render", unsafe extern "C" fn(RenderCtx, *mut RenderParam) -> c_int),
-        render_set_update: f!("mpv_render_context_set_update_callback", unsafe extern "C" fn(RenderCtx, Option<extern "C" fn(*mut c_void)>, *mut c_void)),
+        render_create: f!(
+            "mpv_render_context_create",
+            unsafe extern "C" fn(*mut RenderCtx, Handle, *mut RenderParam) -> c_int
+        ),
+        render: f!(
+            "mpv_render_context_render",
+            unsafe extern "C" fn(RenderCtx, *mut RenderParam) -> c_int
+        ),
+        render_set_update: f!(
+            "mpv_render_context_set_update_callback",
+            unsafe extern "C" fn(RenderCtx, Option<extern "C" fn(*mut c_void)>, *mut c_void)
+        ),
         render_free: f!("mpv_render_context_free", unsafe extern "C" fn(RenderCtx)),
         terminate_destroy: f!("mpv_terminate_destroy", unsafe extern "C" fn(Handle)),
-        request_log_messages: f!("mpv_request_log_messages", unsafe extern "C" fn(Handle, *const c_char) -> c_int),
-        wait_event: f!("mpv_wait_event", unsafe extern "C" fn(Handle, f64) -> *mut MpvEvent),
+        request_log_messages: f!(
+            "mpv_request_log_messages",
+            unsafe extern "C" fn(Handle, *const c_char) -> c_int
+        ),
+        wait_event: f!(
+            "mpv_wait_event",
+            unsafe extern "C" fn(Handle, f64) -> *mut MpvEvent
+        ),
     })
 }
 
@@ -284,7 +317,10 @@ impl Player {
             render_ctx: std::ptr::null_mut(),
             url,
             started: false,
-            repaint: Box::new(RepaintSignal { ctx, dirty: AtomicBool::new(true) }),
+            repaint: Box::new(RepaintSignal {
+                ctx,
+                dirty: AtomicBool::new(true),
+            }),
             target: None,
             quad: None,
             error: None,
@@ -311,12 +347,16 @@ impl Player {
                 if msg.text.is_null() {
                     continue;
                 }
-                let text = unsafe { std::ffi::CStr::from_ptr(msg.text) }.to_string_lossy().into_owned();
+                let text = unsafe { std::ffi::CStr::from_ptr(msg.text) }
+                    .to_string_lossy()
+                    .into_owned();
                 // Em debug o console do run-debug.cmd mostra o erro inteiro (o toast corta).
                 let prefix = if msg._prefix.is_null() {
                     String::new()
                 } else {
-                    unsafe { std::ffi::CStr::from_ptr(msg._prefix) }.to_string_lossy().into_owned()
+                    unsafe { std::ffi::CStr::from_ptr(msg._prefix) }
+                        .to_string_lossy()
+                        .into_owned()
                 };
                 eprintln!("mpv[{prefix}] {text}");
                 // Guarda a primeira linha do erro (ex.: o motivo do TLS) sem virar aviso ainda:
@@ -362,15 +402,22 @@ impl Player {
                 get_proc_address_ctx: gl as *const glow::Context as *mut c_void,
             };
             let mut params = [
-                RenderParam { kind: PARAM_API_TYPE, data: b"opengl\0".as_ptr() as *mut c_void },
+                RenderParam {
+                    kind: PARAM_API_TYPE,
+                    data: b"opengl\0".as_ptr() as *mut c_void,
+                },
                 RenderParam {
                     kind: PARAM_OPENGL_INIT,
                     data: (&mut init as *mut OpenglInit) as *mut c_void,
                 },
-                RenderParam { kind: 0, data: std::ptr::null_mut() },
+                RenderParam {
+                    kind: 0,
+                    data: std::ptr::null_mut(),
+                },
             ];
             let mut rc: RenderCtx = std::ptr::null_mut();
-            let code = unsafe { (self.api.render_create)(&mut rc, self.handle, params.as_mut_ptr()) };
+            let code =
+                unsafe { (self.api.render_create)(&mut rc, self.handle, params.as_mut_ptr()) };
             if code != 0 || rc.is_null() {
                 self.error = Some(format!("render_context_create falhou ({code})"));
                 return;
@@ -447,10 +494,22 @@ impl Player {
                 let flip: c_int = 0;
                 let block: c_int = 0;
                 let mut params = [
-                    RenderParam { kind: PARAM_OPENGL_FBO, data: (&mut fbo as *mut OpenglFbo) as *mut c_void },
-                    RenderParam { kind: PARAM_FLIP_Y, data: (&flip as *const c_int) as *mut c_void },
-                    RenderParam { kind: PARAM_BLOCK_FOR_TARGET, data: (&block as *const c_int) as *mut c_void },
-                    RenderParam { kind: 0, data: std::ptr::null_mut() },
+                    RenderParam {
+                        kind: PARAM_OPENGL_FBO,
+                        data: (&mut fbo as *mut OpenglFbo) as *mut c_void,
+                    },
+                    RenderParam {
+                        kind: PARAM_FLIP_Y,
+                        data: (&flip as *const c_int) as *mut c_void,
+                    },
+                    RenderParam {
+                        kind: PARAM_BLOCK_FOR_TARGET,
+                        data: (&block as *const c_int) as *mut c_void,
+                    },
+                    RenderParam {
+                        kind: 0,
+                        data: std::ptr::null_mut(),
+                    },
                 ];
                 (self.api.render)(self.render_ctx, params.as_mut_ptr());
             }
@@ -459,7 +518,12 @@ impl Player {
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             gl.viewport(px.left_px, px.from_bottom_px, px.width_px, px.height_px);
             gl.enable(glow::SCISSOR_TEST);
-            gl.scissor(clip.left_px, clip.from_bottom_px, clip.width_px, clip.height_px);
+            gl.scissor(
+                clip.left_px,
+                clip.from_bottom_px,
+                clip.width_px,
+                clip.height_px,
+            );
             gl.disable(glow::DEPTH_TEST);
             gl.disable(glow::STENCIL_TEST);
             gl.disable(glow::CULL_FACE);
@@ -530,7 +594,9 @@ impl Player {
 
     /// Segundos já em cache à frente da posição atual (o trecho claro da barra de progresso).
     pub fn cache_ahead(&self) -> f64 {
-        self.get_double("demuxer-cache-time").unwrap_or(0.0).max(0.0)
+        self.get_double("demuxer-cache-time")
+            .unwrap_or(0.0)
+            .max(0.0)
     }
 
     /// Formato do vídeo em exibição: o mpv já aplica SAR e rotação em `dwidth`/`dheight`.
@@ -553,7 +619,6 @@ impl Player {
     pub fn muted(&self) -> bool {
         self.get_flag("mute").unwrap_or(false)
     }
-
 
     pub fn toggle_mute(&self) {
         self.command(&["set", "mute", if self.muted() { "no" } else { "yes" }]);
@@ -616,8 +681,12 @@ impl Player {
     /// Capítulos do arquivo (título e início). Vazio quando o container não traz capítulos —
     /// abertura e encerramento vêm daqui.
     pub fn chapters(&self) -> Vec<Chapter> {
-        let Some(raw) = self.get_json("chapter-list") else { return Vec::new() };
-        let Some(list) = raw.as_array() else { return Vec::new() };
+        let Some(raw) = self.get_json("chapter-list") else {
+            return Vec::new();
+        };
+        let Some(list) = raw.as_array() else {
+            return Vec::new();
+        };
         list.iter()
             .filter_map(|c| {
                 Some(Chapter {
@@ -630,8 +699,12 @@ impl Player {
 
     /// Faixas de áudio e legenda disponíveis, na ordem que o mpv reporta.
     pub fn tracks(&self) -> Vec<Track> {
-        let Some(raw) = self.get_json("track-list") else { return Vec::new() };
-        let Some(list) = raw.as_array() else { return Vec::new() };
+        let Some(raw) = self.get_json("track-list") else {
+            return Vec::new();
+        };
+        let Some(list) = raw.as_array() else {
+            return Vec::new();
+        };
         list.iter()
             .filter_map(|t| {
                 let kind = t["type"].as_str()?;
@@ -668,7 +741,9 @@ impl Player {
         if ptr.is_null() {
             return None;
         }
-        let text = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        let text = unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
         unsafe { (self.api.free)(ptr as *mut c_void) };
         serde_json::from_str(&text).ok()
     }
@@ -744,15 +819,37 @@ unsafe fn make_target(gl: &glow::Context, w: i32, h: i32) -> Option<Target> {
             glow::UNSIGNED_BYTE,
             glow::PixelUnpackData::Slice(None),
         );
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MIN_FILTER,
+            glow::LINEAR as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MAG_FILTER,
+            glow::LINEAR as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_WRAP_S,
+            glow::CLAMP_TO_EDGE as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_WRAP_T,
+            glow::CLAMP_TO_EDGE as i32,
+        );
         gl.bind_texture(glow::TEXTURE_2D, None);
 
         let fbo = gl.create_framebuffer().ok()?;
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
+        gl.framebuffer_texture_2d(
+            glow::FRAMEBUFFER,
+            glow::COLOR_ATTACHMENT0,
+            glow::TEXTURE_2D,
+            Some(tex),
+            0,
+        );
         let ok = gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
         gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         if !ok {
@@ -821,7 +918,12 @@ unsafe fn make_quad(gl: &glow::Context) -> Option<Quad> {
         gl.bind_vertex_array(None);
 
         let tex_uniform = gl.get_uniform_location(program, "tex");
-        Some(Quad { program, vao, _vbo: vbo, tex_uniform })
+        Some(Quad {
+            program,
+            vao,
+            _vbo: vbo,
+            tex_uniform,
+        })
     }
 }
 
@@ -869,7 +971,9 @@ fn resolve_gl(name: &str) -> *mut c_void {
     static GETTER: OnceLock<Option<Getter>> = OnceLock::new();
     let Some(getter) = *GETTER.get_or_init(|| unsafe {
         for lib in ["libGL.so.1", "libEGL.so.1"] {
-            let Ok(lib) = libloading::Library::new(lib) else { continue };
+            let Ok(lib) = libloading::Library::new(lib) else {
+                continue;
+            };
             let lib: &'static libloading::Library = Box::leak(Box::new(lib));
             for sym in ["glXGetProcAddressARB", "eglGetProcAddress"] {
                 if let Ok(f) = lib.get::<Getter>(sym.as_bytes()) {
@@ -894,7 +998,9 @@ fn resolve_gl(name: &str) -> *mut c_void {
     let lib = OPENGL.get_or_init(|| unsafe {
         libloading::Library::new("/System/Library/Frameworks/OpenGL.framework/OpenGL").ok()
     });
-    let Some(lib) = lib else { return std::ptr::null_mut() };
+    let Some(lib) = lib else {
+        return std::ptr::null_mut();
+    };
     match unsafe { lib.get::<*mut c_void>(name.as_bytes()) } {
         Ok(sym) => *sym,
         Err(_) => std::ptr::null_mut(),
@@ -1001,11 +1107,20 @@ mod tests {
     fn take_frame_dirty_throttles_idle_ui_repaints() {
         let dirty = AtomicBool::new(true);
         assert!(take_frame_dirty(&dirty, false));
-        assert!(!take_frame_dirty(&dirty, false), "repaint de cursor/foco sem quadro novo reutiliza o FBO");
-        assert!(take_frame_dirty(&dirty, true), "resize do FBO sempre exige render novo");
+        assert!(
+            !take_frame_dirty(&dirty, false),
+            "repaint de cursor/foco sem quadro novo reutiliza o FBO"
+        );
+        assert!(
+            take_frame_dirty(&dirty, true),
+            "resize do FBO sempre exige render novo"
+        );
         dirty.store(true, Ordering::Release);
         assert!(take_frame_dirty(&dirty, true));
-        assert!(!dirty.load(Ordering::Acquire), "flag deve ter sido consumida mesmo no resize");
+        assert!(
+            !dirty.load(Ordering::Acquire),
+            "flag deve ter sido consumida mesmo no resize"
+        );
     }
 
     /// Fechar o card sai do fullscreen, esconde o vídeo e fecha o menu de trilhas, que é o que o

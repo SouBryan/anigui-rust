@@ -62,13 +62,21 @@ pub fn discord_client_id() -> &'static str {
 /// (só o ícone muda).
 pub fn discord_client_id_generic() -> &'static str {
     let generic = get().discord_client_id_generic.trim();
-    if generic.is_empty() { discord_client_id() } else { generic }
+    if generic.is_empty() {
+        discord_client_id()
+    } else {
+        generic
+    }
 }
 
 /// Id do estilo genérico para mangá; sem um configurado, usa a de anime.
 pub fn discord_client_id_generic_manga() -> &'static str {
     let manga = get().discord_client_id_generic_manga.trim();
-    if manga.is_empty() { discord_client_id_generic() } else { manga }
+    if manga.is_empty() {
+        discord_client_id_generic()
+    } else {
+        manga
+    }
 }
 
 #[cfg(test)]
@@ -78,7 +86,10 @@ mod tests {
     #[test]
     fn config_parses() {
         for raw in [get().site_url.as_str(), nuvem_url(), supabase_url()] {
-            assert!(raw.starts_with("https://"), "URL esperada com https://: {raw}");
+            assert!(
+                raw.starts_with("https://"),
+                "URL esperada com https://: {raw}"
+            );
             assert!(!raw.ends_with('/'));
             let parsed = url::Url::parse(raw).expect("URL válida na config");
             assert!(parsed.host_str().is_some());
@@ -87,7 +98,10 @@ mod tests {
     #[test]
     fn url_sai_sem_espaco_e_sem_barra_no_fim() {
         assert_eq!(clean_url("  https://exemplo.tld/  "), "https://exemplo.tld");
-        assert_eq!(clean_url("https://exemplo.tld/base/"), "https://exemplo.tld/base");
+        assert_eq!(
+            clean_url("https://exemplo.tld/base/"),
+            "https://exemplo.tld/base"
+        );
         assert_eq!(clean_url("https://exemplo.tld"), "https://exemplo.tld");
     }
 }
