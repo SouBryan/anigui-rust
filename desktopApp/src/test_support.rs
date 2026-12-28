@@ -1,5 +1,6 @@
 //! Montagem comum aos testes: o `App` sem janela e os servidores locais.
 
+use crate::catalog::entry::Entry;
 use crate::library::explorer::View;
 use crate::{App, catalog, playlist, settings};
 /// `App` sem janela e sem rede: no modo demo, que pula o disco, com as preferências no padrão.
@@ -100,4 +101,31 @@ pub(crate) fn playlist_de_teste(id: u64, nomes: &[&str]) -> playlist::Playlist {
             .collect(),
         cover: None,
     }
+}
+
+pub(crate) fn entry(id: i64, name: &str, title: &str) -> Entry {
+    Entry {
+        id,
+        name: name.to_owned(),
+        title: title.to_owned(),
+        ..Entry::default()
+    }
+}
+
+pub(crate) fn pagina_de_mangas() -> serde_json::Value {
+    serde_json::json!({
+        "total": 2,
+        "mangas": [
+            {
+                "id": 85829, "name": "Sabaku no Harem (2014)", "path": "Mangás/Séries Mangás/Letra S",
+                "title": "Sabaku no Harem", "title_english": null, "year": 2014, "score": 7.2,
+                "volumes": 10, "chapters": 41, "image": "https://s4.anilist.co/x.jpg", "mal_id": 37755
+            },
+            {
+                "id": 13, "name": "One Piece (1997)", "path": "Mangás/Séries Mangás/Letra O",
+                "title": "ONE PIECE", "title_english": "One Piece", "year": 1997, "score": 9.2,
+                "volumes": null, "chapters": null, "image": null
+            }
+        ]
+    })
 }

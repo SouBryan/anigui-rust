@@ -1,5 +1,5 @@
 use super::*;
-use crate::anime_of;
+use crate::catalog::entry::anime_of;
 
 #[test]
 fn numero_do_nome_ordena_ep_2_antes_de_ep_10() {

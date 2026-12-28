@@ -1,13 +1,13 @@
 use super::*;
 use crate::cloud;
-use crate::downloads::{CoverCache, QueueItem, clear_done_jobs, dedup_loaded_queue, new_job};
+use crate::downloads::{QueueItem, clear_done_jobs, dedup_loaded_queue, new_job};
 use crate::library::files::{SkipKind, skip_chapter_at, skip_kind};
 use crate::player_ui::{
     VOLUME_HOLD, VOLUME_TAP, VolumeKeys, player_bar_geom, sub_pos_for, volume_after,
     volume_panel_rect,
 };
 use crate::reader_ui::{clamp_pan, loading_bar_rect, webtoon_layout, webtoon_page_at};
-use crate::test_support::{app_de_teste, entrada_do_catalogo, playlist_de_teste, serve_ranges};
+use crate::test_support::{app_de_teste, playlist_de_teste, serve_ranges};
 use crate::ui::format::format_speed;
 
 #[test]
@@ -296,25 +296,6 @@ fn second_click_right_after_opening_a_folder_asks_to_download_it() {
         !is_folder_double(0.5, true),
         "fora da janela do duplo clique"
     );
-}
-
-#[test]
-fn server_noise_goes_after_the_hits_that_match() {
-    let mk = |name: &str, path: &str| cloud::SearchResult {
-        name: name.to_owned(),
-        path: path.to_owned(),
-        kind: "anime".to_owned(),
-    };
-    let results = vec![
-        mk("Radiant", "Animes/Letra R/Radiant"),
-        mk("Re-Zero kara Hajimeru", "Animes/Letra R/Re-Zero"),
-        mk("Ragnastrike Angels", "Animes/Letra R/Ragnastrike Angels"),
-    ];
-    let (matched, others) = split_hits(&results, "re:zero");
-    assert_eq!(matched.len(), 1);
-    assert_eq!(matched[0].name, "Re-Zero kara Hajimeru");
-    assert_eq!(others.len(), 2);
-    assert_eq!(others[0].name, "Radiant", "ordem do servidor é mantida");
 }
 
 #[test]
@@ -777,37 +758,6 @@ fn progress_roundtrips_and_a_corrupt_file_means_empty() {
 }
 
 #[test]
-fn lista_de_manga_filtra_por_letra_e_por_busca() {
-    let e = |name: &str| catalog::Entry {
-        name: name.to_owned(),
-        title: name.to_owned(),
-        ..catalog::Entry::default()
-    };
-    let entries = vec![
-        e("Berserk (1989)"),
-        e("Blue Lock (2018)"),
-        e("Abara (2005)"),
-    ];
-
-    // Sem letra e sem busca: tudo.
-    assert_eq!(filter_mangas(&entries, "", None).len(), 3);
-    // Letra recorta pela inicial do nome da pasta.
-    let b: Vec<String> = filter_mangas(&entries, "", Some('B'))
-        .into_iter()
-        .map(|e| e.name)
-        .collect();
-    assert_eq!(b, vec!["Berserk (1989)", "Blue Lock (2018)"]);
-    // Busca do topo e letra se combinam.
-    let hits: Vec<String> = filter_mangas(&entries, "blue", Some('B'))
-        .into_iter()
-        .map(|e| e.name)
-        .collect();
-    assert_eq!(hits, vec!["Blue Lock (2018)"]);
-    // Busca que só casa fora da letra escolhida não volta.
-    assert!(filter_mangas(&entries, "abara", Some('B')).is_empty());
-}
-
-#[test]
 fn so_volume_de_verdade_conta_para_o_selo_de_incompleto() {
     // Pasta `5-toubun no Hanayome (2017)` real: dois contêineres com os capítulos 1–123.
     assert!(!is_volume("Caps. 1-100.zip"));
@@ -821,12 +771,6 @@ fn so_volume_de_verdade_conta_para_o_selo_de_incompleto() {
         "extensão em maiúsculas conta"
     );
     assert!(is_volume("Cardcaptor Sakura Vol 01.cbr"));
-}
-
-#[test]
-fn mal_url_points_at_the_right_section_of_the_site() {
-    assert_eq!(mal_url(false, 1519), "https://myanimelist.net/anime/1519");
-    assert_eq!(mal_url(true, 37755), "https://myanimelist.net/manga/37755");
 }
 
 #[test]
@@ -1570,72 +1514,6 @@ fn download_speed_ignores_resume_offset_and_measures_real_rate() {
         job.speed_bps
     );
     assert_eq!(format_speed(10_485_760.0), "10.0 MB/s (83.9 Mbps)");
-}
-
-#[test]
-fn cover_cache_evicts_lru_above_budget() {
-    let mut cache = CoverCache::new(100);
-    cache.insert_loaded(1, "a", 40);
-    cache.insert_loaded(2, "b", 40);
-    assert_eq!(cache.get(1), Some(&"a"));
-    // Inserir 40 passa de 100 -> deve evictar id 2 (menos recentemente usado), mantendo 1 e 3.
-    cache.insert_loaded(3, "c", 40);
-    assert_eq!(cache.get(1), Some(&"a"));
-    assert_eq!(cache.get(2), None);
-    assert_eq!(cache.get(3), Some(&"c"));
-}
-
-#[test]
-fn busca_sem_resultado_cai_no_catalogo_local() {
-    let mut app = app_de_teste();
-    app.catalog.query = "naru".to_owned();
-    app.catalog.entries = Some(vec![entrada_do_catalogo("Naruto")]);
-    app.catalog.search_loading = true;
-
-    app.apply_searched(Err("fora do ar".to_owned()));
-
-    assert!(!app.catalog.search_loading, "a busca terminou");
-    assert!(app.rx.is_none());
-    assert_eq!(
-        app.catalog.hits,
-        vec![entrada_do_catalogo("Naruto")],
-        "o catálogo local cobre a consulta"
-    );
-    let guardado = app
-        .catalog
-        .search
-        .as_ref()
-        .expect("a tela precisa saber que não houve resultado");
-    assert!(guardado.results.is_empty());
-    assert_eq!(guardado.query, "naru");
-}
-
-#[test]
-fn busca_do_servidor_manda_sobre_o_catalogo_local() {
-    let mut app = app_de_teste();
-    app.catalog.query = "naru".to_owned();
-    app.catalog.entries = Some(vec![entrada_do_catalogo("Naruto")]);
-    app.catalog.hits = vec![entrada_do_catalogo("Naruto")];
-    app.catalog.search_loading = true;
-
-    app.apply_searched(Ok(SearchResponse {
-        query: "naru".to_owned(),
-        results: vec![cloud::SearchResult {
-            name: "Naruto Shippuden".to_owned(),
-            path: "Animes/Naruto Shippuden".to_owned(),
-            kind: "anime".to_owned(),
-        }],
-    }));
-
-    assert!(!app.catalog.search_loading);
-    assert!(
-        app.catalog.hits.is_empty(),
-        "com resposta do servidor a busca local sai de cena"
-    );
-    assert_eq!(
-        app.catalog.search.as_ref().map(|s| s.results.len()),
-        Some(1)
-    );
 }
 
 #[test]
