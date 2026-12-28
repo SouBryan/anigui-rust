@@ -261,9 +261,8 @@ impl eframe::App for App {
             && !self.catalog.query.trim().is_empty()
             && self.catalog.query != self.catalog.last_query
             && ui.input(|i| i.time) >= self.catalog.search_at
-            && self.rx.is_none()
+            && self.catalog.search_rx.is_none()
         {
-            self.catalog.last_query = self.catalog.query.clone();
             self.run_search(ui.ctx());
         }
 

@@ -10,6 +10,8 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 - **Tela preta piscando ao entrar em tela cheia** no player embutido, no Windows. Sair da tela cheia também
   ficou mais suave.
+- **Enter na busca** agora abre a página com todos os resultados, como a tela já prometia.
+- **"Buscando…" preso na tela** ao abrir uma pasta antes de a busca terminar.
 
 ## [0.7.3] — 2026-12-27
 

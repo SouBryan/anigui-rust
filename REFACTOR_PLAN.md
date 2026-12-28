@@ -186,15 +186,15 @@ Os 77 testes do `main.rs` vão para perto do código que cobrem. Os que precisam
 
 ## 7. Bugs e dúvidas encontrados
 
-Nenhum foi corrigido durante a refatoração, exceto o 13. As referências de arquivo e linha são da estrutura antiga. "Confirmado" quer dizer que rodei uma pequena reprodução fora do projeto; "pela leitura" quer dizer que segui o código, mas não reproduzi.
+Nenhum foi corrigido durante a refatoração, exceto o 13. Depois dela foram corrigidos o 1, o 4 e o 5. As referências de arquivo e linha são da estrutura antiga. "Confirmado" quer dizer que rodei uma pequena reprodução fora do projeto; "pela leitura" quer dizer que segui o código, mas não reproduzi.
 
 | # | Problema | Evidência |
 |---|---|---|
-| 1 | **Enter nunca abre a página de busca.** `header.rs:448` verifica `has_focus()`, mas o egui tira o foco no mesmo quadro em que o Enter é apertado. O app manda o usuário apertar Enter (`header.rs:594`). `lost_focus()` é a verificação documentada. | Confirmado com egui 0.37 |
+| 1 | **Enter nunca abre a página de busca.** `header.rs:448` verifica `has_focus()`, mas o egui tira o foco no mesmo quadro em que o Enter é apertado. O app manda o usuário apertar Enter (`header.rs:594`). `lost_focus()` é a verificação documentada. **Corrigido.** | Confirmado com egui 0.37 |
 | 2 | **Os episódios 20 e 200–209 ficam sem número no cartão do Discord**, em nomes como `Anime - 20.mkv`. O filtro pensado para anos também recusa tudo que começa com "20" (`presence.rs:331`). `S01E20` funciona. | Confirmado |
 | 3 | **Um download cancelado pode voltar depois de reabrir o app.** Cancelar um download em andamento não grava a fila depois que ele para, e a gravação periódica só roda enquanto há algo ativo (`main.rs:3849`, `transfer.rs:130`). | Pela leitura |
-| 4 | **"Buscando…" pode ficar preso.** Abrir uma pasta durante uma busca substitui o `self.rx` compartilhado, então o resultado da busca se perde e `search_loading` fica ligado até o texto mudar. | Pela leitura |
-| 5 | **Abrir a página de busca enquanto uma pasta carrega pode perder o resultado da pasta**, pelo mesmo motivo. Hoje o bug 1 esconde este, então corrigir o 1 o expõe. | Pela leitura |
+| 4 | **"Buscando…" pode ficar preso.** Abrir uma pasta durante uma busca substitui o `self.rx` compartilhado, então o resultado da busca se perde e `search_loading` fica ligado até o texto mudar. **Corrigido.** | Pela leitura |
+| 5 | **Abrir a página de busca enquanto uma pasta carrega pode perder o resultado da pasta**, pelo mesmo motivo. Hoje o bug 1 esconde este, então corrigir o 1 o expõe. **Corrigido.** | Pela leitura |
 | 6 | **Sair da conta não interrompe o que está em andamento.** Uma carga ou renovação de token que termine depois pode restaurar a sessão ou gravá-la de novo. | Pela leitura |
 | 7 | **Qualquer erro de leitura no cofre do sistema troca a chave de cifra** (`vault.rs:78`). Se o cofre falhar na leitura mas aceitar a escrita, a sessão gravada fica ilegível e o usuário precisa entrar de novo. | Pela leitura |
 | 8 | **Capa de playlist ou nome de série errados em títulos parecidos.** `starts_with(folder)` não tem a barra no final, então `Naruto` casa com `Naruto Shippuden` (`playlist_ui.rs:138, 328, 419`). `presence.rs` já evita isso. | Pela leitura |

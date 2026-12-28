@@ -1,7 +1,7 @@
 //! Mensagens das threads para a tela e o que cada uma muda.
 
 use crate::app::{App, Phase};
-use crate::cloud::types::{DirectoryListing, SearchResponse};
+use crate::cloud::types::DirectoryListing;
 use crate::platform::sync::lock;
 use crate::reader::state::ContainerSource;
 use crate::session::client::Failure;
@@ -16,7 +16,6 @@ pub(crate) enum Msg {
     Failed(Failure),
     /// Token salvo recusado: o vault não serve mais, tem que logar de novo.
     SessionExpired(String),
-    Searched(Result<SearchResponse, String>),
 }
 
 /// O que um login bem-sucedido traz de volta: a sessão, a listagem da raiz, o caminho em que ela
@@ -55,7 +54,6 @@ impl App {
             }
             Msg::SessionExpired(e) => self.apply_session_expired(ctx, e),
             Msg::Failed(e) => self.apply_failed(ctx, e),
-            Msg::Searched(result) => self.apply_searched(result),
         }
         ctx.request_repaint();
     }
@@ -64,6 +62,7 @@ impl App {
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
         self.poll_reader(ctx);
         self.poll_session(ctx);
+        self.poll_search();
         // O proxy avisa quando a nuvem recusa o Cookie. Renovar aqui evita o 401 no player:
         // a requisição que falhou fica esperando e é repetida com o Cookie novo.
         let denied = self

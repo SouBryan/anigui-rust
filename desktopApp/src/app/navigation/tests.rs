@@ -50,3 +50,21 @@ fn sair_do_conteiner_fica_na_pasta_dele() {
     assert_eq!(app.explorer.path, "Mangás/Serie");
     assert_eq!(app.explorer.scroll, 0.0);
 }
+
+#[test]
+fn abrir_pasta_durante_a_busca_nao_deixa_buscando_preso() {
+    let ctx = egui::Context::default();
+    let mut app = app_de_teste();
+    app.demo = false;
+    // Sem `refresh_token` a carga falha antes de chegar à rede.
+    app.session.value = Some(serde_json::json!({"access_token": "a"}));
+    app.catalog.query = "naru".to_owned();
+    app.catalog.search_loading = true;
+    app.catalog.search_rx = Some(std::sync::mpsc::channel().1);
+
+    app.go(&ctx, "Animes".to_owned());
+
+    assert!(!app.catalog.search_loading, "o \"Buscando…\" sai da tela");
+    assert!(app.catalog.search_rx.is_none(), "a busca antiga não volta");
+    assert!(app.rx.is_some(), "a pasta está carregando");
+}

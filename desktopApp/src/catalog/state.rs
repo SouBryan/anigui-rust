@@ -124,6 +124,8 @@ pub(crate) struct CatalogState {
     pub(crate) hits: Vec<Entry>,
     pub(crate) search_page: bool,
     pub(crate) search_loading: bool,
+    /// Busca em andamento. Canal só dela: dividir o da pasta fazia uma apagar a resposta da outra.
+    pub(crate) search_rx: Option<Receiver<Result<SearchResponse, String>>>,
     /// O painel do acervo está mostrando o catálogo, não uma pasta.
     pub(crate) catalog_mode: bool,
     /// Catálogo de anime.
@@ -153,6 +155,7 @@ impl Default for CatalogState {
             hits: Vec::new(),
             search_page: false,
             search_loading: false,
+            search_rx: None,
             catalog_mode: false,
             anime: CatalogLoad::default(),
             mangas_mode: false,
@@ -214,6 +217,13 @@ impl CatalogState {
         if self.mangas.poll("catálogo de mangá interrompido") {
             self.manga_filter_for = None;
         }
+    }
+
+    /// Desiste da busca em andamento e esquece o resultado que estava na tela.
+    pub(crate) fn cancel_search(&mut self) {
+        self.search = None;
+        self.search_rx = None;
+        self.search_loading = false;
     }
 
     /// Cobre a busca: com catálogo em memória a filtragem é exata e local.
