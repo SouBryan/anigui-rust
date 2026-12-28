@@ -1,6 +1,6 @@
 //! Rodapé do explorador: contagens, seleção e botões de baixar.
 
-use crate::App;
+use crate::app::App;
 use crate::ui::format::format_size;
 use crate::ui::icons::Icon;
 use crate::ui::kit::{

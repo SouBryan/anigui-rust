@@ -1,11 +1,12 @@
 //! Escolhe o que o cartão mostra a cada quadro.
 
+use crate::app::App;
 use crate::catalog::links::mal_url;
 use crate::catalog::manga;
 use crate::library::files::is_audio;
 use crate::platform::clock;
+use crate::presence;
 use crate::presence::resolve;
-use crate::{App, presence};
 
 impl App {
     pub(crate) fn update_presence(&mut self) {

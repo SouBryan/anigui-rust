@@ -1,10 +1,11 @@
 //! Execução dos downloads em threads, com limite de simultâneos.
 
+use crate::app::App;
+use crate::cloud;
 use crate::cloud::download::ParallelSpec;
 use crate::downloads::queue::{apply_job_progress, enqueue_download, find_job_mut, finish_job};
 use crate::library::files::Layout;
 use crate::session::client::session_client;
-use crate::{App, cloud};
 use eframe::egui;
 use std::sync::{Arc, Condvar, Mutex};
 

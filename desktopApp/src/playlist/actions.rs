@@ -1,9 +1,10 @@
 //! Abrir, alimentar e trocar a capa de playlists.
 
+use crate::app::App;
 use crate::library::history::Spot;
 use crate::platform::image_picker::pick_image;
 use crate::platform::paths;
-use crate::{App, playlist};
+use crate::playlist;
 use eframe::egui;
 impl App {
     pub(crate) fn open_playlist(&mut self, ctx: &egui::Context, id: u64) {

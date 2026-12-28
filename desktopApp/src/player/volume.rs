@@ -1,11 +1,12 @@
 //! Volume do player: teclas, painel e balão.
 
+use crate::app::App;
 use crate::player::controls::PlayerAction;
 use crate::player::state;
 use crate::player::style::{player_accent, player_panel_border, player_track};
+use crate::settings;
 use crate::ui::kit::{text, text_width_p};
 use crate::ui::theme::{WHITE, font};
-use crate::{App, settings};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 

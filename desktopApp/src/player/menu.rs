@@ -1,6 +1,6 @@
 //! Menu de áudio, legenda e velocidade.
 
-use crate::App;
+use crate::app::App;
 use crate::player::style::{player_accent, player_panel, player_panel_border};
 use crate::player::{state, tracks};
 use crate::ui::icons;

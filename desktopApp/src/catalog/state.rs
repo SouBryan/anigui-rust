@@ -1,5 +1,7 @@
 //! Estado das telas de catálogo e as cargas em segundo plano.
 
+use crate::app::App;
+use crate::app::messages::Msg;
 use crate::catalog::covers::{COVER_BUDGET, CoverCache};
 use crate::catalog::entry::{Entry, search};
 use crate::catalog::{anime_api, manga, manga_api};
@@ -7,7 +9,6 @@ use crate::cloud::types::SearchResponse;
 use crate::platform::paths;
 use crate::reader::order::is_volume;
 use crate::ui::images::decode_cover;
-use crate::{App, Msg};
 use eframe::egui;
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};

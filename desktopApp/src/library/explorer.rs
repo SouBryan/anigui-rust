@@ -2,10 +2,12 @@
 //! contêiner de capítulos. O estado do explorador (`ExplorerState`) mora aqui também; a
 //! navegação entre telas continua em `main.rs`.
 
+use crate::app::{App, Phase};
 use crate::cloud::{DirectoryListing, FileInfo};
 use crate::library::files::{is_media, join_path, natural_cmp};
 use crate::library::measures::{columns_for_width, drag_col, fit_table_cols};
 use crate::player::playback::PLAY_CLICK_DELAY;
+use crate::playlist;
 use crate::ui::format::{format_date, format_size};
 use crate::ui::gallery::{paint_twice_background, twice_glow};
 use crate::ui::icons::Icon;
@@ -19,7 +21,6 @@ use crate::ui::theme::{
     SURFACE, SURFACE_ELEVATED, WHITE, font, is_twice_dark,
 };
 use crate::ui::{icons, theme};
-use crate::{App, Phase, playlist};
 use eframe::egui;
 use eframe::egui::{
     Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,

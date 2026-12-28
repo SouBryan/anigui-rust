@@ -1,7 +1,7 @@
 //! Barra lateral: a árvore de diretórios (Acervo e pastas), as playlists e os favoritos,
 //! com rolagem própria. O estado de navegação e seleção fica em `main.rs`.
 
-use crate::App;
+use crate::app::App;
 use crate::cloud::DirectoryListing;
 use crate::library::files::join_path;
 use crate::ui::icons;

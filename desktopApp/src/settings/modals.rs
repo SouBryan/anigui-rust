@@ -1,7 +1,7 @@
 //! Modais do app: configurações (tema, presença, aviso do acervo, player, caminhos) e sobre
 //! (créditos e versão). O estado que eles editam mora em `SettingsState` (`settings.rs`).
 
-use crate::App;
+use crate::app::App;
 use crate::settings::state::Modal;
 use crate::ui::icons::Icon;
 use crate::ui::kit::{

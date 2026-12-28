@@ -1,5 +1,8 @@
 //! Entrada, saída e troca de sessão no `App`.
 
+use crate::app::messages::{Loaded, Msg};
+use crate::app::{App, Phase};
+use crate::cloud;
 use crate::library::history::{History, Spot};
 use crate::platform::browser;
 use crate::session::client::{
@@ -8,7 +11,6 @@ use crate::session::client::{
 use crate::session::profile::{discord_name, fetch_avatar};
 use crate::session::{auth, vault};
 use crate::ui::images::decode_avatar;
-use crate::{App, Loaded, Msg, Phase, cloud};
 use eframe::egui;
 /// Quantas vezes a listagem inicial é tentada antes de desistir da sessão salva.
 const AUTH_ATTEMPTS: u32 = 3;

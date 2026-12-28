@@ -1,13 +1,14 @@
 //! Abrir episódios, andar na fila e escolher entre o player embutido e o externo.
 
+use crate::app::App;
 use crate::cloud::remote_url;
 use crate::library::files::{chapter_note, is_audio, is_media};
 use crate::platform::clock;
 use crate::player::{external, mpv, proxy};
+use crate::playlist;
 use crate::presence::resolve;
 use crate::reader::archive;
 use crate::session::auth;
-use crate::{App, playlist};
 use eframe::egui::{self};
 use std::sync::{Arc, Mutex};
 

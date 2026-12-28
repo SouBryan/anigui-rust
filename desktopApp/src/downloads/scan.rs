@@ -1,11 +1,13 @@
 //! Download de pasta inteira: varredura, confirmação e entrada na fila.
 
+use crate::app::messages::Msg;
+use crate::app::{App, Phase};
+use crate::cloud;
 use crate::downloads::queue::enqueue_plan_files;
 use crate::library::files::{Layout, is_downloadable, join_path, local_rel, natural_cmp};
 use crate::player::playback::PLAY_CLICK_DELAY;
 use crate::session::client::session_client;
 use crate::ui::kit::confirm_card;
-use crate::{App, Msg, Phase, cloud};
 use eframe::egui::{self, Rect};
 use std::sync::mpsc::TryRecvError;
 

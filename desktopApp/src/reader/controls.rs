@@ -1,10 +1,11 @@
 //! Teclado, zoom, modo e troca de página do leitor.
 
+use crate::app::App;
 use crate::catalog::manga;
 use crate::reader::messages::trim_reader_cache;
 use crate::reader::modes::{ReaderMode, ReaderNav, ZOOM_STEP, reader_zoom_mul, reader_zoom_step};
 use crate::reader::state::ReaderStatus;
-use crate::{App, settings};
+use crate::settings;
 use eframe::egui::{self};
 
 /// Tecla → navegação. Setas e PageUp/PageDown espelham em RTL; espaço, Home e End não. No contínuo

@@ -1,6 +1,6 @@
 //! Estado da sessão em uso e da renovação em segundo plano.
 
-use crate::Msg;
+use crate::app::messages::Msg;
 use eframe::egui;
 use serde_json::Value;
 use std::sync::mpsc::Receiver;

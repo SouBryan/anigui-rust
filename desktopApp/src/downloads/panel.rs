@@ -1,7 +1,7 @@
 //! Painel de transferências: os cartoes da fila de downloads, com progresso, velocidade,
 //! pausa, retomada e cancelamento. O estado da fila mora em `main.rs`.
 
-use crate::App;
+use crate::app::App;
 use crate::downloads::queue::Job;
 use crate::ui::format::{format_size, format_speed};
 use crate::ui::icons;

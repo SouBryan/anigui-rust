@@ -1,7 +1,7 @@
 //! Player embutido na interface: overlay com a barra, trilho, volume, menu de áudio e
 //! legendas, e a pílula de "pular abertura". O controle do mpv fica em `player.rs`.
 
-use crate::App;
+use crate::app::App;
 use crate::catalog::links::mal_url;
 use crate::platform::browser;
 use crate::player::chapters::{SkipKind, skip_chapter_at};

@@ -3,7 +3,7 @@
 //! Estado, carregamento e navegação continuam em `main.rs`; aqui fica só o desenho e a
 //! leitura da entrada do usuário.
 
-use crate::App;
+use crate::app::App;
 use crate::catalog::links::{anilist_url, mal_url};
 use crate::downloads::panel;
 use crate::platform::browser;

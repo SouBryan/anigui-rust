@@ -1,7 +1,7 @@
 //! Cabeçalho do explorador: navegação (voltar, avançar, subir, recarregar), busca com
 //! sugestões, abas de catálogo/mangás e o chip do perfil com o menu.
 
-use crate::App;
+use crate::app::App;
 use crate::catalog::entry::split_hits;
 use crate::library::explorer::View;
 use crate::session::profile::display_name;

@@ -1,5 +1,7 @@
 //! Seletores de capa e de "adicionar à playlist".
 
+use crate::app::App;
+use crate::catalog;
 use crate::ui::icons;
 use crate::ui::icons::Icon;
 use crate::ui::images::draw_cover;
@@ -8,7 +10,6 @@ use crate::ui::theme::{
     BORDER, DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, RADIUS_TABLE, SECONDARY_HALF, SHADOW, SURFACE,
     SURFACE_ELEVATED, font,
 };
-use crate::{App, catalog};
 use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 /// Passo das linhas do seletor de capa e o recuo lateral dele.

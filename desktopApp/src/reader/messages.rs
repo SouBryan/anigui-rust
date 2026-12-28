@@ -1,6 +1,6 @@
 //! O que as threads de leitura mandam para a tela e como o leitor reage.
 
-use crate::App;
+use crate::app::App;
 use crate::reader::archive;
 use crate::reader::open::read_page;
 use crate::reader::state::{Container, ContainerSource, Reader, ReaderSource, ReaderStatus};

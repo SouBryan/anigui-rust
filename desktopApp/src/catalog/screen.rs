@@ -1,10 +1,11 @@
 //! Telas de anime e de mangá: letras, avisos de carga e a grade.
 
+use crate::app::App;
+use crate::catalog;
 use crate::catalog::entry;
 use crate::catalog::manga::filter_mangas;
 use crate::ui::kit::{ButtonSpec, centered, secondary_button, text, text_width_p, truncate};
 use crate::ui::theme::{FOREGROUND, PRIMARY, SECONDARY_HALF, WHITE, font};
-use crate::{App, catalog};
 use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, pos2, vec2};
 impl App {

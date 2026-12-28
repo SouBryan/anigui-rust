@@ -8,7 +8,7 @@ pub(crate) mod download;
 pub(crate) mod error;
 pub(crate) mod types;
 
-pub(crate) use download::{ParallelSpec, clear_parallel_parts, has_partial_files};
+pub(crate) use download::{clear_parallel_parts, has_partial_files};
 pub(crate) use error::Error;
 pub(crate) use types::{DirectoryListing, FileInfo, Probe, SearchResponse, SearchResult};
 

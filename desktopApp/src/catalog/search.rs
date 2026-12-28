@@ -1,9 +1,10 @@
 //! Busca no acervo, com o catálogo local de reserva.
 
+use crate::app::App;
+use crate::app::messages::Msg;
 use crate::cloud::types::SearchResponse;
 use crate::library::history::Spot;
 use crate::session::client::session_client;
-use crate::{App, Msg};
 use eframe::egui;
 impl App {
     pub(crate) fn open_search_page(&mut self, ctx: &egui::Context) {

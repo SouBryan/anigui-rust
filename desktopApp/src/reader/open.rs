@@ -1,5 +1,7 @@
 //! Abre capítulos do acervo e de dentro de contêineres, e pula para o seguinte.
 
+use crate::app::App;
+use crate::cloud;
 use crate::library::files::join_path;
 use crate::platform::clock;
 use crate::reader::archive;
@@ -10,7 +12,6 @@ use crate::reader::order::{is_title_folder, next_chapter, sibling_chapter};
 use crate::reader::remote_zip::{RemoteTail, RemoteZip};
 use crate::reader::state::{ContainerSource, Reader, ReaderSource, ReaderStatus};
 use crate::session::client::session_client;
-use crate::{App, cloud};
 use eframe::egui::{self};
 use std::sync::Arc;
 
