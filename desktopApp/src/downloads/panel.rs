@@ -150,6 +150,7 @@ impl App {
         }
         if let Some(id) = action.cancel_started {
             self.downloads.cancel_started(id);
+            self.downloads.save_queue();
         }
         if let Some(id) = action.resume {
             self.start_job(ctx, id);

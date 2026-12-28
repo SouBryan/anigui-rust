@@ -155,7 +155,7 @@ pub(crate) fn extract_from<R: std::io::Read + std::io::Seek>(
     dest: &Path,
 ) -> Result<(), String> {
     let bytes = zip_bytes(source, name).map_err(|e| e.replace("página", "capítulo"))?;
-    std::fs::write(dest, bytes).map_err(|e| format!("capítulo {name}: {e}"))
+    crate::platform::atomic::write(dest, bytes).map_err(|e| format!("capítulo {name}: {e}"))
 }
 
 /// Capítulos guardados dentro do arquivo, em ordem natural. Vazio quando não é contêiner.
@@ -191,10 +191,9 @@ pub(crate) fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String
             let mut entry = zip
                 .by_name(name)
                 .map_err(|e| format!("capítulo {name}: {e}"))?;
-            let mut out =
-                std::fs::File::create(dest).map_err(|e| format!("capítulo {name}: {e}"))?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| format!("capítulo {name}: {e}"))?;
-            Ok(())
+            let mut bytes = Vec::new();
+            std::io::copy(&mut entry, &mut bytes).map_err(|e| format!("capítulo {name}: {e}"))?;
+            crate::platform::atomic::write(dest, bytes).map_err(|e| format!("capítulo {name}: {e}"))
         }
         Kind::Rar => {
             let mut archive = rar_open(path)?;
@@ -206,7 +205,7 @@ pub(crate) fn extract(path: &Path, name: &str, dest: &Path) -> Result<(), String
             let bytes = archive
                 .extract_to_vec(index)
                 .map_err(|e| format!("capítulo {name}: {e}"))?;
-            std::fs::write(dest, bytes).map_err(|e| format!("capítulo {name}: {e}"))
+            crate::platform::atomic::write(dest, bytes).map_err(|e| format!("capítulo {name}: {e}"))
         }
         Kind::Image | Kind::Unsupported => Err(format!("{} não guarda capítulos", file_name(path))),
     }

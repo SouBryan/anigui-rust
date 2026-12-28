@@ -103,6 +103,9 @@ fn apply_reader_msg(
         } => {
             reader.source = source;
             reader.loading = None;
+            // Antes de guardar a primeira página: no contínuo ela mora no cache.
+            reader.cache.clear();
+            reader.pending.clear();
             let texture = load_tex(&format!("cbz-{id}"), &image);
             reader
                 .ratios
@@ -119,8 +122,6 @@ fn apply_reader_msg(
             reader.index = index;
             reader.failed.clear();
             reader.status = ReaderStatus::Ready;
-            reader.cache.clear();
-            reader.pending.clear();
         }
         // Tratada por `poll_reader`, que fecha o leitor e lista no acervo.
         ReaderMsg::Chapters { .. } => {}

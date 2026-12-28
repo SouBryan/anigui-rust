@@ -186,20 +186,20 @@ Os 77 testes do `main.rs` vão para perto do código que cobrem. Os que precisam
 
 ## 7. Bugs e dúvidas encontrados
 
-Nenhum foi corrigido durante a refatoração, exceto o 13. Depois dela foram corrigidos o 1, o 4, o 5, o 6 e o 7. As referências de arquivo e linha são da estrutura antiga. "Confirmado" quer dizer que rodei uma pequena reprodução fora do projeto; "pela leitura" quer dizer que segui o código, mas não reproduzi.
+Nenhum foi corrigido durante a refatoração, exceto o 13. Depois dela foram corrigidos o 1, o 3, o 4, o 5, o 6, o 7, o 9 e o 10. As referências de arquivo e linha são da estrutura antiga. "Confirmado" quer dizer que rodei uma pequena reprodução fora do projeto; "pela leitura" quer dizer que segui o código, mas não reproduzi.
 
 | # | Problema | Evidência |
 |---|---|---|
 | 1 | **Enter nunca abre a página de busca.** `header.rs:448` verifica `has_focus()`, mas o egui tira o foco no mesmo quadro em que o Enter é apertado. O app manda o usuário apertar Enter (`header.rs:594`). `lost_focus()` é a verificação documentada. **Corrigido.** | Confirmado com egui 0.37 |
 | 2 | **Os episódios 20 e 200–209 ficam sem número no cartão do Discord**, em nomes como `Anime - 20.mkv`. O filtro pensado para anos também recusa tudo que começa com "20" (`presence.rs:331`). `S01E20` funciona. | Confirmado |
-| 3 | **Um download cancelado pode voltar depois de reabrir o app.** Cancelar um download em andamento não grava a fila depois que ele para, e a gravação periódica só roda enquanto há algo ativo (`main.rs:3849`, `transfer.rs:130`). | Pela leitura |
+| 3 | **Um download cancelado pode voltar depois de reabrir o app.** Cancelar um download em andamento não grava a fila depois que ele para, e a gravação periódica só roda enquanto há algo ativo (`main.rs:3849`, `transfer.rs:130`). **Corrigido.** | Pela leitura |
 | 4 | **"Buscando…" pode ficar preso.** Abrir uma pasta durante uma busca substitui o `self.rx` compartilhado, então o resultado da busca se perde e `search_loading` fica ligado até o texto mudar. **Corrigido.** | Pela leitura |
 | 5 | **Abrir a página de busca enquanto uma pasta carrega pode perder o resultado da pasta**, pelo mesmo motivo. Hoje o bug 1 esconde este, então corrigir o 1 o expõe. **Corrigido.** | Pela leitura |
 | 6 | **Sair da conta não interrompe o que está em andamento.** Uma carga ou renovação de token que termine depois pode restaurar a sessão ou gravá-la de novo. **Corrigido.** | Pela leitura |
 | 7 | **Qualquer erro de leitura no cofre do sistema troca a chave de cifra** (`vault.rs:78`). Se o cofre falhar na leitura mas aceitar a escrita, a sessão gravada fica ilegível e o usuário precisa entrar de novo. **Corrigido.** | Pela leitura |
 | 8 | **Capa de playlist ou nome de série errados em títulos parecidos.** `starts_with(folder)` não tem a barra no final, então `Naruto` casa com `Naruto Shippuden` (`playlist_ui.rs:138, 328, 419`). `presence.rs` já evita isso. | Pela leitura |
-| 9 | **O modo webtoon carrega a primeira página duas vezes.** Ela entra no cache e o cache é limpo no mesmo tratamento (`apply_reader_msg`, `Opened`). | Pela leitura |
-| 10 | **Fechar o leitor não cancela o download de um contêiner RAR**, porque o sinal de cancelamento é local e nunca é ligado (`reader_open_inner`). | Pela leitura |
+| 9 | **O modo webtoon carrega a primeira página duas vezes.** Ela entra no cache e o cache é limpo no mesmo tratamento (`apply_reader_msg`, `Opened`). **Corrigido.** | Pela leitura |
+| 10 | **Fechar o leitor não cancela o download de um contêiner RAR**, porque o sinal de cancelamento é local e nunca é ligado (`reader_open_inner`). **Corrigido.** | Pela leitura |
 | 11 | **Uma página de erro HTTP pode ser gravada como capa**, porque o status não é verificado (`catalog.rs:262`). Essa capa fica quebrada até o arquivo ser apagado. | Pela leitura |
 | 12 | **Cancelar as configurações logo depois de escolher um tema pode deixar o tema novo na tela**, em até cerca de 0,15 s: `finish()` aplica o tema pendente depois do cancelamento. | Pela leitura |
 | 13 | **`parses_content_range` nunca rodava**: faltava o `#[test]` (`anitsu.rs:810`). **Corrigido nesta refatoração.** | Pela leitura |

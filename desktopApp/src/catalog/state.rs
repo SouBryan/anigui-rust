@@ -264,7 +264,7 @@ impl CatalogState {
                 let bytes = http.get(&url).send().ok()?.bytes().ok()?.to_vec();
                 if let Some(dir) = file.parent() {
                     let _ = std::fs::create_dir_all(dir);
-                    let _ = std::fs::write(&file, &bytes);
+                    let _ = crate::platform::atomic::write(&file, &bytes);
                 }
                 Some(bytes)
             });

@@ -15,6 +15,10 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 - **Sair da conta** agora interrompe o que estava em andamento. Antes, uma pasta ou renovação que terminasse
   depois podia entrar na conta de novo. Os downloads ficam pausados na fila, para retomar depois do login.
 - **Falha ao ler o cofre do sistema** não apaga mais a sessão salva.
+- **Download cancelado** não volta mais para a fila depois de fechar e abrir o app.
+- **Fechar o leitor** agora interrompe o download de um volume em RAR.
+- **Modo contínuo do leitor** não carrega mais a primeira página duas vezes.
+- **Fechar o app no meio de uma gravação** não deixa mais fila, preferências, capa ou capítulo pela metade.
 
 ## [0.7.3] — 2026-12-27
 
