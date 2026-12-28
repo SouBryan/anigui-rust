@@ -19,6 +19,20 @@ static SAVE_LOCK: Mutex<()> = Mutex::new(());
 /// Guarda a sessão cifrada.
 pub(crate) fn save(json: &str) -> Result<(), String> {
     let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    write(json)
+}
+
+/// Guarda a sessão só se `keep` aceitar o que o cofre tem agora. Quem renovou em segundo plano não
+/// sabe se a conta saiu no meio, e o cadeado impede que ela saia entre a conferência e a gravação.
+pub(crate) fn save_if(
+    json: &str,
+    keep: impl FnOnce(Result<Option<String>, String>) -> bool,
+) -> Result<(), String> {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if keep(load()) { write(json) } else { Ok(()) }
+}
+
+fn write(json: &str) -> Result<(), String> {
     let key = key()?;
     let blob = seal(&key, json.as_bytes());
     let path = file();
@@ -47,8 +61,12 @@ pub(crate) fn load() -> Result<Option<String>, String> {
         .ok_or_else(|| "cofre ilegível ou chave trocada".to_owned())
 }
 
-/// Apaga a sessão guardada.
+/// Apaga a sessão guardada e a chave dela: chave estragada também sai, e o próximo login cria outra.
 pub(crate) fn clear() {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(entry) = keyring::Entry::new(SERVICE, USER) {
+        let _ = entry.delete_credential();
+    }
     let _ = std::fs::remove_file(file());
 }
 
@@ -58,15 +76,8 @@ fn file() -> PathBuf {
 
 fn key() -> Result<[u8; 32], String> {
     let entry = keyring::Entry::new(SERVICE, USER).map_err(|e| format!("cofre do SO: {e}"))?;
-    if let Ok(text) = entry.get_password() {
-        let bytes = STANDARD
-            .decode(text)
-            .map_err(|_| "chave inválida no cofre".to_owned())?;
-        if bytes.len() == 32 {
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&bytes);
-            return Ok(key);
-        }
+    if let Some(key) = saved_key(entry.get_password())? {
+        return Ok(key);
     }
     let mut key = [0u8; 32];
     rand::rng().fill_bytes(&mut key);
@@ -74,6 +85,22 @@ fn key() -> Result<[u8; 32], String> {
         .set_password(&STANDARD.encode(key))
         .map_err(|e| format!("gravar chave no cofre: {e}"))?;
     Ok(key)
+}
+
+/// Chave que o cofre do SO devolveu. `None` só quando ela não existe: gerar outra por cima de uma falha
+/// de leitura deixaria a sessão gravada ilegível.
+fn saved_key(read: Result<String, keyring::Error>) -> Result<Option<[u8; 32]>, String> {
+    let text = match read {
+        Ok(text) => text,
+        Err(keyring::Error::NoEntry) => return Ok(None),
+        Err(e) => return Err(format!("ler chave no cofre: {e}")),
+    };
+    STANDARD
+        .decode(text)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(Some)
+        .ok_or_else(|| "chave inválida no cofre".to_owned())
 }
 
 fn seal(key: &[u8; 32], plain: &[u8]) -> Vec<u8> {

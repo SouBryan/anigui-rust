@@ -205,3 +205,32 @@ fn limpar_deixa_so_o_que_ainda_vai_baixar() {
     assert_eq!(nomes, vec!["ativo".to_owned(), "esperando".to_owned()]);
     assert!(!estado.has_done(), "não sobrou nada terminado");
 }
+
+#[test]
+fn sair_da_conta_interrompe_os_downloads_e_os_deixa_pausados() {
+    let mut baixando = rodando("baixando");
+    baixando.done = 40;
+    let thread = (baixando.id, baixando.cancel.clone());
+    let cancelando = rodando("cancelando");
+    cancelando.cancel.store(true, Ordering::Relaxed);
+    let mut concluido = trabalho("concluido");
+    concluido.finished = true;
+    let estado = fila(vec![baixando, trabalho("espera"), cancelando, concluido]);
+
+    estado.stop_all();
+
+    assert!(thread.1.load(Ordering::Relaxed), "a thread recebe o sinal");
+    let fila = estado.snapshot();
+    for job in &fila[..2] {
+        assert!(job.is_active() && !job.started && !job.waiting);
+        assert!(job.pause.load(Ordering::Relaxed), "espera o retomar");
+        assert!(!job.cancel.load(Ordering::Relaxed), "e consegue retomar");
+    }
+    assert_eq!(fila[0].done, 40, "retoma de onde parou");
+    assert_ne!(
+        fila[0].id, thread.0,
+        "a thread antiga não mexe no download que ficou"
+    );
+    assert!(fila[2].cancelled, "o que já ia ser cancelado não volta");
+    assert!(fila[3].finished);
+}

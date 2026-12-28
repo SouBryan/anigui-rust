@@ -81,3 +81,21 @@ fn o_cofre_so_vale_mais_que_a_sessao_atual_se_for_de_outra_geracao_e_estiver_viv
         "cofre sem access_token não serve"
     );
 }
+
+#[test]
+fn renovacao_atrasada_so_grava_no_cofre_da_mesma_conta() {
+    let nova = serde_json::json!({"access_token": "a2", "user": {"id": "u1"}});
+    let guardada = |id: &str| {
+        Ok(Some(
+            serde_json::json!({"access_token": "a1", "user": {"id": id}}).to_string(),
+        ))
+    };
+
+    assert!(still_owner(guardada("u1"), &nova));
+    assert!(!still_owner(Ok(None), &nova), "a pessoa saiu da conta");
+    assert!(!still_owner(guardada("u2"), &nova), "entrou outra conta");
+    assert!(
+        still_owner(Err("cofre fora do ar".to_owned()), &nova),
+        "na dúvida o token novo não se perde"
+    );
+}

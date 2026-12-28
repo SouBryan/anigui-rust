@@ -164,3 +164,36 @@ fn sair_da_conta_tira_da_tela_o_que_era_dela() {
     assert!(!app.catalog.search_page);
     assert!(!app.profile_menu);
 }
+
+#[test]
+fn o_que_termina_depois_de_sair_nao_traz_a_conta_de_volta() {
+    let ctx = egui::Context::default();
+    let mut app = app_de_teste();
+    app.phase = Phase::Ready;
+    app.session.value = Some(serde_json::json!({"access_token": "a"}));
+    let (pasta, rx) = std::sync::mpsc::channel();
+    app.rx = Some(rx);
+    let (renovacao, rx) = std::sync::mpsc::channel();
+    app.session.rx = Some(rx);
+    let (_mapa, rx) = std::sync::mpsc::channel();
+    app.scan_rx = Some(rx);
+    app.downloads.plan = Some("Naruto".to_owned());
+    app.catalog.search_loading = true;
+
+    app.forget_session();
+    let _ = pasta.send(Msg::Loaded(Loaded {
+        session: serde_json::json!({"access_token": "a"}),
+        listing: demo_listing(),
+        path: "Animes".to_owned(),
+        avatar: None,
+        discord_name: None,
+    }));
+    let _ = renovacao.send(Ok(serde_json::json!({"access_token": "b"})));
+    app.poll(&ctx);
+
+    assert!(app.session.value.is_none());
+    assert!(matches!(&app.phase, Phase::LoggedOut));
+    assert!(app.scan_rx.is_none(), "a pasta mapeada não entra na fila");
+    assert!(app.downloads.plan.is_none());
+    assert!(!app.catalog.search_loading);
+}
