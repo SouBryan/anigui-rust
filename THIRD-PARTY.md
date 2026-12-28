@@ -65,7 +65,7 @@ Fonte Karla, pesos 400/500/700, sob SIL Open Font License 1.1. Licença nos meta
 
 ## Lucide
 
-Ícones Lucide (ISC). Os paths usados estão em `desktopApp/src/icons.rs`.
+Ícones Lucide (ISC). Os paths usados estão em `desktopApp/src/ui/icons.rs`.
 
 ## rar-reader
 
@@ -184,5 +184,5 @@ redistribui conteúdo do acervo.
 
 Os botões do leitor levam à ficha da obra no **MyAnimeList** (texto `MAL`) ou no **AniList** (a marca
 do AniList). A marca do AniList é o SVG oficial de https://anilist.co/img/icons/icon.svg, com os dois
-paths copiados sem alteração em `desktopApp/src/icons.rs`; as marcas são usadas só para identificar o
+paths copiados sem alteração em `desktopApp/src/ui/icons.rs`; as marcas são usadas só para identificar o
 destino do link e continuam dos seus donos. O AniGUI não é afiliado a nenhum dos dois sites.

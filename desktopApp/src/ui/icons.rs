@@ -105,7 +105,7 @@ impl<'a> Pen<'a> {
     }
 }
 
-/// Marca do AniList: os dois paths do SVG oficial (https://anilist.co/img/icons/icon.svg, viewBox 172),
+/// Marca do AniList: os dois paths do SVG oficial (<https://anilist.co/img/icons/icon.svg>, viewBox 172),
 /// copiados sem alteração nenhuma. Os ícones daqui são traçados; esta é cheia e tem vazado, então é
 /// rasterizada uma vez numa máscara e pintada com a cor pedida.
 const ANILIST_BAND: &str = "M111.322,111.157 L111.322,41.029 C111.322,37.010 109.105,34.792 105.086,34.792 L91.365,34.792 C87.346,34.792 85.128,37.010 85.128,41.029 C85.128,41.029 85.128,56.337 85.128,74.333 C85.128,75.271 94.165,79.626 94.401,80.547 C101.286,107.449 95.897,128.980 89.370,129.985 C100.042,130.513 101.216,135.644 93.267,132.138 C94.483,117.784 99.228,117.812 112.869,131.610 C112.986,131.729 115.666,137.351 115.833,137.351 C131.170,137.351 148.050,137.351 148.050,137.351 C152.069,137.351 154.286,135.134 154.286,131.115 L154.286,117.394 C154.286,113.375 152.069,111.157 148.050,111.157 L111.322,111.157 Z";

@@ -3,7 +3,7 @@
 
 use crate::app::App;
 use crate::downloads::queue::Job;
-use crate::ui::format::{format_size, format_speed};
+use crate::ui::format::{bar_frac, format_size, format_speed};
 use crate::ui::icons;
 use crate::ui::icons::Icon;
 use crate::ui::kit::{
@@ -54,15 +54,6 @@ fn job_pct(done: u64, total: u64) -> u32 {
         (done.min(total) as f32 / total as f32 * 100.0).round() as u32
     } else {
         0
-    }
-}
-
-/// Fração da barra de progresso, de 0 a 1. É a mesma do "abrindo" do leitor.
-pub(crate) fn bar_frac(done: u64, total: u64) -> f32 {
-    if total > 0 {
-        (done.min(total) as f32 / total as f32).clamp(0.0, 1.0)
-    } else {
-        0.0
     }
 }
 

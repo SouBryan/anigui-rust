@@ -58,5 +58,14 @@ pub(crate) fn mmss(seconds: f64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
+/// Fração da barra de progresso, de 0 a 1. É a mesma do "abrindo" do leitor.
+pub(crate) fn bar_frac(done: u64, total: u64) -> f32 {
+    if total > 0 {
+        (done.min(total) as f32 / total as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests;
