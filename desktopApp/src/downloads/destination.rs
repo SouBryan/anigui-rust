@@ -1,0 +1,93 @@
+//! Onde cada download é gravado, sem sobrescrever nem repetir destino.
+
+use crate::cloud;
+use crate::downloads::store::QueueItem;
+use crate::library::files::{Layout, safe_name};
+
+/// Destino de um job salvo em disco: reaproveita se ainda está dentro da pasta de downloads
+/// e sem `..`; senão refaz pela regra segura, na pasta do `layout` (fila pode ser editada à mão).
+pub fn queue_dest(dir: &std::path::Path, layout: Layout, i: &QueueItem) -> std::path::PathBuf {
+    let old = std::path::Path::new(&i.dest);
+    let inside = old.starts_with(dir)
+        && !old
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+    match old.file_name().and_then(|n| n.to_str()) {
+        Some(leaf) if inside && safe_name(leaf) == leaf => old.to_path_buf(),
+        _ => dir
+            .join(layout.file_dir(&i.remote))
+            .join(safe_name(&i.name)),
+    }
+}
+
+pub fn same_dest(a: &std::path::Path, b: &std::path::Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        a == b
+    }
+}
+
+pub fn dest_taken(
+    candidate: &std::path::Path,
+    reserved: &[std::path::PathBuf],
+    check_partials: bool,
+) -> bool {
+    candidate.exists()
+        || (check_partials && cloud::has_partial_files(candidate))
+        || reserved.iter().any(|p| same_dest(p, candidate))
+}
+
+pub fn unique_dest_with(
+    dir: &std::path::Path,
+    name: &str,
+    reserved: &[std::path::PathBuf],
+    check_partials: bool,
+) -> std::path::PathBuf {
+    let candidate = dir.join(name);
+    if !dest_taken(&candidate, reserved, check_partials) {
+        return candidate;
+    }
+    let path = std::path::Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("arquivo");
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    for n in 1..1000 {
+        let candidate = dir.join(format!("{stem} ({n}){ext}"));
+        if !dest_taken(&candidate, reserved, check_partials) {
+            return candidate;
+        }
+    }
+    candidate
+}
+
+/// O arquivo já foi baixado em `dir`, com o próprio nome ou com o ` (n)` do `unique_dest_with`?
+/// Temporadas juntas repetem nome (`01.mkv`), então só o tamanho diz se é o mesmo episódio.
+pub(crate) fn already_downloaded(dir: &std::path::Path, name: &str, size: i64) -> bool {
+    let path = std::path::Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("arquivo");
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    let same = |file: std::path::PathBuf| {
+        std::fs::metadata(file).is_ok_and(|m| size <= 0 || m.len() == size as u64)
+    };
+    same(dir.join(name)) || (1..100).any(|n| same(dir.join(format!("{stem} ({n}){ext}"))))
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,26 +3,21 @@
 
 use crate::catalog::{anime_api, manga, manga_api};
 use crate::cloud::{DirectoryListing, ParallelSpec, SearchResponse};
-use crate::downloads::{
-    DownloadsState, acquire, apply_job_progress, enqueue_download, enqueue_plan_files,
-    find_job_mut, finish_job, release,
-};
+use crate::downloads::state::DownloadsState;
 use crate::library::demo::demo_listing;
 use crate::library::explorer::{CtxTarget, ExplorerState, View};
 use crate::library::favorites::load_favorites;
-use crate::library::files::{Layout, is_downloadable, join_path, local_rel, natural_cmp};
+use crate::library::files::Layout;
 use crate::library::history::{History, Spot};
 use crate::platform::{browser, json_cache};
 use crate::player::external;
-use crate::player::playback::{ExternalSession, PLAY_CLICK_DELAY};
+use crate::player::playback::ExternalSession;
 use crate::reader::state::{ContainerSource, ReaderState};
 use crate::session::client::{load_saved, refresh_shared, session_client};
 use crate::session::{auth, vault};
 use crate::settings::state::{Modal, SettingsState};
 use crate::ui::gallery::paint_twice_background;
-use crate::ui::kit::{
-    ButtonSpec, confirm_card, draw_panel, notice_button, text, truncate, truncate_w,
-};
+use crate::ui::kit::{ButtonSpec, draw_panel, notice_button, text, truncate, truncate_w};
 use crate::ui::theme;
 use crate::ui::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, MUTED, RADIUS_CARD, RADIUS_TABLE, TRANSFER_PANEL_WIDTH,
@@ -42,7 +37,6 @@ mod session;
 mod settings;
 #[cfg(test)]
 mod test_support;
-mod transfer;
 mod ui;
 
 use std::sync::Arc;
@@ -312,150 +306,6 @@ impl App {
         });
     }
 
-    fn start_download(&mut self, ctx: &egui::Context, remote: String, name: String, size: i64) {
-        let dir = std::path::PathBuf::from(&self.settings.current.download_dir);
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            self.settings.error = Some(format!("destino inválido: {e}"));
-            return;
-        }
-        let added = {
-            let mut jobs = self.downloads.jobs.lock().unwrap();
-            enqueue_download(
-                &mut jobs,
-                &dir,
-                Layout::parse(&self.settings.current.download_layout),
-                remote,
-                name,
-                size,
-            )
-        };
-        if added {
-            self.pump_queue(ctx);
-        }
-    }
-
-    /// Começa os jobs de cima para baixo, respeitando os downloads simultâneos.
-    fn pump_queue(&mut self, ctx: &egui::Context) {
-        let limit = self.settings.current.concurrency.max(1) as usize;
-        let mut start = Vec::new();
-        {
-            let Ok(jobs) = self.downloads.jobs.lock() else {
-                return;
-            };
-            let mut running = jobs
-                .iter()
-                .filter(|j| j.started && !j.finished && !j.cancelled && j.error.is_none())
-                .count();
-            for job in jobs.iter() {
-                if running >= limit {
-                    break;
-                }
-                // `pause` marcado = fila salva em disco esperando o "Retomar".
-                if job.started
-                    || job.finished
-                    || job.cancelled
-                    || job.error.is_some()
-                    || job.pause.load(std::sync::atomic::Ordering::Relaxed)
-                {
-                    continue;
-                }
-                start.push(job.id);
-                running += 1;
-            }
-        }
-        for id in start {
-            self.start_job(ctx, id);
-        }
-    }
-
-    /// Inicia (ou retoma) o download do job. A pausa em andamento só alterna o flag.
-    fn start_job(&mut self, ctx: &egui::Context, id: u64) {
-        let Some(session) = self.session.value.clone() else {
-            return;
-        };
-        let (remote, dest, cancel, pause) = {
-            let jobs = self.downloads.jobs.lock().unwrap();
-            let Some(job) = jobs.iter().find(|j| j.id == id) else {
-                return;
-            };
-            if job.started {
-                return;
-            }
-            (
-                job.remote.clone(),
-                job.dest.clone(),
-                job.cancel.clone(),
-                job.pause.clone(),
-            )
-        };
-        let settings = self.settings.current.clone();
-        let gate = self.downloads.gate.clone();
-        let jobs = self.downloads.jobs.clone();
-        if let Ok(mut jobs) = jobs.lock() {
-            if let Some(job) = find_job_mut(&mut jobs, id) {
-                job.started = true;
-                job.waiting = true;
-                job.cancelled = false;
-                job.error = None;
-                job.reset_speed();
-            }
-        }
-        pause.store(false, std::sync::atomic::Ordering::Relaxed);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            acquire(&gate, settings.concurrency.max(1) as usize);
-            // Downloads de pasta gravam em subdiretórios que podem não existir.
-            if let Some(parent) = dest.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            if let Ok(mut jobs) = jobs.lock() {
-                if let Some(job) = find_job_mut(&mut jobs, id) {
-                    job.waiting = false;
-                }
-            }
-            ctx.request_repaint();
-
-            let result = (|| -> Result<(), String> {
-                let (_, client) = session_client(session)?;
-                let mut report = |done: u64, total: u64| {
-                    if let Ok(mut jobs) = jobs.lock() {
-                        apply_job_progress(&mut jobs, id, done, total);
-                    }
-                    ctx.request_repaint();
-                };
-                let mut result;
-                if settings.threads > 1 {
-                    let cb: &(dyn Fn(u64, u64) + Send + Sync) = &report;
-                    result = client.download_parallel(ParallelSpec {
-                        path: &remote,
-                        dest: &dest,
-                        ranges: settings.threads,
-                        progress: cb,
-                        cancel: &cancel,
-                        pause: &pause,
-                    });
-                    if matches!(result, Err(cloud::Error::RangeIgnored)) {
-                        cloud::clear_parallel_parts(&dest);
-                        result = client.download(&remote, &dest, &mut report, &cancel, &pause);
-                    }
-                } else {
-                    result = client.download(&remote, &dest, &mut report, &cancel, &pause);
-                }
-                match result {
-                    Ok(_) => Ok(()),
-                    Err(cloud::Error::Cancelled) => Err("__cancelled__".to_owned()),
-                    Err(e) => Err(e.to_string()),
-                }
-            })();
-
-            release(&gate);
-            if let Ok(mut jobs) = jobs.lock() {
-                finish_job(&mut jobs, id, result);
-            }
-            ctx.request_repaint();
-        });
-    }
-
     fn toggle_catalog(&mut self, ctx: &egui::Context) {
         self.catalog.catalog_mode = !self.catalog.catalog_mode;
         self.settings.current.catalog = self.catalog.catalog_mode;
@@ -490,164 +340,6 @@ impl App {
             self.explorer
                 .history
                 .push(Spot::Folder(self.explorer.path.clone()));
-        }
-    }
-
-    /// A pasta já abriu no primeiro clique, então o segundo clique cai na tela de carregamento:
-    /// qualquer clique logo depois de abrir a pasta conta como duplo clique nela.
-    fn check_folder_double(&mut self, ctx: &egui::Context) {
-        let Some((at, path, name)) = self.folder_click.clone() else {
-            return;
-        };
-        if self.downloads.confirm.is_some() {
-            self.folder_click = None;
-            return;
-        }
-        let now = ctx.input(|i| i.time);
-        if now - at > PLAY_CLICK_DELAY {
-            self.folder_click = None;
-            return;
-        }
-        // Só conta enquanto a pasta ainda está abrindo; depois disso um clique é um clique.
-        if matches!(self.phase, Phase::Loading)
-            && is_folder_double(now - at, ctx.input(|i| i.pointer.any_click()))
-        {
-            self.folder_click = None;
-            self.downloads.confirm = Some((path, name));
-        }
-    }
-
-    /// Lê a árvore da pasta na nuvem em thread própria (uma request por subpasta).
-    fn start_folder_scan(
-        &mut self,
-        ctx: &egui::Context,
-        root: String,
-        name: String,
-        dirs_only: bool,
-    ) {
-        let Some(session) = self.session.value.clone() else {
-            return;
-        };
-        self.downloads
-            .plan_seen
-            .store(0, std::sync::atomic::Ordering::Relaxed);
-        self.downloads.plan = Some(name.clone());
-        let seen = self.downloads.plan_seen.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.scan_rx = Some(rx);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let msg = match session_client(session) {
-                Ok((_, client)) => match scan_folder(&client, &root, &seen) {
-                    Ok((dirs, files)) => Msg::FolderPlan {
-                        root,
-                        dirs_only,
-                        dirs,
-                        files,
-                    },
-                    Err(e) => Msg::Failed(e),
-                },
-                Err(e) => Msg::Failed(e.to_string()),
-            };
-            let _ = tx.send(msg);
-            ctx.request_repaint();
-        });
-    }
-
-    fn poll_scan(&mut self, ctx: &egui::Context) {
-        let Some(rx) = &self.scan_rx else { return };
-        match rx.try_recv() {
-            Ok(Msg::Failed(e)) => {
-                self.scan_rx = None;
-                self.downloads.plan = None;
-                // O aviso do rodapé é o único lugar do app que mostra erro fora de modal.
-                self.player.error = Some(format!("não mapeou a pasta: {e}"));
-            }
-            Ok(msg) => {
-                self.scan_rx = None;
-                self.apply(ctx, msg);
-            }
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => {
-                self.scan_rx = None;
-                self.downloads.plan = None;
-            }
-        }
-    }
-
-    /// Cria a árvore local e enfileira os vídeos mapeados, na ordem da nuvem.
-    fn queue_plan(
-        &mut self,
-        ctx: &egui::Context,
-        root: &str,
-        dirs_only: bool,
-        dirs: Vec<String>,
-        files: Vec<(String, String, i64)>,
-    ) {
-        let dir = std::path::PathBuf::from(&self.settings.current.download_dir);
-        let layout = Layout::parse(&self.settings.current.download_layout);
-        // "Baixar somente pastas" existe para criar a árvore, então ignora a pasta única por anime.
-        let tree = if dirs_only && layout == Layout::Anime {
-            Layout::Acervo
-        } else {
-            layout
-        };
-        let base = dir.join(tree.folder_dir(root));
-        if let Err(e) = std::fs::create_dir_all(&base) {
-            self.settings.error = Some(format!("destino inválido: {e}"));
-            return;
-        }
-        if tree != Layout::Anime {
-            for sub in &dirs {
-                let _ = std::fs::create_dir_all(base.join(local_rel(sub)));
-            }
-        }
-        if dirs_only {
-            return;
-        }
-        {
-            let mut jobs = self.downloads.jobs.lock().unwrap();
-            enqueue_plan_files(&mut jobs, &dir, layout, root, files);
-        }
-        self.pump_queue(ctx);
-    }
-
-    /// Confirmações: baixar pasta por duplo clique e excluir playlist.
-    fn pending_confirm(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
-        if let Some((path, name)) = self.downloads.confirm.clone() {
-            let body = format!(
-                "«{name}» e todas as subpastas dentro dela. Só os vídeos; o que já existe é pulado."
-            );
-            if let Some(ok) = confirm_card(ui, p, full, "Baixar a pasta?", &body, "Baixar") {
-                self.downloads.confirm = None;
-                if ok {
-                    self.start_folder_scan(ui.ctx(), path, name, false);
-                }
-            }
-            return;
-        }
-        let Some(id) = self.pl_delete else { return };
-        let Some(pl) = self.playlists.store.get(id) else {
-            self.pl_delete = None;
-            return;
-        };
-        let body = format!(
-            "«{}» some com os {} episódios da lista. Nenhum arquivo baixado é apagado.",
-            pl.name,
-            pl.items.len()
-        );
-        if let Some(ok) = confirm_card(ui, p, full, "Excluir a playlist?", &body, "Excluir") {
-            self.pl_delete = None;
-            if ok {
-                self.playlists.store.remove(id);
-                if self.playlists.active == Some(id) {
-                    self.playlists.active = None;
-                }
-                if self.playlists.target == Some(id) {
-                    self.playlists.target = None;
-                }
-                self.playlists.save();
-            }
         }
     }
 
@@ -1198,44 +890,6 @@ fn star_notice_buttons(card: Rect) -> (Rect, Rect) {
 }
 
 // ---------------------------------------------------------------- leitor de mangá
-
-/// Segundo clique do duplo clique numa pasta: a pasta já abriu no primeiro, então o
-/// segundo cai na tela de carregamento e só o relógio diz que era duplo clique.
-fn is_folder_double(elapsed: f64, any_click: bool) -> bool {
-    any_click && elapsed > 0.02 && elapsed <= PLAY_CLICK_DELAY
-}
-
-/// Percorre a pasta na nuvem e devolve (subpastas, vídeos) relativo à raiz.
-fn scan_folder(
-    client: &cloud::Client,
-    root: &str,
-    seen: &std::sync::atomic::AtomicUsize,
-) -> Result<(Vec<String>, Vec<(String, String, i64)>), String> {
-    let mut dirs = Vec::new();
-    let mut files = Vec::new();
-    let mut pending = vec![(root.to_owned(), String::new())];
-    while let Some((path, rel)) = pending.pop() {
-        let listing = client.list(&path).map_err(|e| e.to_string())?;
-        for f in listing.files {
-            let child_rel = if rel.is_empty() {
-                f.name.clone()
-            } else {
-                format!("{rel}/{}", f.name)
-            };
-            let child = join_path(&path, &f.name);
-            if f.is_directory {
-                dirs.push(child_rel.clone());
-                pending.push((child, child_rel));
-            } else if is_downloadable(&f.name) {
-                files.push((child, child_rel, f.size));
-            }
-            seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-    // De cima para baixo, como a pasta aparece no AniGUI.
-    files.sort_by(|a, b| natural_cmp(&a.1, &b.1));
-    Ok((dirs, files))
-}
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

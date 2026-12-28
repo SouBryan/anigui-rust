@@ -2,7 +2,7 @@
 //! pausa, retomada e cancelamento. O estado da fila mora em `main.rs`.
 
 use crate::App;
-use crate::downloads::Job;
+use crate::downloads::queue::Job;
 use crate::ui::format::{format_size, format_speed};
 use crate::ui::icons;
 use crate::ui::icons::Icon;

@@ -3,7 +3,9 @@
 //! Estado, carregamento e navegação continuam em `main.rs`; aqui fica só o desenho e a
 //! leitura da entrada do usuário.
 
+use crate::App;
 use crate::catalog::links::{anilist_url, mal_url};
+use crate::downloads::panel;
 use crate::platform::browser;
 use crate::reader::modes::{ReaderMode, ReaderNav, reader_half_nav};
 use crate::reader::state::{Reader, ReaderStatus};
@@ -12,7 +14,6 @@ use crate::ui::icons::Icon;
 use crate::ui::kit::{ButtonSpec, icon_button, text, text_width_p};
 use crate::ui::pills::{PillSpec, reader_pill, reader_pill_anilist};
 use crate::ui::theme::{BORDER, FOREGROUND, MUTED, PRIMARY, font};
-use crate::{App, transfer};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};
 /// Barra do "abrindo": centrada na área do leitor e um pouco maior que a do cartão de download,
@@ -40,7 +41,7 @@ fn reader_loading(
     let lx = bar.center().x - text_width_p(p, msg, font(13.0, 500)) / 2.0;
     text(p, pos2(lx, bar.top() - 24.0), msg, font(13.0, 500), color);
     p.rect_filled(bar, CornerRadius::same(4), BORDER());
-    let frac = transfer::bar_frac(done, total);
+    let frac = panel::bar_frac(done, total);
     if frac > 0.0 {
         let cheio = Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height()));
         p.rect_filled(cheio, CornerRadius::same(4), PRIMARY());

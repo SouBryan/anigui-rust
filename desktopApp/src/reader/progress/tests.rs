@@ -1,4 +1,3 @@
-use super::*;
 use crate::reader::messages::ReaderMsg;
 use crate::reader::open::open_contents;
 use crate::reader::progress;
