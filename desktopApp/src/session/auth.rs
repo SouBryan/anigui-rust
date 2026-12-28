@@ -1,0 +1,277 @@
+//! OAuth PKCE do Anitsu via Supabase (Discord), com callback fixo em `127.0.0.1:3000`.
+//! Sessão é um JSON do Supabase; o Cookie da nuvem é esse JSON em base64url, fatiado.
+
+use crate::platform::clock::now;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use rand::RngCore;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::fmt;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+use url::Url;
+
+fn auth_base() -> &'static str {
+    crate::config::supabase_url()
+}
+/// Chave anon pública do cliente Anitsu (não é segredo de usuário).
+const ANON_KEY: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzkxNzMwNDI5LCJleHAiOjE5NDk0MTA0Mjl9.vVKdnGvA4q4lZyZlLzQeO7qjc3J8kUlfnEke495fgjU";
+const REDIRECT: &str = "http://localhost:3000/auth/callback";
+const CHUNK: usize = 3000;
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Falha no login ou na renovação.
+#[derive(Debug)]
+pub(crate) enum Error {
+    PortBusy,
+    Timeout,
+    Denied(String),
+    Net(String),
+    Shape(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::PortBusy => write!(f, "porta 3000 ocupada (feche o AniGUI antigo?)"),
+            Error::Timeout => write!(f, "login expirou sem callback"),
+            Error::Denied(e) => write!(f, "login recusado: {e}"),
+            Error::Net(e) => write!(f, "falha de rede: {e}"),
+            Error::Shape(e) => write!(f, "resposta de sessão inesperada: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl Error {
+    /// Token recusado pelo servidor: repetir com a mesma sessão salva nunca vai funcionar.
+    pub(crate) fn is_auth(&self) -> bool {
+        matches!(self, Error::Denied(_))
+    }
+}
+
+fn pkce_pair() -> (String, String) {
+    let mut raw = [0u8; 48];
+    rand::rng().fill_bytes(&mut raw);
+    let verifier = URL_SAFE_NO_PAD.encode(raw);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    (verifier, challenge)
+}
+
+fn authorize_url(challenge: &str) -> String {
+    let mut url = Url::parse(&format!("{}/auth/v1/authorize", auth_base())).expect("URL da config");
+    url.query_pairs_mut()
+        .append_pair("provider", "discord")
+        .append_pair("redirect_to", REDIRECT)
+        .append_pair("code_challenge", challenge)
+        .append_pair("code_challenge_method", "s256");
+    url.into()
+}
+
+/// Prepara o login: porta do callback, URL de autorização e verifier do PKCE.
+pub(crate) fn login_begin() -> Result<(TcpListener, String, String), Error> {
+    let listener = TcpListener::bind("127.0.0.1:3000").map_err(|_| Error::PortBusy)?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| Error::Net(e.to_string()))?;
+    let (verifier, challenge) = pkce_pair();
+    let url = authorize_url(&challenge);
+    Ok((listener, url, verifier))
+}
+
+/// Espera o navegador voltar no callback e troca o código pela sessão.
+pub(crate) fn login_wait(listener: &TcpListener, verifier: &str) -> Result<Value, Error> {
+    let code = wait_for_code(listener)?;
+    exchange(&code, verifier)
+}
+
+/// Igual a `login_wait`, mas abre a URL por um meio próprio (teste manual/CI).
+pub(crate) fn login_with_opener(
+    open: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<Value, Error> {
+    let (listener, url, verifier) = login_begin()?;
+    open(&url)?;
+    login_wait(&listener, &verifier)
+}
+
+fn wait_for_code(listener: &TcpListener) -> Result<String, Error> {
+    let deadline = Instant::now() + LOGIN_TIMEOUT;
+    while Instant::now() < deadline {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                // No macOS e no Windows a conexão herda o modo não bloqueante da escuta; sem isto o
+                // prazo de leitura abaixo não vale e um retorno que demorasse um instante se perdia.
+                if stream.set_nonblocking(false).is_err() {
+                    continue;
+                }
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let target = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                if !target.starts_with("/auth/callback") {
+                    respond(&mut stream, "404 Not Found", "não encontrado");
+                    continue;
+                }
+                let parsed = match Url::parse(&format!("http://127.0.0.1{target}")) {
+                    Ok(u) => u,
+                    Err(_) => {
+                        respond(&mut stream, "400 Bad Request", "pedido inválido");
+                        continue;
+                    }
+                };
+                let mut code = None;
+                let mut denied = None;
+                for (k, v) in parsed.query_pairs() {
+                    match k.as_ref() {
+                        "code" => code = Some(v.into_owned()),
+                        "error" | "error_description" => denied = Some(v.into_owned()),
+                        _ => {}
+                    }
+                }
+                if let Some(reason) = denied {
+                    respond(&mut stream, "200 OK", "Login cancelado. Volte ao AniGUI.");
+                    return Err(Error::Denied(reason));
+                }
+                if let Some(code) = code {
+                    respond(
+                        &mut stream,
+                        "200 OK",
+                        "Login concluído. Pode fechar esta aba.",
+                    );
+                    return Ok(code);
+                }
+                respond(&mut stream, "400 Bad Request", "callback sem código");
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(e) => return Err(Error::Net(e.to_string())),
+        }
+    }
+    Err(Error::Timeout)
+}
+
+fn respond(stream: &mut std::net::TcpStream, status: &str, message: &str) {
+    let body = format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>AniGUI</title>\
+         <body style=\"background:#0a0a0c;color:#dbdcdd;font:16px sans-serif;\
+         display:grid;place-items:center;height:100vh;margin:0\">{message}</body>"
+    );
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+fn exchange(code: &str, verifier: &str) -> Result<Value, Error> {
+    let http = reqwest::blocking::Client::new();
+    let resp = http
+        .post(format!("{}/auth/v1/token?grant_type=pkce", auth_base()))
+        .header("apikey", ANON_KEY)
+        .header("Authorization", format!("Bearer {ANON_KEY}"))
+        .json(&json!({ "auth_code": code, "code_verifier": verifier }))
+        .send()
+        .map_err(|e| Error::Net(e.to_string()))?;
+    let status = resp.status();
+    let body: Value = resp.json().map_err(|e| Error::Net(e.to_string()))?;
+    if !status.is_success() {
+        let msg = body["error_description"]
+            .as_str()
+            .or_else(|| body["msg"].as_str())
+            .unwrap_or("token recusado");
+        return Err(Error::Denied(msg.to_owned()));
+    }
+    normalize(body)
+}
+
+/// Troca o refresh token por uma sessão nova.
+pub(crate) fn refresh(session: &Value) -> Result<Value, Error> {
+    let token = session["refresh_token"]
+        .as_str()
+        .ok_or_else(|| Error::Shape("sessão sem refresh_token".to_owned()))?;
+    let http = reqwest::blocking::Client::new();
+    let resp = http
+        .post(format!(
+            "{}/auth/v1/token?grant_type=refresh_token",
+            auth_base()
+        ))
+        .header("apikey", ANON_KEY)
+        .header("Authorization", format!("Bearer {ANON_KEY}"))
+        .json(&json!({ "refresh_token": token }))
+        .send()
+        .map_err(|e| Error::Net(e.to_string()))?;
+    let status = resp.status();
+    let body: Value = resp.json().map_err(|e| Error::Net(e.to_string()))?;
+    if !status.is_success() {
+        return Err(Error::Denied(
+            body["error_description"]
+                .as_str()
+                .unwrap_or("refresh recusado")
+                .to_owned(),
+        ));
+    }
+    normalize(merge_refresh(session, body))
+}
+
+fn normalize(mut v: Value) -> Result<Value, Error> {
+    if v["access_token"].as_str().is_none() {
+        return Err(Error::Shape("sem access_token".to_owned()));
+    }
+    if v["refresh_token"].as_str().is_none() {
+        return Err(Error::Shape("sem refresh_token".to_owned()));
+    }
+    if v["expires_at"].as_i64().is_none() {
+        let ttl = v["expires_in"].as_i64().unwrap_or(3600);
+        v["expires_at"] = json!(now() + ttl);
+    }
+    Ok(v)
+}
+
+/// Refresh pode não devolver `user`/provedor; preserva o que a sessão antiga tinha.
+fn merge_refresh(old: &Value, mut new: Value) -> Value {
+    for key in [
+        "user",
+        "provider_token",
+        "provider_refresh_token",
+        "token_type",
+    ] {
+        if (new.get(key).is_none() || new[key].is_null())
+            && let Some(v) = old.get(key)
+        {
+            new[key] = v.clone();
+        }
+    }
+    new
+}
+
+/// O token venceu ou está para vencer?
+pub(crate) fn needs_refresh(session: &Value, now: i64) -> bool {
+    match session["expires_at"].as_i64() {
+        Some(exp) => exp <= now + 120,
+        None => true,
+    }
+}
+
+/// Cookie da nuvem: `base64-<json base64url>` fatiado em até 3000 chars por fragmento.
+pub(crate) fn cookie_from_session(session: &Value) -> Result<String, Error> {
+    let json = serde_json::to_vec(session).map_err(|e| Error::Shape(e.to_string()))?;
+    let encoded = format!("base64-{}", URL_SAFE_NO_PAD.encode(json));
+    let mut parts = Vec::new();
+    for (i, chunk) in encoded.as_bytes().chunks(CHUNK).enumerate() {
+        let chunk = std::str::from_utf8(chunk).map_err(|e| Error::Shape(e.to_string()))?;
+        parts.push(format!("sb-auth-auth-token.{i}={chunk}"));
+    }
+    Ok(parts.join("; "))
+}
+
+#[cfg(test)]
+mod tests;
