@@ -36,3 +36,6 @@ pub fn save_to(path: &Path, store: &Store) -> Result<(), String> {
 fn file() -> PathBuf {
     crate::platform::paths::data_dir().join("progresso-manga.json")
 }
+
+#[cfg(test)]
+mod tests;

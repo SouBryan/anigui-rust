@@ -1,44 +1,11 @@
 //! Utilitários puros de mídia, ordenação natural, capítulos OP/ED e nomes seguros.
 
-use crate::platform::paths;
-
 pub fn join_path(base: &str, name: &str) -> String {
     if base.is_empty() {
         name.to_owned()
     } else {
         format!("{base}/{name}")
     }
-}
-
-/// Cache dos capítulos abertos no leitor (não é a pasta de downloads do usuário).
-pub fn reader_cache_dir() -> std::path::PathBuf {
-    paths::data_dir().join("leitor")
-}
-
-/// Inclui hash do caminho remoto para capítulos homônimos de pastas diferentes não colidirem.
-pub fn reader_cache_file(remote: &str, title: &str) -> std::path::PathBuf {
-    use sha2::{Digest, Sha256};
-    use std::fmt::Write as _;
-
-    let digest = Sha256::digest(remote.as_bytes());
-    let mut prefix = String::with_capacity(16);
-    for b in &digest[..8] {
-        let _ = write!(prefix, "{b:02x}");
-    }
-    let clean = safe_name(title);
-    let suffix = if clean.chars().count() > 100 {
-        let ext = std::path::Path::new(&clean)
-            .extension()
-            .and_then(|e| e.to_str())
-            .filter(|e| e.chars().count() <= 12)
-            .map(|e| format!(".{e}"))
-            .unwrap_or_default();
-        let keep = 100usize.saturating_sub(ext.chars().count());
-        format!("{}{ext}", clean.chars().take(keep).collect::<String>())
-    } else {
-        clean
-    };
-    reader_cache_dir().join(format!("{prefix}-{suffix}"))
 }
 
 /// Extensão em minúsculas, sem o ponto (`Ep 01.MKV` -> `mkv`).

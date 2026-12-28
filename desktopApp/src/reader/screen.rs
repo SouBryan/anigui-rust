@@ -5,12 +5,14 @@
 
 use crate::catalog::links::{anilist_url, mal_url};
 use crate::platform::browser;
+use crate::reader::modes::{ReaderMode, ReaderNav, reader_half_nav};
+use crate::reader::state::{Reader, ReaderStatus};
 use crate::ui::format::format_size;
 use crate::ui::icons::Icon;
 use crate::ui::kit::{ButtonSpec, icon_button, text, text_width_p};
 use crate::ui::pills::{PillSpec, reader_pill, reader_pill_anilist};
 use crate::ui::theme::{BORDER, FOREGROUND, MUTED, PRIMARY, font};
-use crate::{App, Reader, ReaderMode, ReaderNav, ReaderStatus, reader_half_nav, transfer};
+use crate::{App, transfer};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};
 /// Barra do "abrindo": centrada na área do leitor e um pouco maior que a do cartão de download,
@@ -574,3 +576,6 @@ impl ReaderView {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

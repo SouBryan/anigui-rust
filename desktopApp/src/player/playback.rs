@@ -5,8 +5,9 @@ use crate::library::files::{chapter_note, is_audio, is_media};
 use crate::platform::clock;
 use crate::player::{external, mpv, proxy};
 use crate::presence::resolve;
+use crate::reader::archive;
 use crate::session::auth;
-use crate::{App, chapter, playlist};
+use crate::{App, playlist};
 use eframe::egui::{self};
 use std::sync::{Arc, Mutex};
 
@@ -38,7 +39,7 @@ impl App {
     /// Abre um episódio sem mexer na fila: usado pela própria fila.
     fn open_remote(&mut self, ctx: &egui::Context, remote: String, title: String) {
         // Mangá abre no leitor próprio; o resto do não-mídia não tem como abrir.
-        if chapter::is_chapter(&title) {
+        if archive::is_chapter(&title) {
             self.open_reader(ctx, remote, title);
             return;
         }
