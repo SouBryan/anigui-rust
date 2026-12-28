@@ -1,9 +1,9 @@
 //! Mensagens das threads para a tela e o que cada uma muda.
 
 use crate::app::{App, Phase};
-use crate::catalog;
 use crate::cloud::types::{DirectoryListing, SearchResponse};
 use crate::reader::state::ContainerSource;
+use crate::session::client::Failure;
 use eframe::egui::{self};
 use serde_json::Value;
 use std::sync::mpsc::TryRecvError;
@@ -11,24 +11,10 @@ use std::sync::mpsc::TryRecvError;
 pub(crate) enum Msg {
     Loaded(Loaded),
     LoggedOut,
-    Failed(String),
+    Failed(Failure),
     /// Token salvo recusado: o vault não serve mais, tem que logar de novo.
     SessionExpired(String),
-    /// Sessão renovada em segundo plano (o proxy avisou que o servidor recusou o Cookie).
-    Refreshed(Result<Value, String>),
     Searched(Result<SearchResponse, String>),
-    CatalogProgress(usize, usize),
-    CatalogReady(Vec<catalog::Entry>),
-    CatalogFailed(String),
-    MangaProgress(usize, usize),
-    MangaReady(Vec<catalog::Entry>),
-    MangaFailed(String),
-    FolderPlan {
-        root: String,
-        dirs_only: bool,
-        dirs: Vec<String>,
-        files: Vec<(String, String, i64)>,
-    },
 }
 
 /// O que um login bem-sucedido traz de volta: a sessão, a listagem da raiz, o caminho em que ela
@@ -65,38 +51,7 @@ impl App {
             }
             Msg::SessionExpired(e) => self.apply_session_expired(ctx, e),
             Msg::Failed(e) => self.apply_failed(ctx, e),
-            // Chega por `session_rx`, tratado em `poll_session`.
-            Msg::Refreshed(_) => {}
             Msg::Searched(result) => self.apply_searched(result),
-            Msg::CatalogProgress(done, total) => self.catalog.progress = Some((done, total)),
-            Msg::CatalogReady(entries) => {
-                self.catalog.entries = Some(entries);
-                self.catalog.progress = None;
-                self.catalog.error = None;
-            }
-            Msg::CatalogFailed(e) => {
-                self.catalog.progress = None;
-                self.catalog.error = Some(e);
-            }
-            Msg::MangaProgress(done, total) => self.catalog.manga_progress = Some((done, total)),
-            Msg::MangaReady(entries) => {
-                self.catalog.manga_entries = Some(entries);
-                self.catalog.manga_progress = None;
-                self.catalog.manga_error = None;
-            }
-            Msg::MangaFailed(e) => {
-                self.catalog.manga_progress = None;
-                self.catalog.manga_error = Some(e);
-            }
-            Msg::FolderPlan {
-                root,
-                dirs_only,
-                dirs,
-                files,
-            } => {
-                self.downloads.plan = None;
-                self.queue_plan(ctx, &root, dirs_only, dirs, files);
-            }
         }
         ctx.request_repaint();
     }

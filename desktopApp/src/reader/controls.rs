@@ -132,7 +132,11 @@ impl App {
     /// Id no MyAnimeList da série que está aberta no leitor, achada pela pasta do arquivo.
     pub(crate) fn reader_mal_id(&self) -> Option<i64> {
         let remote = &self.reader.current.as_ref()?.remote;
-        manga::series_for(self.catalog.manga_entries.as_deref().unwrap_or(&[]), remote)?.mal_id
+        manga::series_for(
+            self.catalog.mangas.entries.as_deref().unwrap_or(&[]),
+            remote,
+        )?
+        .mal_id
     }
 
     /// Id no AniList da série aberta, quando ela veio de lá e não tem par no MAL: é o caso em que o
@@ -140,7 +144,7 @@ impl App {
     pub(crate) fn reader_anilist_id(&self) -> Option<i64> {
         let remote = &self.reader.current.as_ref()?.remote;
         manga::anilist_id(manga::series_for(
-            self.catalog.manga_entries.as_deref().unwrap_or(&[]),
+            self.catalog.mangas.entries.as_deref().unwrap_or(&[]),
             remote,
         )?)
     }

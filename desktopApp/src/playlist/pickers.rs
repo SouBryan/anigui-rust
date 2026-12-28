@@ -90,7 +90,7 @@ impl App {
         };
 
         let mut picks: Vec<catalog::Entry> = Vec::new();
-        if let Some(cat) = &self.catalog.entries {
+        if let Some(cat) = &self.catalog.anime.entries {
             for item in &pl.items {
                 if let Some(e) = cat
                     .iter()

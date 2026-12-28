@@ -1,5 +1,6 @@
 //! Os downloads da fila e as regras que mudam o estado deles.
 
+use crate::cloud;
 use crate::downloads::destination::{already_downloaded, same_dest, unique_dest_with};
 use crate::library::files::{Layout, local_rel, safe_name};
 use std::sync::{Arc, Mutex};
@@ -75,6 +76,23 @@ impl Job {
     }
 }
 
+/// Por que um download parou antes do fim.
+#[derive(Debug)]
+pub enum JobError {
+    /// Cancelado pelo usuário: sai da fila sem mostrar erro.
+    Cancelled,
+    Failed(String),
+}
+
+impl From<cloud::Error> for JobError {
+    fn from(e: cloud::Error) -> Self {
+        match e {
+            cloud::Error::Cancelled => JobError::Cancelled,
+            e => JobError::Failed(e.to_string()),
+        }
+    }
+}
+
 pub type Jobs = Arc<Mutex<Vec<Job>>>;
 
 pub fn new_job(remote: String, name: String, dest: std::path::PathBuf, size: i64) -> Job {
@@ -113,7 +131,7 @@ pub fn apply_job_progress(jobs: &mut [Job], id: u64, done: u64, total: u64) {
     }
 }
 
-pub fn finish_job(jobs: &mut [Job], id: u64, result: Result<(), String>) {
+pub fn finish_job(jobs: &mut [Job], id: u64, result: Result<(), JobError>) {
     if let Some(job) = find_job_mut(jobs, id) {
         job.started = false;
         job.reset_speed();
@@ -122,11 +140,11 @@ pub fn finish_job(jobs: &mut [Job], id: u64, result: Result<(), String>) {
                 job.done = job.total;
                 job.finished = true;
             }
-            Err(e) if e == "__cancelled__" => {
+            Err(JobError::Cancelled) => {
                 job.cancelled = true;
                 job.pause.store(false, std::sync::atomic::Ordering::Relaxed);
             }
-            Err(e) => job.error = Some(e),
+            Err(JobError::Failed(e)) => job.error = Some(e),
         }
     }
 }

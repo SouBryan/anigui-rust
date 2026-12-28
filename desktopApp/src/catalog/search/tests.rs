@@ -6,7 +6,7 @@ use crate::test_support::{app_de_teste, entrada_do_catalogo};
 fn busca_sem_resultado_cai_no_catalogo_local() {
     let mut app = app_de_teste();
     app.catalog.query = "naru".to_owned();
-    app.catalog.entries = Some(vec![entrada_do_catalogo("Naruto")]);
+    app.catalog.anime.entries = Some(vec![entrada_do_catalogo("Naruto")]);
     app.catalog.search_loading = true;
 
     app.apply_searched(Err("fora do ar".to_owned()));
@@ -31,7 +31,7 @@ fn busca_sem_resultado_cai_no_catalogo_local() {
 fn busca_do_servidor_manda_sobre_o_catalogo_local() {
     let mut app = app_de_teste();
     app.catalog.query = "naru".to_owned();
-    app.catalog.entries = Some(vec![entrada_do_catalogo("Naruto")]);
+    app.catalog.anime.entries = Some(vec![entrada_do_catalogo("Naruto")]);
     app.catalog.hits = vec![entrada_do_catalogo("Naruto")];
     app.catalog.search_loading = true;
 

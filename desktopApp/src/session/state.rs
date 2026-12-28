@@ -1,17 +1,17 @@
 //! Estado da sessão em uso e da renovação em segundo plano.
 
-use crate::app::messages::Msg;
+use crate::session::client::refresh_shared;
 use eframe::egui;
 use serde_json::Value;
 use std::sync::mpsc::Receiver;
 /// Sessão do provedor: o JSON que vira o Cookie da nuvem, o perfil que o cabeçalho mostra e a
-/// renovação em segundo plano. As telas (login e o chip do perfil) ficam em `main.rs` e
-/// `header.rs`.
+/// renovação em segundo plano. As telas (login e o chip do perfil) ficam em `connect` e em
+/// `library::header`.
 pub struct SessionState {
     /// JSON devolvido pelo Supabase: tokens, validade e o perfil.
     pub value: Option<Value>,
     /// Renovação em andamento.
-    pub rx: Option<Receiver<Msg>>,
+    pub rx: Option<Receiver<Result<Value, String>>>,
     /// Antes disso não vale a pena tentar renovar de novo (evita laço quando a rede caiu).
     pub retry_at: f64,
     /// Por que a sessão salva caiu, mostrado na tela de login.
@@ -59,10 +59,7 @@ impl SessionState {
         self.rx = Some(rx);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let msg = match crate::session::client::refresh_shared(&session) {
-                Ok(fresh) => Msg::Refreshed(Ok(fresh)),
-                Err(e) => Msg::Refreshed(Err(e.to_string())),
-            };
+            let msg = refresh_shared(&session).map_err(|e| e.to_string());
             let _ = tx.send(msg);
             ctx.request_repaint();
         });

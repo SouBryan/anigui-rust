@@ -37,7 +37,9 @@ fn sessao_salva_sem_refresh_token_pede_login() {
     // Sem isso o app ficava no "Tentar de novo" para sempre com um vault quebrado.
     match session_client(serde_json::json!({ "access_token": "a" })) {
         Err(Failure::Session(_)) => {}
-        Err(Failure::Other(e)) => panic!("deveria pedir login, veio erro de rede: {e}"),
+        Err(Failure::Unauthorized(e) | Failure::Other(e)) => {
+            panic!("deveria pedir login, veio erro de rede: {e}")
+        }
         Ok(_) => panic!("sessão sem refresh_token não deveria montar cliente"),
     }
 }
@@ -106,7 +108,14 @@ fn falha_401_pede_login_e_o_resto_vira_erro_na_tela() {
     app.phase = Phase::Ready;
     app.explorer.listing = Some(demo_listing());
 
-    app.apply_failed(&ctx, "HTTP 401 Unauthorized".to_owned());
+    app.apply_failed(
+        &ctx,
+        cloud::Error::Status {
+            status: 401,
+            detail: "Unauthorized".to_owned(),
+        }
+        .into(),
+    );
 
     assert!(
         matches!(&app.phase, Phase::LoggedOut),
@@ -119,7 +128,7 @@ fn falha_401_pede_login_e_o_resto_vira_erro_na_tela() {
     app.phase = Phase::Ready;
     app.session.value = Some(sessao.clone());
 
-    app.apply_failed(&ctx, "HTTP 500".to_owned());
+    app.apply_failed(&ctx, Failure::Other("HTTP 500".to_owned()));
 
     match &app.phase {
         Phase::Error(e) => assert_eq!(e, "HTTP 500"),

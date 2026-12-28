@@ -37,7 +37,7 @@ pub(crate) fn read_page(
                 // O token vale uma hora: aberto o capítulo, ele pode vencer antes da última página.
                 // Aqui o cliente é refeito pela sessão (que se renova se precisar) e a página é
                 // pedida de novo; sem isto ela ficaria quebrada até reabrir o capítulo.
-                Err(e) if e.contains("HTTP 401") => {
+                Err(_) if zip.unauthorized() => {
                     let (_, novo) = session_client(session.clone()).map_err(|e| e.to_string())?;
                     archive::page_from(
                         &mut RemoteZip::with_len(&novo, remote.clone(), *len, cancel, Some(tail)),
@@ -147,7 +147,7 @@ impl App {
         };
         // Playlist e `--cbz` abrem o capítulo sem passar pela pasta dele: sem o catálogo de mangá a
         // série fica sem nome e sem o botão do site, como o player abrindo direto.
-        if remote.starts_with("Mangás") && self.catalog.manga_entries.is_none() {
+        if remote.starts_with("Mangás") && self.catalog.mangas.entries.is_none() {
             self.catalog.load_mangas(ctx);
         }
         self.player.mpv = None;

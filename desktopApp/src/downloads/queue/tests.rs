@@ -15,8 +15,12 @@ fn o_fim_do_job_separa_pronto_cancelado_e_erro() {
         .store(true, std::sync::atomic::Ordering::Relaxed);
 
     finish_job(&mut jobs, ids[0], Ok(()));
-    finish_job(&mut jobs, ids[1], Err("__cancelled__".to_owned()));
-    finish_job(&mut jobs, ids[2], Err("HTTP 500".to_owned()));
+    finish_job(&mut jobs, ids[1], Err(cloud::Error::Cancelled.into()));
+    finish_job(
+        &mut jobs,
+        ids[2],
+        Err(JobError::Failed("HTTP 500".to_owned())),
+    );
 
     assert!(jobs.iter().all(|j| !j.started && !j.is_active()));
     assert!(jobs[0].finished);

@@ -100,7 +100,7 @@ impl App {
         self.explorer.selected.clear();
         // Pasta do acervo de mangá: o catálogo de volumes faz falta aqui (selo de incompleto), então
         // carrega na primeira visita em vez de esperar a tela Mangás.
-        if path.starts_with("Mangás") && self.catalog.manga_entries.is_none() {
+        if path.starts_with("Mangás") && self.catalog.mangas.entries.is_none() {
             self.catalog.load_mangas(ctx);
         }
         let target = path.clone();
@@ -113,9 +113,9 @@ impl App {
                     avatar: None,
                     discord_name: None,
                 }),
-                Err(e) => Msg::Failed(e.to_string()),
+                Err(e) => Msg::Failed(e.into()),
             },
-            Err(e) => Msg::Failed(e.to_string()),
+            Err(e) => Msg::Failed(e),
         });
     }
 

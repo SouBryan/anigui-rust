@@ -259,7 +259,7 @@ impl App {
         resolve::resolve_media(
             self.player.remote.as_deref(),
             &self.player.title,
-            self.catalog.entries.as_deref(),
+            self.catalog.anime.entries.as_deref(),
         )
         .mal_id
     }

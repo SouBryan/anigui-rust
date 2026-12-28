@@ -15,6 +15,8 @@ pub(crate) struct RemoteZip<'a> {
     cancel: Option<&'a std::sync::atomic::AtomicBool>,
     /// Onde o bloco do fim fica guardado entre as páginas do capítulo.
     tail: Option<&'a RemoteTail>,
+    /// A nuvem recusou o Cookie (401) na última leitura.
+    unauthorized: bool,
 }
 
 impl<'a> RemoteZip<'a> {
@@ -48,7 +50,13 @@ impl<'a> RemoteZip<'a> {
             block_start: 0,
             cancel,
             tail,
+            unauthorized: false,
         }
+    }
+
+    /// A leitura falhou porque a nuvem recusou o Cookie, e não por rede ou arquivo ruim.
+    pub(crate) fn unauthorized(&self) -> bool {
+        self.unauthorized
     }
 
     /// Busca o bloco que cobre `pos` (e pelo menos `want` bytes), sem passar do fim do arquivo.
@@ -69,11 +77,9 @@ impl<'a> RemoteZip<'a> {
         }
         let span = REMOTE_BLOCK.max(want as u64);
         let end = (start + span - 1).min(self.len.saturating_sub(1));
-        let block = std::sync::Arc::new(
-            self.client
-                .range(&self.remote, start, end)
-                .map_err(|e| std::io::Error::other(e.to_string()))?,
-        );
+        let read = self.client.range(&self.remote, start, end);
+        self.unauthorized = matches!(read, Err(cloud::Error::Status { status: 401, .. }));
+        let block = std::sync::Arc::new(read.map_err(|e| std::io::Error::other(e.to_string()))?);
         if tail && let Some(semente) = self.tail {
             let _ = semente.set(std::sync::Arc::clone(&block));
         }

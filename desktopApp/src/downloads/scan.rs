@@ -1,6 +1,5 @@
 //! Download de pasta inteira: varredura, confirmação e entrada na fila.
 
-use crate::app::messages::Msg;
 use crate::app::{App, Phase};
 use crate::cloud;
 use crate::downloads::queue::enqueue_plan_files;
@@ -10,6 +9,16 @@ use crate::session::client::session_client;
 use crate::ui::kit::confirm_card;
 use eframe::egui::{self, Rect};
 use std::sync::mpsc::TryRecvError;
+
+/// Pasta da nuvem mapeada, pronta para virar árvore local e fila.
+pub(crate) struct FolderPlan {
+    root: String,
+    /// Só cria as pastas, sem baixar os arquivos.
+    dirs_only: bool,
+    dirs: Vec<String>,
+    /// (caminho remoto, caminho relativo à raiz, tamanho)
+    files: Vec<(String, String, i64)>,
+}
 
 /// Segundo clique do duplo clique numa pasta: a pasta já abriu no primeiro, então o
 /// segundo cai na tela de carregamento e só o relógio diz que era duplo clique.
@@ -94,19 +103,16 @@ impl App {
         self.scan_rx = Some(rx);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let msg = match session_client(session) {
-                Ok((_, client)) => match scan_folder(&client, &root, &seen) {
-                    Ok((dirs, files)) => Msg::FolderPlan {
-                        root,
-                        dirs_only,
-                        dirs,
-                        files,
-                    },
-                    Err(e) => Msg::Failed(e),
-                },
-                Err(e) => Msg::Failed(e.to_string()),
-            };
-            let _ = tx.send(msg);
+            let plan = session_client(session)
+                .map_err(String::from)
+                .and_then(|(_, client)| scan_folder(&client, &root, &seen))
+                .map(|(dirs, files)| FolderPlan {
+                    root,
+                    dirs_only,
+                    dirs,
+                    files,
+                });
+            let _ = tx.send(plan);
             ctx.request_repaint();
         });
     }
@@ -114,15 +120,17 @@ impl App {
     pub(crate) fn poll_scan(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.scan_rx else { return };
         match rx.try_recv() {
-            Ok(Msg::Failed(e)) => {
+            Ok(Err(e)) => {
                 self.scan_rx = None;
                 self.downloads.plan = None;
                 // O aviso do rodapé é o único lugar do app que mostra erro fora de modal.
                 self.player.error = Some(format!("não mapeou a pasta: {e}"));
             }
-            Ok(msg) => {
+            Ok(Ok(plan)) => {
                 self.scan_rx = None;
-                self.apply(ctx, msg);
+                self.downloads.plan = None;
+                self.queue_plan(ctx, plan);
+                ctx.request_repaint();
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
@@ -133,14 +141,13 @@ impl App {
     }
 
     /// Cria a árvore local e enfileira os vídeos mapeados, na ordem da nuvem.
-    pub(crate) fn queue_plan(
-        &mut self,
-        ctx: &egui::Context,
-        root: &str,
-        dirs_only: bool,
-        dirs: Vec<String>,
-        files: Vec<(String, String, i64)>,
-    ) {
+    pub(crate) fn queue_plan(&mut self, ctx: &egui::Context, plan: FolderPlan) {
+        let FolderPlan {
+            root,
+            dirs_only,
+            dirs,
+            files,
+        } = plan;
         let dir = std::path::PathBuf::from(&self.settings.current.download_dir);
         let layout = Layout::parse(&self.settings.current.download_layout);
         // "Baixar somente pastas" existe para criar a árvore, então ignora a pasta única por anime.
@@ -149,7 +156,7 @@ impl App {
         } else {
             layout
         };
-        let base = dir.join(tree.folder_dir(root));
+        let base = dir.join(tree.folder_dir(&root));
         if let Err(e) = std::fs::create_dir_all(&base) {
             self.settings.error = Some(format!("destino inválido: {e}"));
             return;
@@ -164,7 +171,7 @@ impl App {
         }
         {
             let mut jobs = self.downloads.jobs.lock().unwrap();
-            enqueue_plan_files(&mut jobs, &dir, layout, root, files);
+            enqueue_plan_files(&mut jobs, &dir, layout, &root, files);
         }
         self.pump_queue(ctx);
     }

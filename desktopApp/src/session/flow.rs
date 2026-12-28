@@ -55,14 +55,14 @@ fn load_msg() -> Msg {
     let mut session = match load_saved() {
         Ok(None) => return Msg::LoggedOut,
         Ok(Some(session)) => session,
-        Err(e) => return Msg::Failed(e.to_string()),
+        Err(e) => return Msg::Failed(Failure::Other(e)),
     };
     let mut last = String::new();
     for attempt in 1..=AUTH_ATTEMPTS {
         let (current, client) = match session_client(session) {
             Ok(pair) => pair,
             Err(Failure::Session(e)) => return Msg::SessionExpired(e),
-            Err(e) => return Msg::Failed(e.to_string()),
+            Err(e) => return Msg::Failed(e),
         };
         match client.list("") {
             Ok(listing) => {
@@ -77,7 +77,7 @@ fn load_msg() -> Msg {
                 });
             }
             Err(e) => match load_step(&e, attempt) {
-                LoadStep::Fail => return Msg::Failed(e.to_string()),
+                LoadStep::Fail => return Msg::Failed(e.into()),
                 LoadStep::Retry => {
                     last = e.to_string();
                     match refresh_shared(&current) {
@@ -116,7 +116,7 @@ impl App {
             }
             let session = match auth::login_wait(&listener, &verifier) {
                 Ok(s) => s,
-                Err(e) => return Msg::Failed(e.to_string()),
+                Err(e) => return Msg::Failed(Failure::Other(e.to_string())),
             };
             save_session(&session);
             match session_client(session) {
@@ -132,10 +132,10 @@ impl App {
                             discord_name,
                         })
                     }
-                    Err(e) => Msg::Failed(e.to_string()),
+                    Err(e) => Msg::Failed(e.into()),
                 },
                 Err(Failure::Session(e)) => Msg::SessionExpired(e),
-                Err(e) => Msg::Failed(e.to_string()),
+                Err(e) => Msg::Failed(e),
             }
         });
     }
@@ -145,7 +145,7 @@ impl App {
             return;
         };
         match rx.try_recv() {
-            Ok(Msg::Refreshed(Ok(fresh))) => {
+            Ok(Ok(fresh)) => {
                 if let Some(proxy) = &self.player.proxy
                     && let Ok(cookie) = auth::cookie_from_session(&fresh)
                     && let Ok(mut value) = proxy.cookie.lock()
@@ -155,7 +155,8 @@ impl App {
                 self.session.value = Some(fresh);
                 self.session.retry_at = 0.0;
             }
-            Ok(_) => {}
+            // Renovação recusada: a sessão atual fica, e a próxima recusa tenta de novo.
+            Ok(Err(_)) => {}
             Err(std::sync::mpsc::TryRecvError::Empty) => self.session.rx = Some(rx),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
         }
@@ -192,7 +193,7 @@ impl App {
         // Antes de retomar o clique: quem abre o app direto no player (ou cai no login e volta
         // para ele) precisa do catálogo tanto quanto quem abre a tela, senão a série fica sem capa,
         // sem nome bonito e sem o botão do site.
-        if !self.demo && self.catalog.entries.is_none() {
+        if !self.demo && self.catalog.anime.entries.is_none() {
             self.catalog.load_catalog(ctx);
         }
         self.resume_pending(ctx);
@@ -215,10 +216,10 @@ impl App {
 
     /// Falha de carregamento qualquer. No 401 vale a mesma conferência do token recusado: pode ser
     /// um token que o cofre já trocou.
-    pub(crate) fn apply_failed(&mut self, ctx: &egui::Context, e: String) {
+    pub(crate) fn apply_failed(&mut self, ctx: &egui::Context, e: Failure) {
         self.session.url = None;
         self.rx = None;
-        let vencida = e.contains("HTTP 401");
+        let vencida = matches!(e, Failure::Unauthorized(_));
         if vencida && self.adopt_fresher(ctx) {
             return;
         }
@@ -227,7 +228,7 @@ impl App {
             self.explorer.listing = None;
             self.phase = Phase::LoggedOut;
         } else {
-            self.phase = Phase::Error(e);
+            self.phase = Phase::Error(e.to_string());
         }
     }
 

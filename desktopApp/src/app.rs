@@ -3,6 +3,7 @@
 use crate::app::messages::Msg;
 use crate::catalog::state::CatalogState;
 use crate::cli::arg_value;
+use crate::downloads::scan::FolderPlan;
 use crate::downloads::state::DownloadsState;
 use crate::library::demo::demo_listing;
 use crate::library::explorer::context_menu::CtxTarget;
@@ -66,7 +67,7 @@ pub(crate) struct App {
     /// Página em que cada capítulo parou, por caminho remoto. Reabrir volta onde estava.
     /// Playlist aguardando confirmação de exclusão.
     pub(crate) pl_delete: Option<u64>,
-    pub(crate) scan_rx: Option<Receiver<Msg>>,
+    pub(crate) scan_rx: Option<Receiver<Result<FolderPlan, String>>>,
     pub(crate) profile_menu: bool,
     pub(crate) profile_anchor: Option<Rect>,
     pub(crate) rx: Option<Receiver<Msg>>,
@@ -257,8 +258,7 @@ impl eframe::App for App {
                 .input_mut(|i| i.pointer = egui::PointerState::default());
         }
         self.poll(ui.ctx());
-        self.poll_catalog(ui.ctx());
-        self.poll_mangas(ui.ctx());
+        self.catalog.poll_loads();
         self.catalog.poll_covers(ui.ctx());
         self.poll_queue_end(ui.ctx());
         self.poll_scan(ui.ctx());

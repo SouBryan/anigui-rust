@@ -10,7 +10,7 @@ use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, pos2, vec2};
 impl App {
     pub(crate) fn catalog_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        if let Some((done, total)) = self.catalog.progress {
+        if let Some((done, total)) = self.catalog.anime.progress {
             self.explorer.content_h = 0.0;
             centered(
                 p,
@@ -22,7 +22,7 @@ impl App {
                 .request_repaint_after(std::time::Duration::from_millis(250));
             return;
         }
-        if let Some(err) = &self.catalog.error {
+        if let Some(err) = &self.catalog.anime.error {
             self.explorer.content_h = 0.0;
             let msg = format!("Catálogo indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
@@ -43,12 +43,12 @@ impl App {
             )
             .clicked()
             {
-                self.catalog.error = None;
+                self.catalog.anime.error = None;
                 self.catalog.load_catalog(ui.ctx());
             }
             return;
         }
-        let Some(entries) = self.catalog.entries.clone() else {
+        let Some(entries) = self.catalog.anime.entries.clone() else {
             centered(
                 p,
                 rect.center().x,
@@ -59,14 +59,14 @@ impl App {
         };
 
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
-        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog.letter) {
-            self.catalog.letter = value;
+        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog.anime.letter) {
+            self.catalog.anime.letter = value;
             self.explorer.scroll = 0.0;
         }
 
         let filtered: Vec<catalog::Entry> = entries
             .into_iter()
-            .filter(|e| match self.catalog.letter {
+            .filter(|e| match self.catalog.anime.letter {
                 None => true,
                 Some(letter) => entry::initial_letter(&e.name) == Some(letter),
             })
@@ -128,7 +128,7 @@ impl App {
     /// Catálogo de mangá: mesma grade do catálogo de anime, lendo a API própria. A contagem na
     /// tarja é de volumes, não de episódios.
     pub(crate) fn mangas_content(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
-        if let Some((done, total)) = self.catalog.manga_progress {
+        if let Some((done, total)) = self.catalog.mangas.progress {
             self.explorer.content_h = 0.0;
             centered(
                 p,
@@ -140,7 +140,7 @@ impl App {
                 .request_repaint_after(std::time::Duration::from_millis(250));
             return;
         }
-        if let Some(err) = &self.catalog.manga_error {
+        if let Some(err) = &self.catalog.mangas.error {
             self.explorer.content_h = 0.0;
             let msg = format!("Catálogo de mangá indisponível: {}", truncate(err, 60));
             centered(p, rect.center().x, rect.center().y - 30.0, &msg);
@@ -161,12 +161,12 @@ impl App {
             )
             .clicked()
             {
-                self.catalog.manga_error = None;
+                self.catalog.mangas.error = None;
                 self.catalog.load_mangas(ui.ctx());
             }
             return;
         }
-        if self.catalog.manga_entries.is_none() {
+        if self.catalog.mangas.entries.is_none() {
             centered(
                 p,
                 rect.center().x,
@@ -178,8 +178,8 @@ impl App {
         }
 
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
-        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog.manga_letter) {
-            self.catalog.manga_letter = value;
+        if let Some(value) = self.letter_bar(ui, p, bar, self.catalog.mangas.letter) {
+            self.catalog.mangas.letter = value;
             self.explorer.scroll = 0.0;
         }
 
@@ -188,12 +188,12 @@ impl App {
         // a cada quadro é desperdício num app que repinta enquanto o mouse anda.
         let key = (
             self.catalog.query.trim().to_owned(),
-            self.catalog.manga_letter,
-            self.catalog.manga_entries.as_ref().map_or(0, Vec::len),
+            self.catalog.mangas.letter,
+            self.catalog.mangas.entries.as_ref().map_or(0, Vec::len),
         );
         if self.catalog.manga_filter_for.as_ref() != Some(&key) {
             self.catalog.manga_filter = filter_mangas(
-                self.catalog.manga_entries.as_deref().unwrap_or(&[]),
+                self.catalog.mangas.entries.as_deref().unwrap_or(&[]),
                 &key.0,
                 key.1,
             );

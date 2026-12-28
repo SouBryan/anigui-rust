@@ -3,7 +3,9 @@
 use crate::app::App;
 use crate::cloud;
 use crate::cloud::download::ParallelSpec;
-use crate::downloads::queue::{apply_job_progress, enqueue_download, find_job_mut, finish_job};
+use crate::downloads::queue::{
+    JobError, apply_job_progress, enqueue_download, find_job_mut, finish_job,
+};
 use crate::library::files::Layout;
 use crate::session::client::session_client;
 use eframe::egui;
@@ -137,8 +139,9 @@ impl App {
             }
             ctx.request_repaint();
 
-            let result = (|| -> Result<(), String> {
-                let (_, client) = session_client(session)?;
+            let result = (|| -> Result<(), JobError> {
+                let (_, client) =
+                    session_client(session).map_err(|e| JobError::Failed(e.to_string()))?;
                 let mut report = |done: u64, total: u64| {
                     if let Ok(mut jobs) = jobs.lock() {
                         apply_job_progress(&mut jobs, id, done, total);
@@ -163,11 +166,7 @@ impl App {
                 } else {
                     result = client.download(&remote, &dest, &mut report, &cancel, &pause);
                 }
-                match result {
-                    Ok(_) => Ok(()),
-                    Err(cloud::Error::Cancelled) => Err("__cancelled__".to_owned()),
-                    Err(e) => Err(e.to_string()),
-                }
+                result.map(|_| ()).map_err(JobError::from)
             })();
 
             release(&gate);

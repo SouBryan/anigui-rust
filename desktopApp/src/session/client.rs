@@ -5,16 +5,28 @@ use crate::session::{auth, vault};
 use serde_json::Value;
 /// Falha ao entrar no acervo. `Session` é token recusado: limpar o vault e pedir login de novo,
 /// porque repetir com a mesma sessão salva dá sempre o mesmo erro (o usuário ficava preso no
-/// "Tentar de novo"). O resto (rede, servidor fora) aceita retry.
+/// "Tentar de novo"). `Unauthorized` é o 401 da nuvem, que o cofre talvez já tenha resolvido. O
+/// resto (rede, servidor fora) aceita retry.
 pub(crate) enum Failure {
     Session(String),
+    Unauthorized(String),
     Other(String),
 }
 
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Failure::Session(e) | Failure::Other(e) => f.write_str(e),
+            Failure::Session(e) | Failure::Unauthorized(e) | Failure::Other(e) => f.write_str(e),
+        }
+    }
+}
+
+impl From<cloud::Error> for Failure {
+    fn from(e: cloud::Error) -> Self {
+        let text = e.to_string();
+        match e {
+            cloud::Error::Status { status: 401, .. } => Failure::Unauthorized(text),
+            _ => Failure::Other(text),
         }
     }
 }

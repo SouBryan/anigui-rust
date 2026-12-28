@@ -21,11 +21,12 @@ impl App {
                 self.external_proc = None;
             }
         }
-        let catalog = self.catalog.entries.as_deref();
+        let catalog = self.catalog.anime.entries.as_deref();
         let state = if let Some(r) = &self.reader.current {
             let series = self
                 .catalog
-                .manga_entries
+                .mangas
+                .entries
                 .as_deref()
                 .and_then(|entries| manga::series_for(entries, &r.remote));
             let cover = series
