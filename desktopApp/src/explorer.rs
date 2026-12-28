@@ -2,12 +2,29 @@
 //! contêiner de capítulos. O estado do explorador (`ExplorerState`) mora aqui também; a
 //! navegação entre telas continua em `main.rs`.
 
+use crate::anitsu::{DirectoryListing, FileInfo};
+use crate::icons::Icon;
+use crate::media::{format_date, format_size, is_media, join_path, natural_cmp};
+use crate::theme::{
+    BORDER, BORDER_HALF, BORDER_THIRD, FOREGROUND, MUTED, PRIMARY, PRIMARY_70, PRIMARY_THIRTY,
+    RADIUS_CARD, RADIUS_CONTROL, RADIUS_TABLE, RADIUS_TILE, SECONDARY_HALF, SHADOW, SIDEBAR_WIDTH,
+    SURFACE, SURFACE_ELEVATED, WHITE, font, is_twice_dark,
+};
+use crate::ui_kit::{
+    ButtonSpec, CheckSpec, draw_checkbox, draw_focus_ring, draw_panel, gradient_rect, icon_button,
+    paint_checkbox, text, truncate,
+};
+use crate::{
+    App, CtxTarget, PLAY_CLICK_DELAY, View, columns_for_width, drag_col, fit_table_cols, icons,
+    paint_twice_background, playlist, theme, twice_glow,
+};
+use eframe::egui;
+use eframe::egui::{
+    Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
+};
 use std::collections::BTreeSet;
 
-use crate::anitsu::DirectoryListing;
 use crate::history::{History, Spot};
-
-use super::*;
 
 /// Estado do explorador: a pasta aberta, o que ela tem, o histórico de navegação, o que está
 /// selecionado e o quanto a lista rolou. Catálogo, mangá e playlist desenham na mesma área,

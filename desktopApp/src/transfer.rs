@@ -1,8 +1,19 @@
 //! Painel de transferências: os cartoes da fila de downloads, com progresso, velocidade,
 //! pausa, retomada e cancelamento. O estado da fila mora em `main.rs`.
 
-use super::*;
-
+use crate::downloads::{Job, format_speed};
+use crate::icons::Icon;
+use crate::media::format_size;
+use crate::theme::{
+    BORDER, BORDER_HALF, DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, RADIUS_CARD, RADIUS_TABLE,
+    SECONDARY_HALF, SUCCESS, WARNING, font,
+};
+use crate::ui_kit::{
+    ButtonSpec, centered, draw_panel, icon_button, text, text_width_p, truncate, truncate_w,
+};
+use crate::{App, icons};
+use eframe::egui;
+use eframe::egui::{CornerRadius, Rect, Stroke, StrokeKind, pos2, vec2};
 /// Altura do cabeçalho do painel e dos cartões da fila, com o respiro entre eles.
 const HEADER_H: f32 = 60.0;
 const CARD_H: f32 = 68.0;

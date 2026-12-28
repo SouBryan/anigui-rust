@@ -1,4 +1,14 @@
 use super::*;
+use crate::downloads::{
+    CoverCache, QueueItem, clear_done_jobs, dedup_loaded_queue, format_speed, load_favorites_from,
+    new_job, save_favorites_to,
+};
+use crate::media::{SkipKind, format_date, is_video, safe_name, skip_chapter_at, skip_kind};
+use crate::player_ui::{
+    VOLUME_HOLD, VOLUME_TAP, VolumeKeys, player_bar_geom, sub_pos_for, volume_after,
+    volume_panel_rect,
+};
+use crate::reader_ui::{clamp_pan, loading_bar_rect, webtoon_layout, webtoon_page_at};
 
 #[test]
 fn renovacoes_simultaneas_gastam_um_token_so_e_todas_saem_com_o_novo() {

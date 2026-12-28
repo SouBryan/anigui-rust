@@ -3,8 +3,16 @@
 //! Estado, carregamento e navegação continuam em `main.rs`; aqui fica só o desenho e a
 //! leitura da entrada do usuário.
 
-use super::*;
-
+use crate::icons::Icon;
+use crate::media::format_size;
+use crate::theme::{BORDER, FOREGROUND, MUTED, PRIMARY, font};
+use crate::ui_kit::{ButtonSpec, icon_button, text, text_width_p};
+use crate::{
+    App, PillSpec, Reader, ReaderMode, ReaderNav, ReaderStatus, anilist_url, auth, mal_url,
+    reader_half_nav, reader_pill, reader_pill_anilist, transfer,
+};
+use eframe::egui;
+use eframe::egui::{Color32, CornerRadius, Rect, Sense, pos2, vec2};
 /// Barra do "abrindo": centrada na área do leitor e um pouco maior que a do cartão de download,
 /// porque aqui há a tela inteira sobrando.
 pub(crate) fn loading_bar_rect(body: Rect) -> Rect {

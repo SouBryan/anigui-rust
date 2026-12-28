@@ -1,8 +1,17 @@
 //! Peças de desenho sem estado do App: painel, botões, checkbox, badge, cartão de confirmação
 //! e o texto com medida. Tudo recebe o painter e o retângulo, nada lê o App.
 
-use super::*;
-
+use crate::icons::Icon;
+use crate::theme::{
+    BORDER, BORDER_HALF, DESTRUCTIVE, FOREGROUND, MUTED, OVERLAY, PRIMARY, PRIMARY_HALF,
+    PRIMARY_HOVER, PRIMARY_TEN, PRIMARY_THIRTY, RADIUS_CARD, RADIUS_CHECKBOX, RADIUS_CONTROL,
+    SECONDARY_HALF, SHADOW, SURFACE, SURFACE_ELEVATED, WHITE, font,
+};
+use crate::{icons, theme, twice_glow};
+use eframe::egui;
+use eframe::egui::{
+    Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
+};
 /// O que um botão precisa para existir: o retângulo, o id estável do clique, se ele responde e o
 /// recado que o rato mostra. O conteúdo (ícone ou rótulo) vai à parte, porque muda de botão para
 /// botão.

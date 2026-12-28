@@ -14,8 +14,8 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 
 use crate::anitsu::SearchResponse;
-use crate::downloads::CoverCache;
-use crate::{COVER_BUDGET, Msg, decode_cover, manga, vault};
+use crate::downloads::{COVER_BUDGET, CoverCache};
+use crate::{Msg, decode_cover, manga, vault};
 
 pub const WORKER: &str = "https://aniapi.kingvegeta.workers.dev";
 pub const CACHE_SECS: i64 = 4 * 3600;

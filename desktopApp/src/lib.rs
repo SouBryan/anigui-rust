@@ -1,6 +1,24 @@
 //! AniGUI desktop: layout legado (painéis, sidebar de árvore, favoritos, transferências e modais)
 //! e a mesma linguagem visual em toda a interface.
 
+use crate::downloads::{
+    DownloadsState, acquire, apply_job_progress, enqueue_download, enqueue_plan_files,
+    find_job_mut, finish_job, load_favorites, release, save_favorites,
+};
+use crate::history::{History, Spot};
+use crate::media::{
+    Layout, chapter_note, ext_of, format_size, is_audio, is_downloadable, is_media, join_path,
+    local_rel, natural_cmp, reader_cache_dir, reader_cache_file,
+};
+use crate::reader::ReaderState;
+use crate::theme::{
+    BACKGROUND, BORDER_HALF, DESTRUCTIVE, FOREGROUND, MUTED, PRIMARY, PRIMARY_HALF, RADIUS_CARD,
+    RADIUS_TABLE, SECONDARY_HALF, TRANSFER_PANEL_WIDTH, WHITE, font, install,
+};
+use crate::ui_kit::{
+    ButtonSpec, centered, confirm_card, draw_badge, draw_panel, notice_button, primary_button,
+    secondary_button, text, text_width_p, truncate, truncate_w,
+};
 mod anitsu;
 mod auth;
 mod cache;
@@ -35,35 +53,18 @@ mod transfer;
 mod ui_kit;
 mod vault;
 
-use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use auth::SessionState;
 use catalog::CatalogState;
-use downloads::*;
-use eframe::egui::{
-    self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
-};
+use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use explorer::ExplorerState;
-use history::*;
 use icons::Icon;
-use media::*;
 use player::PlayerState;
 use playlist::PlaylistsState;
-use reader::*;
 use serde_json::Value;
 use settings::SettingsState;
-use theme::*;
-
-/// Ajudantes puros do leitor usados pelos testes daqui (`webtoon_layout`, `clamp_pan`…).
-#[cfg(test)]
-pub(crate) use reader_ui::*;
-
-/// Medidas e teclas de volume do player usadas pelos testes daqui (`player_bar_geom`…).
-#[cfg(test)]
-pub(crate) use player_ui::*;
-pub(crate) use ui_kit::*;
 
 use anitsu::{DirectoryListing, FileInfo, ParallelSpec, SearchResponse};
 

@@ -1,8 +1,19 @@
 //! Player embutido na interface: overlay com a barra, trilho, volume, menu de áudio e
 //! legendas, e a pílula de "pular abertura". O controle do mpv fica em `player.rs`.
 
-use super::*;
-
+use crate::icons::Icon;
+use crate::media::{SkipKind, skip_chapter_at};
+use crate::theme::{
+    DESTRUCTIVE, MUTED, OVERLAY, PRIMARY, RADIUS_CARD, SURFACE_ELEVATED, WHITE, font,
+};
+use crate::ui_kit::{ButtonSpec, text, text_width_p, truncate};
+use crate::{
+    App, PillSpec, auth, icons, mal_url, mmss, player, player_button, player_num, reader_pill,
+    settings,
+};
+use eframe::egui;
+use eframe::egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use std::sync::Arc;
 impl App {
     /// Formato do vídeo aberto, buscado uma vez antes de desenhar. Enquanto o mpv não informa
     /// (arquivo carregando), fica o último conhecido: com 16:9 de início, e depois o do vídeo que

@@ -1,8 +1,17 @@
 //! Barra lateral: a árvore de diretórios (Acervo e pastas), as playlists e os favoritos,
 //! com rolagem própria. O estado de navegação e seleção fica em `main.rs`.
 
-use super::*;
-
+use crate::anitsu::DirectoryListing;
+use crate::icons::Icon;
+use crate::media::join_path;
+use crate::theme::{
+    BORDER_HALF, FOREGROUND, MUTED, PRIMARY, PRIMARY_TEN, PRIMARY_THIRTY, RADIUS_CONTROL,
+    SECONDARY_HALF, WARNING, font,
+};
+use crate::ui_kit::{RowLine, draw_focus_ring, text, truncate};
+use crate::{App, icons};
+use eframe::egui;
+use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 impl App {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect) {
         let action = self.sidebar_draw(ui, p, rect);

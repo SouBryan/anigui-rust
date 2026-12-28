@@ -1,8 +1,7 @@
 //! Estado do leitor de mangá: o capítulo aberto, a fila de mensagens de carregamento, o contêiner
 //! de onde ele veio e a página em que cada capítulo parou. O desenho mora em `reader_ui.rs`.
 
-use super::*;
-
+use crate::{Container, ContainerSource, Reader, ReaderMsg, progress, prune_reader_cache};
 pub struct ReaderState {
     /// Capítulo aberto, se houver.
     pub current: Option<Reader>,

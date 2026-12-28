@@ -1,4 +1,5 @@
 use super::*;
+use crate::{CacheEntry, READER_CACHE_CEILING, cache_victims};
 
 #[test]
 fn sem_paginas_nao_ha_pagina_para_guardar() {

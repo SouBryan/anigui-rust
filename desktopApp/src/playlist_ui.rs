@@ -1,8 +1,20 @@
 //! Playlist aberta: capa, nome editável e ações no cabeçalho, a lista de episódios, e os
 //! seletores de capa e de adicionar ao playlist. O estado da playlist mora em `main.rs`.
 
-use super::*;
-
+use crate::icons::Icon;
+use crate::media::format_size;
+use crate::theme::{
+    BORDER, BORDER_HALF, DESTRUCTIVE, FOREGROUND, MUTED, OVERLAY, PRIMARY, RADIUS_CONTROL,
+    RADIUS_TABLE, SECONDARY_HALF, SHADOW, SURFACE, SURFACE_ELEVATED, WHITE, font,
+};
+use crate::ui_kit::{
+    ButtonSpec, RowLine, centered, primary_button, secondary_button, text, text_width_p, truncate,
+    truncate_w,
+};
+use crate::{App, anime_of, catalog, draw_cover, icons, playlist};
+use eframe::egui;
+use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use std::collections::BTreeSet;
 /// Lado da capa no cabeçalho, que também é a altura do bloco de cima.
 const PL_HEADER_H: f32 = 152.0;
 /// Altura de uma linha da lista e o respiro entre a linha de títulos e a primeira.

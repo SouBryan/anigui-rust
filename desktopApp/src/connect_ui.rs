@@ -1,8 +1,17 @@
 //! Tela de conexão: o cartão de login do Anitsu Cloud, que aparece enquanto não há acervo na
 //! mão (carregando, aguardando o navegador, deslogado ou com erro).
 
-use super::*;
-
+use crate::icons::Icon;
+use crate::theme::{
+    DESTRUCTIVE, FOREGROUND, MUTED, OVERLAY, PRIMARY, PRIMARY_70, RADIUS_CARD, RADIUS_TILE, WHITE,
+    font,
+};
+use crate::ui_kit::{
+    ButtonSpec, draw_panel, gradient_rect, primary_button, secondary_button, text, truncate,
+};
+use crate::{App, Phase, icons};
+use eframe::egui;
+use eframe::egui::{CornerRadius, Rect, pos2, vec2};
 /// Largura máxima do cartão, a folga que ele guarda da janela estreita e a altura fixa.
 const CARD_W: f32 = 440.0;
 const CARD_MARGIN: f32 = 32.0;

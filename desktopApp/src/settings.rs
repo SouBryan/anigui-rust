@@ -7,9 +7,7 @@
 use eframe::egui::{self, Pos2};
 use serde::{Deserialize, Serialize};
 
-use crate::Modal;
-use crate::theme;
-use crate::theme_transition;
+use crate::{Modal, theme, theme_transition};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
