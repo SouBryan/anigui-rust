@@ -167,10 +167,10 @@ fn resolve_gl(name: &str) -> *mut c_void {
     if !p.is_null() && !bogus.contains(&(p as usize)) {
         return p;
     }
-    if let Some(lib) = lib {
-        if let Ok(sym) = unsafe { lib.get::<*mut c_void>(name.as_bytes()) } {
-            return *sym;
-        }
+    if let Some(lib) = lib
+        && let Ok(sym) = unsafe { lib.get::<*mut c_void>(name.as_bytes()) }
+    {
+        return *sym;
     }
     std::ptr::null_mut()
 }
