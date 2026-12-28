@@ -1,5 +1,6 @@
 //! Cofre da sessão: AES-256-GCM em arquivo, chave no cofre do SO (Credential Manager/Keychain/Secret Service).
 
+use crate::platform::paths::data_dir;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -51,26 +52,6 @@ pub fn clear() {
 
 fn file() -> PathBuf {
     data_dir().join("session.bin")
-}
-
-pub(crate) fn data_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME")
-        .map(|h| PathBuf::from(h).join("Library/Application Support"))
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join(".local/share"))
-                .unwrap_or_else(std::env::temp_dir)
-        });
-    base.join("AniGUI")
 }
 
 fn key() -> Result<[u8; 32], String> {

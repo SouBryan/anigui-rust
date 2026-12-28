@@ -3,13 +3,14 @@
 //! Estado, carregamento e navegação continuam em `main.rs`; aqui fica só o desenho e a
 //! leitura da entrada do usuário.
 
+use crate::platform::browser;
 use crate::ui::format::format_size;
 use crate::ui::icons::Icon;
 use crate::ui::kit::{ButtonSpec, icon_button, text, text_width_p};
 use crate::ui::pills::{PillSpec, reader_pill, reader_pill_anilist};
 use crate::ui::theme::{BORDER, FOREGROUND, MUTED, PRIMARY, font};
 use crate::{
-    App, Reader, ReaderMode, ReaderNav, ReaderStatus, anilist_url, auth, mal_url, reader_half_nav,
+    App, Reader, ReaderMode, ReaderNav, ReaderStatus, anilist_url, mal_url, reader_half_nav,
     transfer,
 };
 use eframe::egui;
@@ -103,14 +104,14 @@ impl App {
         }
         if action.open_mal {
             if let Some(id) = self.reader_mal_id() {
-                if let Err(e) = auth::open_url(&mal_url(true, id)) {
+                if let Err(e) = browser::open_url(&mal_url(true, id)) {
                     self.player.error = Some(format!("abrir no MyAnimeList: {e}"));
                 }
             }
         }
         if action.open_anilist {
             if let Some(id) = self.reader_anilist_id() {
-                if let Err(e) = auth::open_url(&anilist_url(true, id)) {
+                if let Err(e) = browser::open_url(&anilist_url(true, id)) {
                     self.player.error = Some(format!("abrir no AniList: {e}"));
                 }
             }

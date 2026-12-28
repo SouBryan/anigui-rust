@@ -6,6 +6,7 @@
 //! requisições e fica em cache por 4 h; a nuvem Anitsu só é tocada ao abrir uma
 //! pasta ou baixar, então não há varredura repetida no acervo.
 
+use crate::platform::paths;
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::anitsu::SearchResponse;
 use crate::downloads::{COVER_BUDGET, CoverCache};
 use crate::ui::images::decode_cover;
-use crate::{Msg, manga, vault};
+use crate::{Msg, manga};
 
 pub const WORKER: &str = "https://aniapi.kingvegeta.workers.dev";
 pub const CACHE_SECS: i64 = 4 * 3600;
@@ -263,7 +264,7 @@ impl CatalogState {
         let id = entry.id;
         let url = entry.image.clone();
         std::thread::spawn(move || {
-            let file = vault::data_dir().join("covers").join(format!("{id}.jpg"));
+            let file = paths::data_dir().join("covers").join(format!("{id}.jpg"));
             let bytes = std::fs::read(&file).ok().or_else(|| {
                 let http = reqwest::blocking::Client::builder()
                     .timeout(std::time::Duration::from_secs(12))
@@ -303,15 +304,15 @@ impl CatalogState {
 
 /// Lê o cache se ainda estiver dentro da validade e na versão do formato atual.
 pub fn load_cache(max_age: i64) -> Option<Vec<Entry>> {
-    crate::cache::load(&file(), CACHE_VERSION, max_age)
+    crate::platform::json_cache::load(&file(), CACHE_VERSION, max_age)
 }
 
 fn save_cache(entries: &[Entry]) -> Result<(), String> {
-    crate::cache::save(&file(), CACHE_VERSION, entries)
+    crate::platform::json_cache::save(&file(), CACHE_VERSION, entries)
 }
 
 fn file() -> std::path::PathBuf {
-    crate::vault::data_dir().join("catalog.json")
+    crate::platform::paths::data_dir().join("catalog.json")
 }
 
 /// Busca o catálogo inteiro no worker, paginando de 1000 em 1000.

@@ -1,12 +1,13 @@
 //! Fila de downloads, medição de velocidade, persistência de favoritos e cache LRU de capas.
 
+use crate::platform::paths;
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use crate::anitsu;
 use crate::media::{Layout, local_rel, safe_name};
-use crate::{anitsu, vault};
 
 static NEXT_JOB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -189,7 +190,7 @@ impl<T> CoverCache<T> {
 }
 
 pub fn queue_file() -> std::path::PathBuf {
-    vault::data_dir().join("queue.json")
+    paths::data_dir().join("queue.json")
 }
 
 pub fn load_queue(dir: &std::path::Path, layout: Layout) -> Vec<Job> {
@@ -328,7 +329,7 @@ pub fn unique_dest_with(
 }
 
 pub fn favorites_file() -> std::path::PathBuf {
-    vault::data_dir().join("favorites.json")
+    paths::data_dir().join("favorites.json")
 }
 
 pub fn load_favorites() -> Vec<String> {

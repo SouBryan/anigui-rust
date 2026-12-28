@@ -10,6 +10,8 @@ use crate::media::{
     Layout, chapter_note, ext_of, is_audio, is_downloadable, is_media, join_path, local_rel,
     natural_cmp, reader_cache_dir, reader_cache_file,
 };
+use crate::platform::image_picker::pick_image;
+use crate::platform::{browser, json_cache, paths};
 use crate::reader::ReaderState;
 use crate::ui::format::format_size;
 use crate::ui::gallery::paint_twice_background;
@@ -25,7 +27,6 @@ use crate::ui::theme::{
 use crate::ui::{icons, theme};
 mod anitsu;
 mod auth;
-mod cache;
 mod catalog;
 mod catalog_ui;
 mod chapter;
@@ -39,6 +40,7 @@ mod history;
 mod manga;
 mod media;
 mod modals;
+mod platform;
 mod player;
 mod player_ui;
 mod playlist;
@@ -626,7 +628,7 @@ impl App {
                 return;
             }
         };
-        let dir = vault::data_dir().join("covers");
+        let dir = paths::data_dir().join("covers");
         let _ = std::fs::create_dir_all(&dir);
         let name = format!("playlist-{id}.png");
         if let Err(e) = img.thumbnail(720, 1080).save(dir.join(&name)) {
@@ -693,7 +695,7 @@ impl App {
         // Fica na tela de espera para dar para copiar o link se o navegador não abrir.
         self.session.url = Some(url.clone());
         self.spawn(ctx, move || {
-            if let Err(e) = auth::open_url(&url) {
+            if let Err(e) = browser::open_url(&url) {
                 eprintln!("login: {e}");
             }
             let session = match auth::login_wait(&listener, &verifier) {
@@ -1725,7 +1727,7 @@ impl App {
         let due = acervo_notice_due(
             self.settings.current.acervo_notice_last,
             &self.settings.current.acervo_notice_period,
-            cache::now(),
+            json_cache::now(),
         );
         if due {
             self.acervo_notice(ui, p, notice_rect(panel, top, ACERVO_NOTICE_H));
@@ -1785,7 +1787,7 @@ impl App {
             true,
         )
         .clicked();
-        if starred && let Err(e) = auth::open_url(STAR_NOTICE_URL) {
+        if starred && let Err(e) = browser::open_url(STAR_NOTICE_URL) {
             self.player.error = Some(format!("abrir o GitHub: {e}"));
         }
         if closed || starred {
@@ -1838,10 +1840,10 @@ impl App {
         )
         .clicked();
         if open {
-            if let Err(e) = auth::open_url(config::site_url()) {
+            if let Err(e) = browser::open_url(config::site_url()) {
                 self.player.error = Some(format!("abrir o acervo: {e}"));
             }
-            self.settings.current.acervo_notice_last = cache::now();
+            self.settings.current.acervo_notice_last = json_cache::now();
             let _ = settings::save(&self.settings.current);
         }
     }
@@ -4195,18 +4197,6 @@ fn prune_reader_cache(keep: &[std::path::PathBuf]) {
     }
 }
 
-fn downloads_dir() -> std::path::PathBuf {
-    #[cfg(target_os = "windows")]
-    let base = std::env::var_os("USERPROFILE")
-        .map(|h| std::path::PathBuf::from(h).join("Downloads"))
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(not(target_os = "windows"))]
-    let base = std::env::var_os("HOME")
-        .map(|h| std::path::PathBuf::from(h).join("Downloads"))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("AniGUI")
-}
-
 /// Segundo clique do duplo clique numa pasta: a pasta já abriu no primeiro, então o
 /// segundo cai na tela de carregamento e só o relógio diz que era duplo clique.
 fn is_folder_double(elapsed: f64, any_click: bool) -> bool {
@@ -4488,128 +4478,6 @@ fn fetch_avatar(session: &Value) -> Option<Vec<u8>> {
     }
     let bytes = resp.bytes().ok()?.to_vec();
     (bytes.len() <= 2_000_000).then_some(bytes)
-}
-
-/// `OPENFILENAMEW` do Win32, campo por campo (152 bytes em x64).
-#[cfg(target_os = "windows")]
-#[repr(C)]
-struct OpenFileNameW {
-    struct_size: u32,
-    hwnd_owner: *mut core::ffi::c_void,
-    instance: *mut core::ffi::c_void,
-    filter: *const u16,
-    custom_filter: *mut u16,
-    max_custom_filter: u32,
-    filter_index: u32,
-    file: *mut u16,
-    max_file: u32,
-    file_title: *mut u16,
-    max_file_title: u32,
-    initial_dir: *const u16,
-    title: *const u16,
-    flags: u32,
-    file_offset: u16,
-    file_extension: u16,
-    def_ext: *const u16,
-    custom_data: usize,
-    hook: *mut core::ffi::c_void,
-    template_name: *const u16,
-    reserved: *mut core::ffi::c_void,
-    reserved2: u32,
-    flags_ex: u32,
-}
-
-/// Diálogo nativo de arquivo (comdlg32), sem dependência nova.
-#[cfg(target_os = "windows")]
-fn pick_image() -> Option<std::path::PathBuf> {
-    #[link(name = "comdlg32")]
-    unsafe extern "system" {
-        fn GetOpenFileNameW(ofn: *mut OpenFileNameW) -> i32;
-    }
-
-    const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
-    const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
-    const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
-    const OFN_EXPLORER: u32 = 0x0008_0000;
-
-    let filter: Vec<u16> = "Imagens\0*.png;*.jpg;*.jpeg\0Todos os arquivos\0*.*\0\0"
-        .encode_utf16()
-        .collect();
-    let title: Vec<u16> = "Escolher capa\0".encode_utf16().collect();
-    let mut file = vec![0u16; 1024];
-    let mut ofn = OpenFileNameW {
-        struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
-        hwnd_owner: std::ptr::null_mut(),
-        instance: std::ptr::null_mut(),
-        filter: filter.as_ptr(),
-        custom_filter: std::ptr::null_mut(),
-        max_custom_filter: 0,
-        filter_index: 1,
-        file: file.as_mut_ptr(),
-        max_file: file.len() as u32,
-        file_title: std::ptr::null_mut(),
-        max_file_title: 0,
-        initial_dir: std::ptr::null(),
-        title: title.as_ptr(),
-        flags: OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
-        file_offset: 0,
-        file_extension: 0,
-        def_ext: std::ptr::null(),
-        custom_data: 0,
-        hook: std::ptr::null_mut(),
-        template_name: std::ptr::null(),
-        reserved: std::ptr::null_mut(),
-        reserved2: 0,
-        flags_ex: 0,
-    };
-    // SAFETY: layout e ordem dos campos espelham OPENFILENAMEW; os buffers vivem até o retorno.
-    if unsafe { GetOpenFileNameW(&mut ofn) } == 0 {
-        return None;
-    }
-    let len = file.iter().position(|&c| c == 0).unwrap_or(file.len());
-    Some(std::path::PathBuf::from(String::from_utf16_lossy(
-        &file[..len],
-    )))
-}
-
-#[cfg(target_os = "macos")]
-fn pick_image() -> Option<std::path::PathBuf> {
-    let script = r#"POSIX path of (choose file with prompt "Escolher capa" of type {"public.png","public.jpeg"})"#;
-    let out = std::process::Command::new("osascript")
-        .args(["-e", script])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (!path.is_empty()).then(|| std::path::PathBuf::from(path))
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn pick_image() -> Option<std::path::PathBuf> {
-    let zenity = std::process::Command::new("zenity")
-        .args([
-            "--file-selection",
-            "--title=Escolher capa",
-            "--file-filter=Imagens | *.png *.jpg *.jpeg",
-        ])
-        .output();
-    let out = match zenity {
-        Ok(o) if o.status.success() => o,
-        _ => std::process::Command::new("kdialog")
-            .args([
-                "--title",
-                "Escolher capa",
-                "--getopenfilename",
-                "",
-                "*.png *.jpg *.jpeg",
-            ])
-            .output()
-            .ok()?,
-    };
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (!path.is_empty()).then(|| std::path::PathBuf::from(path))
 }
 
 fn refresh_cmd() -> eframe::Result<()> {

@@ -79,7 +79,9 @@ fn default_reader_mode() -> String {
 /// O destino de download é o que o `Default` também usa: sem ele no JSON, o parse antigo falhava
 /// inteiro e o app voltava a todas as preferências de fábrica.
 fn default_download_dir() -> String {
-    crate::downloads_dir().display().to_string()
+    crate::platform::paths::downloads_dir()
+        .display()
+        .to_string()
 }
 
 fn default_threads() -> u32 {
@@ -260,7 +262,7 @@ pub fn save(settings: &Settings) -> Result<(), String> {
 }
 
 fn file() -> std::path::PathBuf {
-    crate::vault::data_dir().join("settings.json")
+    crate::platform::paths::data_dir().join("settings.json")
 }
 
 #[cfg(test)]

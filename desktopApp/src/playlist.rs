@@ -2,13 +2,13 @@
 //!
 //! O item guarda só o caminho na nuvem; nada é baixado ao adicionar.
 
+use crate::platform::paths;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Rect};
 use serde::{Deserialize, Serialize};
 
 use crate::ui::images::decode_tex;
-use crate::vault;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Item {
@@ -99,7 +99,7 @@ impl PlaylistsState {
         if self.custom.as_ref().is_some_and(|(k, _)| k == name) {
             return;
         }
-        let file = vault::data_dir().join("covers").join(name);
+        let file = paths::data_dir().join("covers").join(name);
         let tex = std::fs::read(&file)
             .ok()
             .and_then(|b| decode_tex(ctx, &b, &format!("pl-{name}")));
@@ -188,7 +188,7 @@ pub fn save_to(path: &Path, store: &Store) -> Result<(), String> {
 }
 
 fn file() -> PathBuf {
-    crate::vault::data_dir().join("playlists.json")
+    crate::platform::paths::data_dir().join("playlists.json")
 }
 
 /// Fisher-Yates com xorshift: ordem aleatória sem dependência nova.

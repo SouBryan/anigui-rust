@@ -21,16 +21,16 @@ const PAGE: u32 = 500;
 const CACHE_VERSION: u32 = 3;
 
 fn file() -> std::path::PathBuf {
-    crate::vault::data_dir().join("manga-catalog.json")
+    crate::platform::paths::data_dir().join("manga-catalog.json")
 }
 
 /// Lê o cache se ainda estiver dentro da validade e na versão do formato atual.
 pub fn load_cache(max_age: i64) -> Option<Vec<Entry>> {
-    crate::cache::load(&file(), CACHE_VERSION, max_age)
+    crate::platform::json_cache::load(&file(), CACHE_VERSION, max_age)
 }
 
 fn save_cache(entries: &[Entry]) -> Result<(), String> {
-    crate::cache::save(&file(), CACHE_VERSION, entries)
+    crate::platform::json_cache::save(&file(), CACHE_VERSION, entries)
 }
 
 /// Uma página da API vira `Entry`. Tolerante a campo nulo: o catálogo tem título em inglês nulo,

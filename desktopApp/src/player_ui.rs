@@ -2,6 +2,7 @@
 //! legendas, e a pílula de "pular abertura". O controle do mpv fica em `player.rs`.
 
 use crate::media::{SkipKind, skip_chapter_at};
+use crate::platform::browser;
 use crate::ui::format::mmss;
 use crate::ui::icons;
 use crate::ui::icons::Icon;
@@ -10,7 +11,7 @@ use crate::ui::pills::{PillSpec, player_button, player_num, reader_pill};
 use crate::ui::theme::{
     DESTRUCTIVE, MUTED, OVERLAY, PRIMARY, RADIUS_CARD, SURFACE_ELEVATED, WHITE, font,
 };
-use crate::{App, auth, mal_url, player, settings};
+use crate::{App, mal_url, player, settings};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use std::sync::Arc;
@@ -163,7 +164,7 @@ impl App {
         }
         if action.open_mal {
             if let Some(id) = self.player_mal_id() {
-                if let Err(e) = auth::open_url(&mal_url(false, id)) {
+                if let Err(e) = browser::open_url(&mal_url(false, id)) {
                     self.player.error = Some(format!("abrir no MyAnimeList: {e}"));
                 }
             }

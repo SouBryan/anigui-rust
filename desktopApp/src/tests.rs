@@ -371,19 +371,6 @@ fn natural_order_puts_episode_2_before_10() {
     assert_eq!(names, ["ep 1.mkv", "Ep 2 (2).mkv", "Ep 2.mkv", "Ep 10.mkv"]);
 }
 
-#[cfg(target_os = "windows")]
-#[test]
-fn openfilenamew_matches_win32_layout() {
-    // Layout errado aqui faz GetOpenFileNameW falhar na hora (CDERR_STRUCTSIZE).
-    assert_eq!(std::mem::size_of::<OpenFileNameW>(), 152);
-    assert_eq!(std::mem::offset_of!(OpenFileNameW, custom_data), 112);
-    assert_eq!(std::mem::offset_of!(OpenFileNameW, hook), 120);
-    assert_eq!(std::mem::offset_of!(OpenFileNameW, template_name), 128);
-    assert_eq!(std::mem::offset_of!(OpenFileNameW, reserved), 136);
-    assert_eq!(std::mem::offset_of!(OpenFileNameW, reserved2), 144);
-    assert_eq!(std::mem::offset_of!(OpenFileNameW, flags_ex), 148);
-}
-
 #[test]
 fn download_names_cannot_escape_or_break_windows() {
     assert_eq!(safe_name("Anime * 01.mkv"), "Anime _ 01.mkv");

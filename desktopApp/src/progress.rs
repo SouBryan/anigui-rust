@@ -34,5 +34,5 @@ pub fn save_to(path: &Path, store: &Store) -> Result<(), String> {
 }
 
 fn file() -> PathBuf {
-    crate::vault::data_dir().join("progresso-manga.json")
+    crate::platform::paths::data_dir().join("progresso-manga.json")
 }

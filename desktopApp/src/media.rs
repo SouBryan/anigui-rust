@@ -1,6 +1,7 @@
 //! Utilitários puros de mídia, ordenação natural, capítulos OP/ED e nomes seguros.
 
-use crate::{player, vault};
+use crate::platform::paths;
+use crate::player;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum SkipKind {
@@ -62,7 +63,7 @@ pub fn join_path(base: &str, name: &str) -> String {
 
 /// Cache dos capítulos abertos no leitor (não é a pasta de downloads do usuário).
 pub fn reader_cache_dir() -> std::path::PathBuf {
-    vault::data_dir().join("leitor")
+    paths::data_dir().join("leitor")
 }
 
 /// Inclui hash do caminho remoto para capítulos homônimos de pastas diferentes não colidirem.
