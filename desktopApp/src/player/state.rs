@@ -67,6 +67,16 @@ impl PlayerState {
         self.controls_at = ctx.input(|i| i.time);
         self.track_menu = None;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        // No Windows, a janela OpenGL que cobre o monitor exatamente sai da composição e vai direto para
+        // a tela, e o monitor pisca preto nessa troca. Um pixel a mais na altura, que cai fora da tela,
+        // evita a troca.
+        #[cfg(target_os = "windows")]
+        if on && let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) {
+            let pixel = 1.0 / ctx.pixels_per_point();
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(
+                monitor + egui::vec2(0.0, pixel),
+            ));
+        }
     }
 
     /// Fecha: sai do fullscreen e para o mpv (`stop` descarrega o arquivo, então o vídeo não
