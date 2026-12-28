@@ -6,14 +6,19 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ## [Não lançado]
 
+## [0.7.3] — 2026-12-27
+
 ### Adicionado
 
 - **Organização dos downloads** em **Configurações**: **Pasta do anime** (`Naruto/01.mkv`),
   **Como no acervo** (todas as subpastas da nuvem) ou **Sem pasta** (padrão, como era antes: episódio solto no
   destino). Vale para episódio avulso, "Baixar selecionados" e pasta inteira.
+  Contribuição de [lucabarbos](https://github.com/lucabarbos) ([#23](https://github.com/SouBryan/anigui-rust/pull/23)).
 
 ### Corrigido
 
+- **Botão do AniList abria página 404**: o link levava o id interno do app, que é negativo
+  (`anilist.co/manga/-158536`). Afetava todas as séries com o botão.
 - As Configurações rolam quando a janela é baixa, em vez de os botões cobrirem os últimos campos.
 - **Capítulo de contêiner que sumia do cache** ([#29](https://github.com/SouBryan/anigui-rust/issues/29)):
   a limpeza do cache do leitor podia apagar o `.zip`/`.rar` baixado logo depois de listar os capítulos

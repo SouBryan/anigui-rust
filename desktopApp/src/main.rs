@@ -2276,8 +2276,7 @@ impl App {
     /// botão do leitor aponta para o AniList em vez do MyAnimeList.
     fn reader_anilist_id(&self) -> Option<i64> {
         let remote = &self.reader.current.as_ref()?.remote;
-        let entry = manga::series_for(self.catalog.manga_entries.as_deref().unwrap_or(&[]), remote)?;
-        (entry.mal_id.is_none() && entry.source == "anilist").then_some(entry.id)
+        manga::anilist_id(manga::series_for(self.catalog.manga_entries.as_deref().unwrap_or(&[]), remote)?)
     }
 
     fn reader_cycle_mode(&mut self) {
