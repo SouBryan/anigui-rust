@@ -243,3 +243,16 @@ fn o_cartao_usa_o_titulo_do_catalogo_e_cai_no_nome_da_pasta() {
     assert!(info.cover.is_none(), "imagem vazia não vira capa");
     assert!(info.mal_id.is_none());
 }
+
+#[test]
+fn episodio_que_comeca_com_vinte_nao_e_ano() {
+    for (nome, esperado) in [
+        ("Anime - 20.mkv", Some("Episódio 20")),
+        ("Anime - 200.mkv", Some("Episódio 200")),
+        ("Anime - 209.mkv", Some("Episódio 209")),
+        ("Anime 1999.mkv", None),
+        ("Anime 2024.mkv", None),
+    ] {
+        assert_eq!(extract_episode(nome).as_deref(), esperado, "{nome}");
+    }
+}

@@ -170,3 +170,13 @@ fn lista_de_manga_filtra_por_letra_e_por_busca() {
     // Busca que só casa fora da letra escolhida não volta.
     assert!(filter_mangas(&entries, "abara", Some('B')).is_empty());
 }
+
+#[test]
+fn serie_de_nome_parecido_nao_e_a_do_arquivo() {
+    let entries = [Entry {
+        name: "Naruto".into(),
+        path: "Mangás/N".into(),
+        ..Entry::default()
+    }];
+    assert!(series_for(&entries, "Mangás/N/Naruto Gaiden/01.cbz").is_none());
+}

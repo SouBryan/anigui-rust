@@ -19,6 +19,12 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 - **Fechar o leitor** agora interrompe o download de um volume em RAR.
 - **Modo contínuo do leitor** não carrega mais a primeira página duas vezes.
 - **Fechar o app no meio de uma gravação** não deixa mais fila, preferências, capa ou capítulo pela metade.
+- **Episódios 20 e 200 a 209** voltam a aparecer com número no Discord.
+- **Capa e nome da obra errados** quando um título começa igual a outro, como Naruto e Naruto Shippuden.
+- **Capa quebrada para sempre** quando o servidor respondia com erro. As que já estavam quebradas são baixadas
+  de novo.
+- **Cancelar as configurações** logo depois de escolher um tema não deixa mais o tema novo na tela.
+- O aviso de **baixar a pasta** agora diz que leva vídeos, áudios e mangás.
 
 ## [0.7.3] — 2026-12-27
 

@@ -81,3 +81,15 @@ fn server_noise_goes_after_the_hits_that_match() {
     assert_eq!(others.len(), 2);
     assert_eq!(others[0].name, "Radiant", "ordem do servidor é mantida");
 }
+
+#[test]
+fn a_obra_so_e_dona_do_que_esta_na_pasta_dela() {
+    let naruto = Entry {
+        name: "Naruto".into(),
+        path: "Animes/Letra N".into(),
+        ..Entry::default()
+    };
+    assert!(naruto.holds("Animes/Letra N/Naruto/01.mkv"));
+    assert!(naruto.holds("Animes/Letra N/Naruto/[BD] Naruto/01.mkv"));
+    assert!(!naruto.holds("Animes/Letra N/Naruto Shippuden/01.mkv"));
+}

@@ -50,7 +50,8 @@ impl SettingsState {
     /// Cancelar: volta tudo o que estava salvo, tema incluído, e fecha o modal.
     pub(crate) fn cancel(&mut self, ctx: &egui::Context) {
         if let Some(backup) = self.backup.take() {
-            let trocou_tema = backup.theme != self.current.theme;
+            // A troca pendente seria aplicada logo depois, por cima do tema que volta aqui.
+            let trocou_tema = self.transition.discard() || backup.theme != self.current.theme;
             self.current = backup;
             if trocou_tema {
                 theme::set_mode(theme::Mode::parse(&self.current.theme));

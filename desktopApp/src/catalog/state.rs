@@ -170,6 +170,27 @@ impl Default for CatalogState {
     }
 }
 
+/// Bytes da capa, do disco ou da rede. Só imagem é gravada e só imagem é aceita do disco: uma página
+/// de erro guardada por versão antiga é baixada de novo.
+fn load_cover(url: &str, file: &std::path::Path) -> Option<Vec<u8>> {
+    let is_image = |bytes: &Vec<u8>| image::guess_format(bytes).is_ok();
+    if let Some(bytes) = std::fs::read(file).ok().filter(is_image) {
+        return Some(bytes);
+    }
+    let http = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("AniGUI/0.3")
+        .build()
+        .ok()?;
+    let resp = http.get(url).send().ok()?.error_for_status().ok()?;
+    let bytes = Some(resp.bytes().ok()?.to_vec()).filter(is_image)?;
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = crate::platform::atomic::write(file, &bytes);
+    }
+    Some(bytes)
+}
+
 impl CatalogState {
     /// Estado inicial: os caches em disco entram agora; `demo` pula o disco (capturas do README).
     pub(crate) fn new(demo: bool, catalog_mode: bool) -> Self {
@@ -255,19 +276,7 @@ impl CatalogState {
         let url = entry.image.clone();
         std::thread::spawn(move || {
             let file = paths::data_dir().join("covers").join(format!("{id}.jpg"));
-            let bytes = std::fs::read(&file).ok().or_else(|| {
-                let http = reqwest::blocking::Client::builder()
-                    .timeout(std::time::Duration::from_secs(12))
-                    .user_agent("AniGUI/0.3")
-                    .build()
-                    .ok()?;
-                let bytes = http.get(&url).send().ok()?.bytes().ok()?.to_vec();
-                if let Some(dir) = file.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                    let _ = crate::platform::atomic::write(&file, &bytes);
-                }
-                Some(bytes)
-            });
+            let bytes = load_cover(&url, &file);
             let _ = tx.send((id, bytes));
         });
     }

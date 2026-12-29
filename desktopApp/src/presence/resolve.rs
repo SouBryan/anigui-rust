@@ -274,7 +274,9 @@ fn extract_episode(filename: &str) -> Option<String> {
         if !candidate.is_empty()
             && candidate.len() <= 4
             && candidate.chars().all(|c| c.is_ascii_digit())
-            && !(candidate.len() == 4 && candidate.starts_with("19") || candidate.starts_with("20"))
+            // Ano: só com quatro dígitos, senão o episódio 20 e os 200 a 209 ficariam de fora.
+            && !(candidate.len() == 4
+                && (candidate.starts_with("19") || candidate.starts_with("20")))
         {
             // Evita pegar números colados no começo tipo `86` ou `91 Days` sem separador.
             if idx > 0 || words.get(idx + 1).is_some() {

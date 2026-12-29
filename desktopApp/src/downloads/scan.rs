@@ -184,7 +184,7 @@ impl App {
     pub(crate) fn pending_confirm(&mut self, ui: &mut egui::Ui, p: &egui::Painter, full: Rect) {
         if let Some((path, name)) = self.downloads.confirm.clone() {
             let body = format!(
-                "«{name}» e todas as subpastas dentro dela. Só os vídeos; o que já existe é pulado."
+                "«{name}» e todas as subpastas dentro dela. Só vídeos, áudios e mangás; o que já existe é pulado."
             );
             if let Some(ok) = confirm_card(ui, p, full, "Baixar a pasta?", &body, "Baixar") {
                 self.downloads.confirm = None;
