@@ -141,26 +141,16 @@ jobs:
       - uses: ./.github/actions/dav1d
       - name: Build
         run: cargo build --release --manifest-path desktopApp/Cargo.toml
+      # Instalar, e não só baixar: sem as dependências na máquina o ldd não as acha.
       - name: libmpv do distro
-        run: |
-          mkdir -p mpvpkg && cd mpvpkg
-          apt-get download libmpv1 || apt-get download libmpv2
-          dpkg-deb -x ./*.deb root
-          cp "$(find root -name 'libmpv.so.*' -type f | head -1)" ../libmpv.so
-          cd .. && ls -l libmpv.so
+        run: sudo apt-get install -y --no-install-recommends libmpv1 patchelf
       - name: .AppDir (libmpv + deps)
         run: |
           APPDIR="$PWD/AppDir"
           mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications"
           mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
           cp desktopApp/target/release/anigui-desktop "$APPDIR/usr/bin/"
-          cp libmpv.so "$APPDIR/usr/lib/"
-          ldd libmpv.so desktopApp/target/release/anigui-desktop | awk '{print $3}' | grep -E '^/' | sort -u | while read -r dep; do
-            case "$dep" in
-              */libc.so*|*/libm.so*|*/libdl.so*|*/libpthread.so*|*/librt.so*|*/ld-linux*|*/libgcc_s.so*|*/libstdc++.so*) continue ;;
-            esac
-            cp -n "$dep" "$APPDIR/usr/lib/" 2>/dev/null || true
-          done
+          bash packaging/linux/bundle-libs.sh "$APPDIR/usr/lib"
           mkdir -p "$APPDIR/usr/share/doc/anigui" && cp THIRD-PARTY.md "$APPDIR/usr/share/doc/anigui/"
           cp packaging/linux/AppRun "$APPDIR/AppRun" && chmod +x "$APPDIR/AppRun"
           cp packaging/linux/anigui.desktop "$APPDIR/anigui.desktop"
@@ -179,8 +169,7 @@ jobs:
           cat > port/aniGUI/anigui <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
-          LD_LIBRARY_PATH="$HERE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          export LD_LIBRARY_PATH
+          export ANIGUI_LIBMPV="${ANIGUI_LIBMPV:-$HERE/lib/libmpv.so.1}"
           exec "$HERE/anigui-desktop" "$@"
           EOF
           chmod +x port/aniGUI/anigui port/aniGUI/anigui-desktop

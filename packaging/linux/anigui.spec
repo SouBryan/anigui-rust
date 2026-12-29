@@ -6,6 +6,8 @@ License: MIT
 URL: https://github.com/SouBryan/anigui-rust
 BuildArch: %{?anigui_arch}%{!?anigui_arch:x86_64}
 AutoReqProv: no
+# Pelo soname, porque o nome do pacote muda (Fedora mpv-libs, openSUSE libmpv2).
+Requires: (libmpv.so.2()(64bit) or libmpv.so.1()(64bit))
 %define debug_package %{nil}
 
 %description

@@ -42,8 +42,9 @@ compilados com `minos 15.0`. No macOS 11–14 o app abre normalmente, mas use MP
 
 ## libmpv — Linux
 
-- **AppImage** e **`.tar.gz`** levam o `libmpv.so` e as dependências do pacote `libmpv1`/`libmpv2` da
-  distro de build (Ubuntu 22.04), com as licenças do próprio pacote da distro.
+- **AppImage** e **`.tar.gz`** levam o `libmpv.so.1` e as dependências do pacote `libmpv1` da
+  distro de build (Ubuntu 22.04, build GPL), com as licenças dos pacotes da distro. Ficam de fora a
+  glibc e a pilha de vídeo, áudio e fontes, usadas do sistema (`packaging/linux/bundle-libs.sh`).
 - **`.deb`** e **`.rpm`** não embutem a biblioteca: declaram dependência do libmpv da distro
   (`libmpv2 | libmpv1`), que é atualizado junto com o sistema.
 

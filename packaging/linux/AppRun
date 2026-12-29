@@ -1,6 +1,5 @@
 #!/bin/sh
-# AppRun do AppImage: aponta as libs do pacote antes das do sistema.
+# AppRun do AppImage: indica o libmpv do pacote. Sem LD_LIBRARY_PATH, que vazaria para MPV/VLC.
 HERE="$(dirname "$(readlink -f "$0")")"
-LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export LD_LIBRARY_PATH
+export ANIGUI_LIBMPV="${ANIGUI_LIBMPV:-$HERE/usr/lib/libmpv.so.1}"
 exec "$HERE/usr/bin/anigui-desktop" "$@"
