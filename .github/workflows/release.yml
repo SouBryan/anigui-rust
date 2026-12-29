@@ -58,6 +58,10 @@ jobs:
           $bin = Join-Path $msvc.FullName "bin\Hostx64\arm64"
           if (-not (Test-Path "$bin\cl.exe")) { throw "cl.exe arm64 nao encontrado em $bin" }
           Add-Content $env:GITHUB_PATH $bin
+      # ARM64 é compilação cruzada: os testes rodam só no x64.
+      - name: Testes
+        if: matrix.arch == 'x64'
+        run: cargo test --release --target ${{ matrix.target }} --manifest-path desktopApp/Cargo.toml
       - name: Build
         run: cargo build --release --target ${{ matrix.target }} --manifest-path desktopApp/Cargo.toml
       - name: libmpv (LGPL)
@@ -99,8 +103,26 @@ jobs:
           $wix = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
           & "$wix\candle.exe" "-dVERSION=$env:VERSION" "-dPLATFORM=${{ matrix.wix_platform }}" "-dUPGRADE=${{ matrix.wix_upgrade }}" "-dOTHERUPGRADE=${{ matrix.wix_other_upgrade }}" "-dCOMPONENT=${{ matrix.wix_component }}" -ext WixUtilExtension -out anigui.wixobj packaging\windows\anigui.wxs
           & "$wix\light.exe" -ext WixUtilExtension -out "AniGUI-rust-windows-${{ matrix.arch }}.msi" anigui.wixobj
-      # Sem upload-artifact: publicar direto como rascunho evita o storage de artifacts (que no
-      # repositório privado é cobrado) e o job release só promove o rascunho para publicado.
+      - name: Testa o player
+        if: matrix.arch == 'x64'
+        run: python packaging/tests/mpv.py ./libmpv-2.dll
+      - name: Testa a troca de instaladores
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./packaging/tests/instaladores.ps1 -Arch x64
+      # O ARM64 é testado num runner ARM (job windows-arm), que recebe os instaladores por aqui.
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'arm64'
+        with:
+          name: windows-arm64
+          retention-days: 1
+          path: |
+            AniGUI-rust.exe
+            AniGUI-rust-windows-arm64-setup.exe
+            AniGUI-rust-windows-arm64.msi
+      # Publicar direto como rascunho: o job release só promove depois de todos os testes.
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
@@ -144,6 +166,8 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxi-dev libxcursor-dev \
             libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev pkg-config xvfb libfuse2 rpm
       - uses: ./.github/actions/dav1d
+      - name: Testes
+        run: cargo test --release --manifest-path desktopApp/Cargo.toml
       - name: Build
         run: cargo build --release --manifest-path desktopApp/Cargo.toml
       # Instalar, e não só baixar: sem as dependências na máquina o ldd não as acha.
@@ -223,6 +247,12 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1280x900x24" ./desktopApp/target/release/anigui-desktop --smoke \
             || echo "aviso: smoke sem GL no runner; build segue"
+      - name: Testa os pacotes em containers limpos
+        run: |
+          for image in ubuntu:22.04 ubuntu:24.04 fedora:latest; do
+            echo "########## $image"
+            docker run --rm -v "$PWD:/w" "$image" bash /w/packaging/tests/linux.sh ${{ matrix.arch }}
+          done
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
@@ -261,6 +291,8 @@ jobs:
       - name: Version
         run: V=${GITHUB_REF_NAME#v}; echo "VERSION=${V%%-*}" >> $GITHUB_ENV
       - uses: ./.github/actions/dav1d
+      - name: Testes
+        run: cargo test --release --manifest-path desktopApp/Cargo.toml
       - name: Build
         run: cargo build --release --manifest-path desktopApp/Cargo.toml
       # O mpv arrasta umas 80 dependencias (ffmpeg, llvm, rust, deno...). Sem cache, toda release
@@ -304,6 +336,8 @@ jobs:
             sleep 10
           done
           test -f "AniGUI-rust-macos-${{ matrix.arch }}.dmg"
+      - name: Testa o player do bundle
+        run: python3 packaging/tests/mpv.py dist/AniGUI.app/Contents/Frameworks/libmpv.2.dylib
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
@@ -314,9 +348,23 @@ jobs:
             AniGUI-rust-macos-${{ matrix.arch }}.app.tar.gz
             AniGUI-rust-macos-${{ matrix.arch }}.dmg
 
+  windows-arm:
+    needs: windows
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-arm64
+      - name: Testa a troca de instaladores
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./packaging/tests/instaladores.ps1 -Arch arm64
+
   release:
     runs-on: ubuntu-latest
-    needs: [windows, linux, macos]
+    needs: [windows, windows-arm, linux, macos]
     steps:
       # Os pacotes já foram anexados ao rascunho por cada job; aqui só publica.
       # Sem `generate_release_notes`: com ele o GitHub ignora as notas escritas à mão.
@@ -332,20 +380,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades na 0.7.3**
+          **Novidades na 0.7.5**
 
-          **Downloads**
-          - Nova opção em **Configurações > Organização dos downloads**: **Sem pasta** (padrão, como era antes), **Pasta do anime** (`Naruto/01.mkv`) ou **Como no acervo** (todas as subpastas da nuvem). Contribuição de [lucabarbos](https://github.com/lucabarbos).
+          **Versões portáteis** (`.zip`, `.tar.gz` e AppImage)
+          - Os dados ficam na pasta `AniGUI-dados`, ao lado do programa. Na primeira abertura, o que já existia na pasta do sistema é copiado para lá (o original fica). Em outro computador é preciso entrar de novo.
+
+          **Dados**
+          - Botão **Apagar meus dados** nas Configurações e caixinha no desinstalador do `setup.exe`. Os downloads ficam.
+          - A pasta de capas tem limite de 500 MB.
+
+          **Windows**
+          - `setup.exe` e `.msi` agora substituem um ao outro em vez de instalar duas vezes.
 
           **Correções**
-          - O botão do **AniList** no leitor abria uma página 404; agora abre a série.
-          - Capítulo dentro de um `.zip`/`.rar` grande (ou com o cache do leitor cheio) não falha mais com "arquivo não encontrado".
-          - As Configurações rolam quando a janela é baixa, sem os botões cobrirem os campos.
+          - AppImage e `.tar.gz` saíam sem o FFmpeg e o player embutido não carregava sem o mpv instalado. Agora levam as dependências (ficaram maiores).
+          - O `.rpm` instala o libmpv junto.
+          - Tela cheia não pisca mais em preto no Windows; Enter na busca abre os resultados; sair da conta interrompe tudo; correções em downloads, leitor, capas, Discord e tema. Lista completa no [CHANGELOG](https://github.com/SouBryan/anigui-rust/blob/main/CHANGELOG.md).
 
-          **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`. Todos levam o `libmpv-2.dll` junto.
+          **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`.
 
-          **Linux**: `.AppImage` (qualquer distro, libmpv embutido), `.deb` (Ubuntu/Debian/Mint), `.rpm` (Fedora/openSUSE) e `.tar.gz` portátil com o libmpv junto — em `x64` e em `arm64`.
+          **Linux**: `.AppImage` e `.tar.gz` (portáteis, com libmpv e dependências), `.deb` (Ubuntu/Debian/Mint) e `.rpm` (Fedora/openSUSE), em `x64` e `arm64`.
 
-          **macOS**: `.dmg` e `.app.tar.gz` para `x64` (Intel) e `arm64` (Apple Silicon), com libmpv embutido. O **player embutido exige macOS 15 ou mais novo** (o libmpv vem dos bottles do Homebrew); do macOS 11 ao 14 o app abre normalmente, mas use **MPV** ou **VLC** externo nas configurações. Sem assinatura Apple: se o Gatekeeper reclamar, use **botão direito > Abrir**, ou rode `xattr -dr com.apple.quarantine /Applications/AniGUI.app`.
+          **macOS**: `.dmg` e `.app.tar.gz` para `x64` (Intel) e `arm64` (Apple Silicon). O **player embutido exige macOS 15 ou mais novo**; do macOS 11 ao 14 use **MPV** ou **VLC** externo. Sem assinatura Apple: se o Gatekeeper reclamar, use **botão direito > Abrir**, ou rode `xattr -dr com.apple.quarantine /Applications/AniGUI.app`.
           NOTES
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"

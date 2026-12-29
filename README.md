@@ -38,7 +38,7 @@ Na [release mais recente](https://github.com/SouBryan/anigui-rust/releases/lates
 | Windows 10/11 x64 | `AniGUI-rust-windows-x64.msi` | instalador para quem distribui por GPO/Intune |
 | Windows 10/11 x64 | `AniGUI-rust-windows-x64.zip` | portátil, extrair e rodar |
 | Windows 11 ARM64 | `AniGUI-rust-windows-arm64-setup.exe` | instalador ARM64; também tem `.zip` e `.msi` com o mesmo sufixo |
-| Linux | `AniGUI-rust-linux-x64.AppImage` | um arquivo só, roda em qualquer distro |
+| Linux | `AniGUI-rust-linux-x64.AppImage` | portátil, um arquivo só (glibc 2.35 ou mais nova) |
 | Debian/Ubuntu/Mint | `AniGUI-rust-linux-x64.deb` | instalado em `/usr/bin`, usa o libmpv da distro |
 | Fedora/openSUSE | `AniGUI-rust-linux-x64.rpm` | idem, pacote RPM |
 | Linux | `AniGUI-rust-linux-x64.tar.gz` | portátil com libmpv junto |
@@ -46,7 +46,24 @@ Na [release mais recente](https://github.com/SouBryan/anigui-rust/releases/lates
 | macOS Intel | `AniGUI-rust-macos-x64.dmg` | arrastar para Applications |
 | macOS Apple Silicon | `AniGUI-rust-macos-arm64.dmg` | arrastar para Applications |
 
-Windows, AppImage, tar.gz e macOS já vão com o libmpv embutido. Os pacotes `.deb`/`.rpm` dependem do libmpv da própria distro (é o jeito certo de atualizar junto com o sistema).
+Os dois macOS também saem como `.app.tar.gz`, o mesmo app sem a imagem de disco.
+
+Windows, AppImage, tar.gz e macOS já vão com o libmpv embutido. Os pacotes `.deb`/`.rpm` dependem do libmpv da própria distro, que o `apt`/`dnf` instala junto (é o jeito certo de atualizar junto com o sistema).
+
+### Atualizar e desinstalar
+
+O app não se atualiza sozinho: feche, baixe a versão nova e instale por cima.
+
+| Pacote | Atualizar | Desinstalar |
+| --- | --- | --- |
+| `setup.exe`, `.msi` | rodar o novo (um substitui o outro) | Configurações do Windows > Aplicativos |
+| `.zip`, `.tar.gz` | extrair por cima; `AniGUI-dados` é mantida | apagar a pasta |
+| AppImage | trocar o arquivo | apagar o arquivo e a `AniGUI-dados` |
+| `.deb` | `sudo apt install ./arquivo.deb` | `sudo apt remove anigui` |
+| `.rpm` | `sudo dnf install ./arquivo.rpm` | `sudo dnf remove anigui` |
+| `.dmg` | arrastar o novo por cima | arrastar para o Lixo |
+
+Desinstalar mantém seus dados, a não ser que você marque a opção no desinstalador do `setup.exe` ou use **Configurações > Apagar meus dados** antes.
 
 No macOS o app não é assinado: se o Gatekeeper reclamar, use **botão direito > Abrir**, ou rode `xattr -dr com.apple.quarantine /Applications/AniGUI.app`. O player embutido dos pacotes macOS exige **macOS 15 ou mais novo** (o libmpv vem dos bottles do Homebrew, compilados para essa versão); no macOS 11 a 14 o app abre normalmente, mas use **mpv** ou **VLC** externo nas configurações.
 
@@ -132,7 +149,7 @@ Na barra: play/pause, próximo, volume (clique muda, o hover abre o controle ver
 
 Nas versões portáteis (`.zip`, `.tar.gz` e AppImage) os dados ficam na pasta `AniGUI-dados`, ao lado do programa; na primeira abertura, o que já existia na pasta do sistema é copiado para lá. Ao levar a pasta para outro computador é preciso entrar de novo. Em **Configurações > Apagar meus dados** dá para limpar tudo que o app guardou.
 
-Onde ficam seus dados nas versões instaladas: `%LOCALAPPDATA%\AniGUI` no Windows, `~/Library/Application Support/AniGUI` no macOS e `~/.local/share/AniGUI` no Linux (preferências, favoritos, fila de downloads, playlists, cache dos catálogos e progresso de leitura de mangá).
+Onde ficam seus dados nas versões instaladas: `%LOCALAPPDATA%\AniGUI` no Windows, `~/Library/Application Support/AniGUI` no macOS e `~/.local/share/AniGUI` no Linux (preferências, favoritos, fila de downloads, playlists, cache dos catálogos e progresso de leitura de mangá). As capas ocupam no máximo 500 MB e o cache do leitor, 2 GB.
 
 ## Documentação para desenvolvimento
 
