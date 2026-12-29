@@ -47,7 +47,8 @@ fn write(json: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Lê a sessão guardada.
+/// Lê a sessão guardada. Sem a chave deste computador (pasta portátil trazida de outro, ou logout
+/// feito por outra instalação) não há sessão: a pessoa entra de novo.
 pub(crate) fn load() -> Result<Option<String>, String> {
     let path = file();
     let blob = match std::fs::read(&path) {
@@ -55,10 +56,7 @@ pub(crate) fn load() -> Result<Option<String>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("ler cofre: {e}")),
     };
-    let key = key()?;
-    open(&key, &blob)
-        .map(Some)
-        .ok_or_else(|| "cofre ilegível ou chave trocada".to_owned())
+    Ok(existing_key(&entry()?)?.and_then(|key| open(&key, &blob)))
 }
 
 /// Apaga a sessão guardada e a chave dela: chave estragada também sai, e o próximo login cria outra.
@@ -74,9 +72,18 @@ fn file() -> PathBuf {
     data_dir().join("session.bin")
 }
 
+fn entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new(SERVICE, USER).map_err(|e| format!("cofre do SO: {e}"))
+}
+
+fn existing_key(entry: &keyring::Entry) -> Result<Option<[u8; 32]>, String> {
+    saved_key(entry.get_password())
+}
+
+/// A chave do cofre, criada na primeira gravação.
 fn key() -> Result<[u8; 32], String> {
-    let entry = keyring::Entry::new(SERVICE, USER).map_err(|e| format!("cofre do SO: {e}"))?;
-    if let Some(key) = saved_key(entry.get_password())? {
+    let entry = entry()?;
+    if let Some(key) = existing_key(&entry)? {
         return Ok(key);
     }
     let mut key = [0u8; 32];

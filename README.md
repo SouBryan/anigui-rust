@@ -130,7 +130,9 @@ Na última página, avançar abre o próximo capítulo da pasta (ou o próximo d
 
 Na barra: play/pause, próximo, volume (clique muda, o hover abre o controle vertical; o balão mostra a porcentagem), −10 s/+10 s, tempo, menu (áudio, legendas e velocidade) e tela cheia. O volume é salvo por tipo — vídeo e áudio guardam o próprio valor, ambos começando em 70% — então o ajuste de um episódio vale para os próximos. Em tela cheia a barra e o cursor somem depois de 3 s com o mouse parado. Quando o arquivo tem capítulos de abertura ou encerramento, aparece **Pular abertura**/**Pular encerramento** acima da barra — só enquanto o vídeo está dentro do capítulo.
 
-Onde ficam seus dados: `%LOCALAPPDATA%\AniGUI` no Windows, `~/Library/Application Support/AniGUI` no macOS e `~/.local/share/AniGUI` no Linux (preferências, favoritos, fila de downloads, playlists, cache dos catálogos e progresso de leitura de mangá).
+Nas versões portáteis (`.zip`, `.tar.gz` e AppImage) os dados ficam na pasta `AniGUI-dados`, ao lado do programa; na primeira abertura, o que já existia na pasta do sistema é copiado para lá. Ao levar a pasta para outro computador é preciso entrar de novo. Em **Configurações > Apagar meus dados** dá para limpar tudo que o app guardou.
+
+Onde ficam seus dados nas versões instaladas: `%LOCALAPPDATA%\AniGUI` no Windows, `~/Library/Application Support/AniGUI` no macOS e `~/.local/share/AniGUI` no Linux (preferências, favoritos, fila de downloads, playlists, cache dos catálogos e progresso de leitura de mangá).
 
 ## Documentação para desenvolvimento
 

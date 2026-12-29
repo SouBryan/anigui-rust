@@ -170,6 +170,8 @@ impl App {
         if !demo {
             // O catálogo alimenta a busca local exata; o cache de 4 h evita repetir.
             app.catalog.load_catalog(&cc.egui_ctx);
+            // Quem já passou do teto em versão anterior é podado na abertura.
+            std::thread::spawn(crate::catalog::covers::prune_covers);
         }
         let args: Vec<String> = std::env::args().collect();
 

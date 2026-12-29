@@ -12,3 +12,16 @@ fn cover_cache_evicts_lru_above_budget() {
     assert_eq!(cache.get(2), None);
     assert_eq!(cache.get(3), Some(&"c"));
 }
+
+#[test]
+fn teto_das_capas_poupa_as_de_playlist() {
+    let dir = std::env::temp_dir().join(format!("anigui-capas-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["playlist-1.png", "7.jpg", "8.jpg"] {
+        std::fs::write(dir.join(name), [0u8; 10]).unwrap();
+    }
+    super::prune_covers_in(&dir, 10);
+    assert!(dir.join("playlist-1.png").is_file());
+    assert!(!dir.join("7.jpg").exists() && !dir.join("8.jpg").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
