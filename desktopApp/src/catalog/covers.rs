@@ -105,5 +105,29 @@ impl<T> CoverCache<T> {
     }
 }
 
+/// Teto da pasta `covers/`, somando capas do catálogo e de playlists.
+const COVERS_CEILING: u64 = 500 * 1024 * 1024;
+
+/// Apaga as capas de catálogo mais antigas quando a pasta passa do teto.
+pub(crate) fn prune_covers() {
+    prune_covers_in(
+        &crate::platform::paths::data_dir().join("covers"),
+        COVERS_CEILING,
+    );
+}
+
+/// As capas de playlist contam no teto mas nunca saem: a pessoa as escolheu e não dá para baixar
+/// de novo.
+fn prune_covers_in(dir: &std::path::Path, ceiling: u64) {
+    let keep: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("playlist-"))
+        .map(|entry| entry.path())
+        .collect();
+    crate::reader::cache::prune_dir(dir, ceiling, &keep);
+}
+
 #[cfg(test)]
 mod tests;

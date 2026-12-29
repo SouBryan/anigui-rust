@@ -76,8 +76,12 @@ pub(crate) fn cache_victims(
 
 /// Mantém `data_dir()/leitor/` abaixo do teto, deixando em paz os arquivos de `keep`.
 pub(crate) fn prune_reader_cache(keep: &[std::path::PathBuf]) {
-    let dir = reader_cache_dir();
-    let Ok(read) = std::fs::read_dir(&dir) else {
+    prune_dir(&reader_cache_dir(), READER_CACHE_CEILING, keep);
+}
+
+/// Apaga os arquivos mais antigos da pasta até caber no teto, menos os de `keep`.
+pub(crate) fn prune_dir(dir: &std::path::Path, ceiling: u64, keep: &[std::path::PathBuf]) {
+    let Ok(read) = std::fs::read_dir(dir) else {
         return;
     };
     let mut entries = Vec::new();
@@ -92,7 +96,7 @@ pub(crate) fn prune_reader_cache(keep: &[std::path::PathBuf]) {
             used: meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH),
         });
     }
-    for path in cache_victims(&entries, READER_CACHE_CEILING, keep) {
+    for path in cache_victims(&entries, ceiling, keep) {
         let _ = std::fs::remove_file(path);
     }
 }

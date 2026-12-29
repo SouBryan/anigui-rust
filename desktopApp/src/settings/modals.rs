@@ -12,7 +12,7 @@ use eframe::egui::{CornerRadius, Pos2, Rect, pos2, vec2};
 /// Largura do card dos modais, antes do piso que o tamanho da janela impõe.
 const MODAL_W: f32 = 520.0;
 /// Altura de cada modal, também com piso pela janela.
-const SETTINGS_H: f32 = 740.0;
+const SETTINGS_H: f32 = 814.0;
 const ABOUT_H: f32 = 470.0;
 /// Margem interna do card: onde o texto encosta e quanto sobra para os campos.
 pub(crate) const PAD: f32 = 24.0;
@@ -39,6 +39,8 @@ pub(crate) struct ModalAction {
     pub(crate) presence: Option<bool>,
     pub(crate) presence_style: Option<String>,
     pub(crate) player: Option<String>,
+    /// Clique em "Apagar meus dados".
+    pub(crate) wipe: bool,
     /// Botões do pé e o X do canto.
     pub(crate) cancel: bool,
     pub(crate) save: bool,
@@ -104,6 +106,15 @@ impl App {
         }
         if let Some(value) = action.player {
             self.settings.current.player = value;
+        }
+        if action.wipe {
+            if self.settings.confirm_wipe {
+                self.downloads.stop_all();
+                crate::platform::wipe::request();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                self.settings.confirm_wipe = true;
+            }
         }
         if action.cancel {
             self.settings.cancel(ctx);

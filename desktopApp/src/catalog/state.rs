@@ -187,6 +187,7 @@ fn load_cover(url: &str, file: &std::path::Path) -> Option<Vec<u8>> {
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
         let _ = crate::platform::atomic::write(file, &bytes);
+        crate::catalog::covers::prune_covers();
     }
     Some(bytes)
 }

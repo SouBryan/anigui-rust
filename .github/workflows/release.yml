@@ -22,6 +22,7 @@ jobs:
             inno_arch: x64
             wix_platform: x64
             wix_upgrade: 3C6C64B0-9E2F-4F0B-8A16-4E1D7B2A55C9
+            wix_other_upgrade: 5E7A2B93-4C1D-4F68-A0B7-2D9C8E14F3C2
             wix_component: B2D4E7F1-5C3A-4E8B-9F62-7A1C0D3B4E18
           - target: aarch64-pc-windows-msvc
             arch: arm64
@@ -29,6 +30,7 @@ jobs:
             inno_arch: arm64
             wix_platform: arm64
             wix_upgrade: 5E7A2B93-4C1D-4F68-A0B7-2D9C8E14F3C2
+            wix_other_upgrade: 3C6C64B0-9E2F-4F0B-8A16-4E1D7B2A55C9
             wix_component: C4A1E8B7-62D3-4F19-8B04-5A9E2C7D1F63
     runs-on: windows-latest
     steps:
@@ -78,9 +80,12 @@ jobs:
           7z x mpv.7z -ompv -y | Out-Null
           Copy-Item "desktopApp\target\${{ matrix.target }}\release\anigui-desktop.exe" AniGUI-rust.exe
           Copy-Item mpv\libmpv-2.dll libmpv-2.dll
+      # portable.txt só vai no zip: é o que faz o app guardar os dados ao lado do executável.
       - name: Zip portatil
         shell: pwsh
-        run: Compress-Archive -Path AniGUI-rust.exe,libmpv-2.dll,THIRD-PARTY.md -DestinationPath "AniGUI-rust-windows-${{ matrix.arch }}.zip" -Force
+        run: |
+          Set-Content portable.txt "Com este arquivo aqui, o AniGUI guarda os dados na pasta AniGUI-dados, ao lado do programa."
+          Compress-Archive -Path AniGUI-rust.exe,libmpv-2.dll,THIRD-PARTY.md,portable.txt -DestinationPath "AniGUI-rust-windows-${{ matrix.arch }}.zip" -Force
       - name: Instalador (Inno Setup)
         shell: pwsh
         run: |
@@ -92,8 +97,8 @@ jobs:
         run: |
           choco install wixtoolset --version=3.14.1 -y --no-progress
           $wix = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
-          & "$wix\candle.exe" "-dVERSION=$env:VERSION" "-dPLATFORM=${{ matrix.wix_platform }}" "-dUPGRADE=${{ matrix.wix_upgrade }}" "-dCOMPONENT=${{ matrix.wix_component }}" -out anigui.wixobj packaging\windows\anigui.wxs
-          & "$wix\light.exe" -out "AniGUI-rust-windows-${{ matrix.arch }}.msi" anigui.wixobj
+          & "$wix\candle.exe" "-dVERSION=$env:VERSION" "-dPLATFORM=${{ matrix.wix_platform }}" "-dUPGRADE=${{ matrix.wix_upgrade }}" "-dOTHERUPGRADE=${{ matrix.wix_other_upgrade }}" "-dCOMPONENT=${{ matrix.wix_component }}" -ext WixUtilExtension -out anigui.wixobj packaging\windows\anigui.wxs
+          & "$wix\light.exe" -ext WixUtilExtension -out "AniGUI-rust-windows-${{ matrix.arch }}.msi" anigui.wixobj
       # Sem upload-artifact: publicar direto como rascunho evita o storage de artifacts (que no
       # repositório privado é cobrado) e o job release só promove o rascunho para publicado.
       - uses: softprops/action-gh-release@v2
@@ -166,6 +171,7 @@ jobs:
           cp desktopApp/target/release/anigui-desktop port/aniGUI/
           cp AppDir/usr/lib/* port/aniGUI/lib/
           cp THIRD-PARTY.md port/aniGUI/
+          echo "Com este arquivo aqui, o AniGUI guarda os dados na pasta AniGUI-dados, ao lado do programa." > port/aniGUI/portable.txt
           cat > port/aniGUI/anigui <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"

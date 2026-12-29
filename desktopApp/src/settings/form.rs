@@ -12,7 +12,7 @@ use eframe::egui;
 use eframe::egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 /// Fim do corpo das configurações, medido do topo do card: é o que decide quanto dá para rolar.
-const SETTINGS_BODY_END: f32 = 660.0;
+const SETTINGS_BODY_END: f32 = 734.0;
 
 /// Altura dos campos de texto e dos chips de escolha.
 const FIELD_H: f32 = 36.0;
@@ -157,7 +157,8 @@ impl App {
         y = self.settings_notice(ui, p, card, y, action);
         y = self.settings_presence(ui, p, card, y, action);
         y = self.settings_player(ui, p, card, y, action);
-        let y = self.settings_paths(ui, p, card, y, action);
+        y = self.settings_paths(ui, p, card, y, action);
+        let y = self.settings_wipe(ui, p, card, y, action);
 
         if let Some(err) = &self.settings.error {
             text(
@@ -168,6 +169,50 @@ impl App {
                 DESTRUCTIVE(),
             );
         }
+    }
+
+    /// Apagar tudo que o app guardou, com confirmação no segundo clique.
+    fn settings_wipe(
+        &self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        card: Rect,
+        y: f32,
+        action: &mut ModalAction,
+    ) -> f32 {
+        text(
+            p,
+            pos2(card.left() + PAD, y),
+            "Login, preferências, favoritos, playlists, progresso e caches. Downloads ficam.",
+            font(11.0, 500),
+            MUTED(),
+        );
+        let rect = Rect::from_min_size(
+            pos2(card.left() + PAD, y + 20.0),
+            vec2(card.width() - PAD * 2.0, CHIP_H),
+        );
+        let label = if self.settings.confirm_wipe {
+            "Clique de novo para apagar e fechar o AniGUI"
+        } else {
+            "Apagar meus dados"
+        };
+        let id = ui.scope_id().with("settings-wipe");
+        if chip(
+            ui,
+            p,
+            ChipSpec {
+                rect,
+                id,
+                label,
+                active: self.settings.confirm_wipe,
+                size: 12.0,
+            },
+        )
+        .clicked()
+        {
+            action.wipe = true;
+        }
+        y + 64.0
     }
 
     /// Cancelar e Salvar, presos ao pé do card.

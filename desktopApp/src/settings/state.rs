@@ -14,6 +14,8 @@ pub(crate) struct SettingsState {
     pub(crate) transition: transition::Transition,
     pub(crate) error: Option<String>,
     pub(crate) modal: Option<Modal>,
+    /// "Apagar meus dados" já foi clicado uma vez e espera a confirmação.
+    pub(crate) confirm_wipe: bool,
 }
 
 impl SettingsState {
@@ -24,6 +26,7 @@ impl SettingsState {
             transition: Default::default(),
             error: None,
             modal: None,
+            confirm_wipe: false,
         }
     }
 
@@ -42,6 +45,7 @@ impl SettingsState {
                 self.backup = None;
                 self.error = None;
                 self.modal = None;
+                self.confirm_wipe = false;
             }
             Err(e) => self.error = Some(e),
         }
@@ -60,6 +64,7 @@ impl SettingsState {
         }
         self.error = None;
         self.modal = None;
+        self.confirm_wipe = false;
     }
 
     /// O tema é o único campo que se aplica na hora; os outros continuam rascunho até o salvar.

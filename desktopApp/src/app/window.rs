@@ -27,7 +27,7 @@ pub(crate) fn open(args: &[String]) -> eframe::Result<()> {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "AniGUI",
         options,
         Box::new(move |cc| {
@@ -37,7 +37,9 @@ pub(crate) fn open(args: &[String]) -> eframe::Result<()> {
                 .unwrap_or(if demo { 180 } else { 420 });
             Ok(Box::new(App::new(cc, smoke.then_some(frames), view, demo)))
         }),
-    )
+    );
+    crate::platform::wipe::run_if_requested();
+    result
 }
 
 fn window_icon() -> Option<Arc<egui::IconData>> {

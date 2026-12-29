@@ -17,6 +17,36 @@
     <MajorUpgrade DowngradeErrorMessage="Uma versão mais nova do AniGUI já está instalada." />
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- Um AniGUI por máquina. MSI da outra arquitetura sai junto com a troca de versão. -->
+    <Upgrade Id="$(var.OTHERUPGRADE)">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" Property="OTHERARCHFOUND" />
+    </Upgrade>
+
+    <!-- O setup.exe (Inno) sai antes de copiar os arquivos, senão o desinstalador dele levaria os
+         que o MSI acabou de pôr na mesma pasta. O "amus" faz o MSI reinstalar tudo, sem contar com
+         o que ainda está lá quando ele calcula o que copiar. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+    <Property Id="INNOX64">
+      <RegistrySearch Id="InnoX64" Root="HKLM" Win64="yes" Type="raw" Name="UninstallString"
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{9A31B2C4-1F77-4C1E-9B0D-1C2A7E64F3A1}_is1" />
+    </Property>
+    <Property Id="INNOARM64">
+      <RegistrySearch Id="InnoArm64" Root="HKLM" Win64="yes" Type="raw" Name="UninstallString"
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{B7F1C0D2-3A4E-4B59-8C11-6D2E9F0A1B23}_is1" />
+    </Property>
+    <SetProperty Id="RemoveInnoX64" Value="[INNOX64] /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+      Before="RemoveInnoX64" Sequence="execute">INNOX64</SetProperty>
+    <SetProperty Id="RemoveInnoArm64" Value="[INNOARM64] /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+      Before="RemoveInnoArm64" Sequence="execute">INNOARM64</SetProperty>
+    <CustomAction Id="RemoveInnoX64" BinaryKey="WixCA" DllEntry="WixQuietExec64"
+      Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="RemoveInnoArm64" BinaryKey="WixCA" DllEntry="WixQuietExec64"
+      Execute="deferred" Impersonate="no" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveInnoX64" Before="InstallFiles">INNOX64 AND NOT (REMOVE="ALL")</Custom>
+      <Custom Action="RemoveInnoArm64" After="RemoveInnoX64">INNOARM64 AND NOT (REMOVE="ALL")</Custom>
+    </InstallExecuteSequence>
+
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="AniGUI">
