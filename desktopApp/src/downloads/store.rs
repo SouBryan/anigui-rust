@@ -46,7 +46,7 @@ fn dedup_loaded_queue(dir: &std::path::Path, layout: Layout, items: Vec<QueueIte
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("arquivo");
-            dest = unique_dest_with(parent, leaf, &reserved, false);
+            dest = unique_dest_with(parent, leaf, &reserved, None);
         }
         reserved.push(dest.clone());
         out.push(paused_job(i.remote, i.name, dest, i.done, i.total));

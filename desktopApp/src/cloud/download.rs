@@ -2,11 +2,60 @@
 
 use crate::cloud::error::{Error, status_error};
 use crate::cloud::{Client, parse_content_range_start};
+use crate::platform::sync::lock;
 use serde::Deserialize;
 use serde::Serialize;
+use std::collections::HashSet;
+use std::sync::{Condvar, LazyLock, Mutex};
 use std::time::Duration;
 
 const MAX_PARALLEL_PARTS: usize = 8;
+
+/// Quanto uma transferência pode ficar sem receber nada. Vale por leitura, e só no `ClientBuilder`:
+/// o `timeout` do pedido é um prazo para o arquivo inteiro e mataria download longo.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 120 });
+
+/// Destinos com download em andamento, e o aviso de que um deles vagou.
+static BUSY: LazyLock<(Mutex<HashSet<std::path::PathBuf>>, Condvar)> =
+    LazyLock::new(Default::default);
+
+/// Posse de um destino: enquanto existir, nenhuma outra thread mexe nos parciais dele.
+struct OwnDest(std::path::PathBuf);
+
+impl Drop for OwnDest {
+    fn drop(&mut self) {
+        lock(&BUSY.0).remove(&self.0);
+        BUSY.1.notify_all();
+    }
+}
+
+/// Espera a vez no destino. Um download cancelado só para depois da leitura em curso, e até lá o
+/// seguinte não pode usar os mesmos parciais. Quem espera também pode ser cancelado.
+fn own_dest(
+    dest: &std::path::Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<OwnDest, Error> {
+    let mut busy = lock(&BUSY.0);
+    while !busy.insert(dest.to_owned()) {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        busy = BUSY
+            .1
+            .wait_timeout(busy, Duration::from_millis(200))
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+    Ok(OwnDest(dest.to_owned()))
+}
+
+/// Cliente para transferências, que podem durar horas.
+fn stream_client() -> Result<reqwest::blocking::Client, Error> {
+    Ok(reqwest::blocking::Client::builder()
+        .timeout(IDLE_TIMEOUT)
+        .user_agent("AniGUI/0.1")
+        .build()?)
+}
 
 #[derive(Serialize, Deserialize)]
 struct PartMeta {
@@ -111,11 +160,7 @@ fn fetch_part(job: &PartsJob, index: usize, start: u64, end: u64) -> Result<(), 
         return Ok(());
     }
     let from = start + have;
-    let http = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(3600))
-        .user_agent("AniGUI/0.1")
-        .build()?;
-    let mut resp = http
+    let mut resp = stream_client()?
         .get(job.url)
         .query(&[("path", job.path)])
         .header(reqwest::header::COOKIE, job.cookie)
@@ -154,6 +199,9 @@ fn fetch_part(job: &PartsJob, index: usize, start: u64, end: u64) -> Result<(), 
         if k == 0 {
             break;
         }
+        if job.cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
         file.write_all(&buf[..k])?;
         got += k as u64;
         job.done.fetch_add(k as u64, Ordering::Relaxed);
@@ -169,7 +217,7 @@ fn fetch_part(job: &PartsJob, index: usize, start: u64, end: u64) -> Result<(), 
 }
 
 /// Junta as partes num `.part.final`, confere o tamanho e troca pelo destino. Só aqui o arquivo
-/// final aparece, e as partes somem no caminho.
+/// final aparece, e as partes só somem depois: se a junção falhar, a próxima tentativa as aproveita.
 fn join_parts(dest: &std::path::Path, chunks: &[(u64, u64)], total: u64) -> Result<u64, Error> {
     use std::io::Write;
 
@@ -184,7 +232,6 @@ fn join_parts(dest: &std::path::Path, chunks: &[(u64, u64)], total: u64) -> Resu
             }
             let mut input = std::fs::File::open(&part)?;
             std::io::copy(&mut input, &mut out)?;
-            let _ = std::fs::remove_file(&part);
         }
         out.flush()?;
     }
@@ -197,7 +244,7 @@ fn join_parts(dest: &std::path::Path, chunks: &[(u64, u64)], total: u64) -> Resu
         std::fs::remove_file(dest)?;
     }
     std::fs::rename(&joined, dest)?;
-    let _ = std::fs::remove_file(suffix_path(dest, ".part.meta"));
+    clear_parallel_parts(dest);
     Ok(total)
 }
 
@@ -214,6 +261,23 @@ fn part_path(dest: &std::path::Path, index: usize) -> std::path::PathBuf {
 fn read_part_meta(dest: &std::path::Path) -> Option<PartMeta> {
     let raw = std::fs::read_to_string(suffix_path(dest, ".part.meta")).ok()?;
     serde_json::from_str(&raw).ok()
+}
+
+/// Anota de qual arquivo do servidor são os parciais deste destino.
+fn write_part_meta(
+    dest: &std::path::Path,
+    path: &str,
+    total: u64,
+    chunks: &[(u64, u64)],
+) -> Result<(), Error> {
+    let meta = PartMeta {
+        path: path.to_owned(),
+        total,
+        chunks: chunks.to_vec(),
+    };
+    let text = serde_json::to_string(&meta).map_err(|e| Error::Body(e.to_string()))?;
+    std::fs::write(suffix_path(dest, ".part.meta"), text)?;
+    Ok(())
 }
 
 /// Remove parciais incompatíveis ao retomar após mudar `threads` ou trocar de modo.
@@ -267,14 +331,7 @@ fn prepare_parallel_parts(
         let _ = std::fs::remove_file(part_path(dest, i));
     }
 
-    let meta = PartMeta {
-        path: path.to_owned(),
-        total,
-        chunks: chunks.to_vec(),
-    };
-    let text = serde_json::to_string(&meta).map_err(|e| Error::Body(e.to_string()))?;
-    std::fs::write(suffix_path(dest, ".part.meta"), text)?;
-    Ok(())
+    write_part_meta(dest, path, total, chunks)
 }
 
 /// Apaga as partes e a anotação de um download paralelo.
@@ -295,6 +352,11 @@ pub(crate) fn has_partial_files(dest: &std::path::Path) -> bool {
         return true;
     }
     (0..MAX_PARALLEL_PARTS).any(|i| part_path(dest, i).exists())
+}
+
+/// O download pela metade deste destino é do arquivo `remote`?
+pub(crate) fn partial_is_from(dest: &std::path::Path, remote: &str) -> bool {
+    read_part_meta(dest).is_some_and(|m| m.path == remote)
 }
 
 /// Pausa mantendo a conexão aberta; se o servidor derrubar, a próxima tentativa
@@ -330,7 +392,14 @@ impl Client {
         use std::sync::atomic::Ordering;
 
         let total = self.probe(path)?.total;
+        let _own = own_dest(dest, cancel)?;
         let part = suffix_path(dest, ".part");
+        // Parcial de outro arquivo, ou de uma versão com outro tamanho, não serve para continuar.
+        if read_part_meta(dest).is_some_and(|m| m.path != path || m.total != total)
+            || std::fs::metadata(&part).is_ok_and(|m| m.len() > total)
+        {
+            let _ = std::fs::remove_file(&part);
+        }
         // Ao trocar de threads > 1 para 1, aproveita `.part.0` se for do mesmo arquivo e limpa sobras.
         if !part.exists()
             && let Some(meta) = read_part_meta(dest)
@@ -346,22 +415,19 @@ impl Client {
             }
         }
         clear_parallel_parts(dest);
-        let existing = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        if existing == total && total > 0 {
+        let start = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+        if start == total && total > 0 {
             std::fs::rename(&part, dest)?;
             progress(total, total);
             return Ok(total);
         }
-        let start = existing.min(total);
+        write_part_meta(dest, path, total, &[])?;
 
         let url = format!("{}/api/download", self.base);
-        let mut req = self
-            .http
+        let mut req = stream_client()?
             .get(url)
             .query(&[("path", path)])
-            .header(reqwest::header::COOKIE, &self.cookie)
-            // Streaming: o timeout padrão de 30 s mataria arquivos grandes ou pausas longas.
-            .timeout(Duration::from_secs(3600));
+            .header(reqwest::header::COOKIE, &self.cookie);
         if start > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={start}-"));
         }
@@ -402,17 +468,23 @@ impl Client {
             if n == 0 {
                 break;
             }
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
             file.write_all(&buf[..n])?;
             done += n as u64;
             progress(done, total);
         }
         file.flush()?;
         drop(file);
-        if done != total {
-            return Err(Error::Body(format!("tamanho final {done} != {total}")));
+        // O tamanho em disco, e não o contado: outra janela do app pode ter gravado no mesmo parcial.
+        let size = std::fs::metadata(&part)?.len();
+        if size != total {
+            return Err(Error::Body(format!("tamanho final {size} != {total}")));
         }
         std::fs::rename(&part, dest)?;
-        Ok(done)
+        clear_parallel_parts(dest);
+        Ok(size)
     }
 
     /// Baixa em `ranges` partes. Com uma parte só, ou quando o servidor ignora `Range`, baixa em
@@ -420,7 +492,8 @@ impl Client {
     pub(crate) fn download_ranges(&self, job: ParallelSpec) -> Result<u64, Error> {
         if job.ranges > 1 {
             match self.download_parallel(job) {
-                Err(Error::RangeIgnored) => clear_parallel_parts(job.dest),
+                // O sequencial limpa as partes, já com a posse do destino.
+                Err(Error::RangeIgnored) => {}
                 result => return result,
             }
         }
@@ -447,6 +520,7 @@ impl Client {
             return Err(Error::Body("arquivo vazio".to_owned()));
         }
         let chunks = chunks_for(total, ranges);
+        let _own = own_dest(dest, cancel)?;
         prepare_parallel_parts(dest, path, total, &chunks)?;
 
         // O progresso começa no que já estava no disco, senão a barra volta para zero ao retomar.
