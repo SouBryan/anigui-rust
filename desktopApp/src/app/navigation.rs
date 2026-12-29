@@ -97,7 +97,7 @@ impl App {
         self.catalog.search_page = false;
         self.catalog.catalog_mode = false;
         self.catalog.mangas_mode = false;
-        self.catalog.search = None;
+        self.catalog.cancel_search();
         self.explorer.selected.clear();
         // Pasta do acervo de mangá: o catálogo de volumes faz falta aqui (selo de incompleto), então
         // carrega na primeira visita em vez de esperar a tela Mangás.

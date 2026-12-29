@@ -1,11 +1,11 @@
 //! Busca no acervo, com o catálogo local de reserva.
 
 use crate::app::App;
-use crate::app::messages::Msg;
 use crate::cloud::types::SearchResponse;
 use crate::library::history::Spot;
 use crate::session::client::session_client;
 use eframe::egui;
+use std::sync::mpsc::TryRecvError;
 
 impl App {
     /// Abre a página de resultados da busca atual.
@@ -40,6 +40,8 @@ impl App {
         if q.is_empty() {
             return;
         }
+        // Sem isto a espera da digitação repetiria a busca que o Enter já fez.
+        self.catalog.last_query = self.catalog.query.clone();
         self.catalog.search_loading = true;
         self.catalog.hits.clear();
         let Some(session) = self.session.value.clone() else {
@@ -48,10 +50,31 @@ impl App {
             self.catalog.search_loading = false;
             return;
         };
-        self.spawn(ctx, move || match session_client(session) {
-            Ok((_, client)) => Msg::Searched(client.search(&q).map_err(|e| e.to_string())),
-            Err(e) => Msg::Searched(Err(e.to_string())),
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.catalog.search_rx = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = match session_client(session) {
+                Ok((_, client)) => client.search(&q).map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = tx.send(result);
+            ctx.request_repaint();
         });
+    }
+
+    /// Recolhe a resposta da busca em andamento.
+    pub(crate) fn poll_search(&mut self) {
+        let Some(rx) = &self.catalog.search_rx else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("busca interrompida".to_owned()),
+        };
+        self.catalog.search_rx = None;
+        self.apply_searched(result);
     }
 
     /// Resultado da busca: o do servidor manda; vazio ou fora do ar, o catálogo local cobre.
@@ -72,7 +95,6 @@ impl App {
                 });
             }
         }
-        self.rx = None;
     }
 }
 

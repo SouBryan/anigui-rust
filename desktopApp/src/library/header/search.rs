@@ -129,7 +129,8 @@ impl App {
                 StrokeKind::Inside,
             );
         }
-        if edit_resp.has_focus()
+        // O egui tira o foco do campo no mesmo quadro do Enter: aqui `has_focus()` já é falso.
+        if edit_resp.lost_focus()
             && ui.input(|i| i.key_pressed(egui::Key::Enter))
             && !self.catalog.mangas_mode
         {
