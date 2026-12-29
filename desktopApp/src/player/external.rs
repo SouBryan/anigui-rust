@@ -28,6 +28,9 @@ impl Kind {
 pub(crate) struct Stream {
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) addr: std::net::SocketAddr,
+    /// Playlist temporária com os endereços deste proxy. Sai junto com ele, e não com o processo do
+    /// player: o VLC pode passar o arquivo para uma janela já aberta e terminar antes de ela ler.
+    pub(crate) playlist: Option<std::path::PathBuf>,
 }
 
 /// Processo do player externo + proxy local (quando o arquivo é remoto).
@@ -41,6 +44,9 @@ impl Drop for Stream {
         self.stop.store(true, Ordering::Relaxed);
         // Acorda o accept bloqueante para a thread sair.
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
+        if let Some(file) = &self.playlist {
+            let _ = std::fs::remove_file(file);
+        }
     }
 }
 
@@ -129,12 +135,12 @@ pub(crate) fn launch_queue(
         .iter()
         .map(|(_, remote)| (*remote).to_owned())
         .collect();
-    let (urls, handle) = start_multi_proxy(&remotes, cookie)?;
+    let (urls, mut handle) = start_multi_proxy(&remotes, cookie)?;
     let titles: Vec<&str> = items.iter().map(|(title, _)| *title).collect();
     let m3u = build_m3u8(kind, &titles, &urls, start);
     let playlist_path =
-        std::env::temp_dir().join(format!("anigui-playlist-{}.m3u8", std::process::id()));
-    std::fs::write(&playlist_path, m3u).map_err(|e| format!("gravar playlist temporária: {e}"))?;
+        write_playlist(&m3u).map_err(|e| format!("gravar playlist temporária: {e}"))?;
+    handle.stream.playlist = Some(playlist_path.clone());
 
     let exe = exe_path(&kind, configured);
     let mut cmd = std::process::Command::new(&exe);
@@ -153,6 +159,24 @@ pub(crate) fn launch_queue(
         stream: Some(handle.stream),
         child,
     })
+}
+
+/// Grava a playlist em um arquivo novo que só o dono lê: os endereços dela dão acesso aos vídeos da
+/// conta, e no Linux a pasta temporária é de todos. Nome sorteado e `create_new` impedem que outro
+/// usuário deixe um arquivo ou link esperando no lugar.
+fn write_playlist(m3u: &str) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+
+    let path = std::env::temp_dir().join(format!(
+        "anigui-playlist-{:016x}.m3u8",
+        rand::random::<u64>()
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&path)?.write_all(m3u.as_bytes())?;
+    Ok(path)
 }
 
 fn build_m3u8(kind: Kind, titles: &[&str], urls: &[String], start: usize) -> String {
