@@ -6,17 +6,17 @@ fn destino_repetido_ganha_sufixo_e_nao_reusa_o_livre() {
     let ocupado = vec![dir.join("Bocchi - 01.mkv")];
     // Sem nada no disco, o primeiro pedido fica com o nome limpo.
     assert_eq!(
-        unique_dest_with(dir, "Naruto - 01.mkv", &[], false),
+        unique_dest_with(dir, "Naruto - 01.mkv", &[], None),
         dir.join("Naruto - 01.mkv")
     );
     // O mesmo nome já reservado na fila vira " (1)".
     assert_eq!(
-        unique_dest_with(dir, "Bocchi - 01.mkv", &ocupado, false),
+        unique_dest_with(dir, "Bocchi - 01.mkv", &ocupado, None),
         dir.join("Bocchi - 01 (1).mkv")
     );
     // Nome sem extensão também ganha sufixo, sem inventar ponto.
     assert_eq!(
-        unique_dest_with(dir, "sem-extensao", &[dir.join("sem-extensao")], false),
+        unique_dest_with(dir, "sem-extensao", &[dir.join("sem-extensao")], None),
         dir.join("sem-extensao (1)")
     );
 }
@@ -42,11 +42,11 @@ fn destino_na_fila_conta_como_ocupado() {
     let dir = std::path::Path::new("AniGUI-testes/nao-existe");
     let reservado = dir.join("a.mkv");
     assert!(
-        dest_taken(&reservado, std::slice::from_ref(&reservado), false),
+        dest_taken(&reservado, std::slice::from_ref(&reservado), None),
         "a própria fila reserva o nome"
     );
     assert!(
-        !dest_taken(&dir.join("b.mkv"), &[reservado], false),
+        !dest_taken(&dir.join("b.mkv"), &[reservado], None),
         "nome livre passa"
     );
 }

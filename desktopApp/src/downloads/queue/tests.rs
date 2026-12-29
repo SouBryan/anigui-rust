@@ -185,3 +185,47 @@ fn download_speed_ignores_resume_offset_and_measures_real_rate() {
     );
     assert_eq!(format_speed(10_485_760.0), "10.0 MB/s (83.9 Mbps)");
 }
+
+#[test]
+fn baixar_de_novo_apos_cancelar_continua_do_parcial() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = std::env::temp_dir().join(format!("anigui-test-{}-de-novo", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+    let (base, pedidos) = crate::test_support::serve_ranges(data.clone(), 0);
+    let client = cloud::Client::new(&base, "a=1").unwrap();
+    let pause = AtomicBool::new(false);
+    let mut jobs = Vec::new();
+    let mut pede = |remote: &str| {
+        enqueue_download(
+            &mut jobs,
+            &dir,
+            Layout::Flat,
+            remote.into(),
+            "01.mkv".into(),
+            0,
+        );
+        let job = jobs.last_mut().unwrap();
+        job.cancelled = true;
+        job.dest.clone()
+    };
+
+    let dest = pede("A/01.mkv");
+    let cancel = AtomicBool::new(false);
+    let mut para_no_meio = |done, _| cancel.store(done > 500_000, Ordering::Relaxed);
+    let parou = client.download("A/01.mkv", &dest, &mut para_no_meio, &cancel, &pause);
+    assert!(matches!(parou, Err(cloud::Error::Cancelled)));
+
+    // Outro arquivo com o mesmo nome não pode continuar o parcial deste.
+    assert_eq!(pede("B/01.mkv"), dir.join("01 (1).mkv"));
+    assert_eq!(pede("A/01.mkv"), dest);
+    let segue = AtomicBool::new(false);
+    client
+        .download("A/01.mkv", &dest, &mut |_, _| {}, &segue, &pause)
+        .unwrap();
+    assert!(pedidos.lock().unwrap().last().unwrap().0 > 500_000);
+    assert!(std::fs::read(&dest).unwrap() == data);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

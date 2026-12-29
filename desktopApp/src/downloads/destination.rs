@@ -36,14 +36,17 @@ pub(crate) fn same_dest(a: &std::path::Path, b: &std::path::Path) -> bool {
     }
 }
 
-/// O destino já é usado no disco ou na fila?
+/// O destino já é usado no disco ou na fila? Com `remote`, um download pela metade também ocupa, a não
+/// ser que seja desse mesmo arquivo: aí o novo pedido continua dele.
 fn dest_taken(
     candidate: &std::path::Path,
     reserved: &[std::path::PathBuf],
-    check_partials: bool,
+    remote: Option<&str>,
 ) -> bool {
     candidate.exists()
-        || (check_partials && cloud::has_partial_files(candidate))
+        || remote.is_some_and(|remote| {
+            cloud::has_partial_files(candidate) && !cloud::partial_is_from(candidate, remote)
+        })
         || reserved.iter().any(|p| same_dest(p, candidate))
 }
 
@@ -52,10 +55,10 @@ pub(crate) fn unique_dest_with(
     dir: &std::path::Path,
     name: &str,
     reserved: &[std::path::PathBuf],
-    check_partials: bool,
+    remote: Option<&str>,
 ) -> std::path::PathBuf {
     let candidate = dir.join(name);
-    if !dest_taken(&candidate, reserved, check_partials) {
+    if !dest_taken(&candidate, reserved, remote) {
         return candidate;
     }
     let path = std::path::Path::new(name);
@@ -70,7 +73,7 @@ pub(crate) fn unique_dest_with(
         .unwrap_or_default();
     for n in 1..1000 {
         let candidate = dir.join(format!("{stem} ({n}){ext}"));
-        if !dest_taken(&candidate, reserved, check_partials) {
+        if !dest_taken(&candidate, reserved, remote) {
             return candidate;
         }
     }
