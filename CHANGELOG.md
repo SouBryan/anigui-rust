@@ -6,6 +6,11 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Capítulo decimal** não é mais pulado: depois do 10 o leitor abre o 10.5, e só então o 11. Vale também para
+  a ordem das páginas, das filas e dos downloads de pasta.
+
 ## [0.7.5] — 2026-12-29
 
 ### Adicionado

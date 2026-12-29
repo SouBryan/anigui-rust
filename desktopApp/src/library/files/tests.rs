@@ -154,3 +154,27 @@ fn folder_download_takes_media_and_chapters_only() {
     assert!(!is_downloadable("capa.jpg"));
     assert!(!is_downloadable("ANIMAX037.pdf"));
 }
+
+#[test]
+fn numero_decimal_vem_depois_do_inteiro() {
+    let certo = [
+        "Cap 9.cbz",
+        "Cap 10 (v2).cbz",
+        "Cap 10.cbz",
+        "Cap 10.5.cbz",
+        "Cap 10.10.cbz",
+        "Cap 11.cbz",
+        "Dr. Stone 1.png",
+        "Dr. Stone 1.5.png",
+        "Dr. Stone 2.png",
+        "Temporada 1",
+        "Temporada 1.5",
+        "Temporada 2",
+    ];
+    // Todos os pares, nos dois sentidos: a ordem não pode depender de como a lista chegou.
+    for (i, a) in certo.iter().enumerate() {
+        for (j, b) in certo.iter().enumerate() {
+            assert_eq!(natural_cmp(a, b), i.cmp(&j), "{a} x {b}");
+        }
+    }
+}

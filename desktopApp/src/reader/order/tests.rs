@@ -132,3 +132,11 @@ fn the_next_version_of_the_title_starts_at_its_first_chapter() {
         None
     );
 }
+
+#[test]
+fn capitulo_decimal_nao_e_pulado() {
+    let pasta = ["Cap 10.5.cbz", "Cap 11.cbz", "Cap 10.cbz"];
+    let depois_de = |atual| next_chapter(pasta.into_iter(), atual);
+    assert_eq!(depois_de("Cap 10.cbz").as_deref(), Some("Cap 10.5.cbz"));
+    assert_eq!(depois_de("Cap 10.5.cbz").as_deref(), Some("Cap 11.cbz"));
+}
