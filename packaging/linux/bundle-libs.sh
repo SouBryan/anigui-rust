@@ -29,18 +29,18 @@ for file in "$LIB"/*.so*; do
   patchelf --set-rpath '$ORIGIN' "$file"
 done
 
-# Toda dependência tem de estar no pacote ou na lista do sistema. Sem isto o CI passa verde e o
-# player só falha na máquina de quem não tem o mpv.
+# Tudo que uma biblioteca do pacote pede diretamente tem de estar nele ou na lista do sistema. Sem
+# isto o CI passa verde e o player só falha na máquina de quem não tem o mpv. O ldd não serve aqui:
+# ele também lista o que as bibliotecas do sistema pedem, e isso vem do sistema mesmo.
 broken=0
 for file in "$LIB"/*.so*; do
-  while read -r name arrow path _; do
-    [ "$arrow" = "=>" ] || continue
+  for name in $(patchelf --print-needed "$file"); do
     [[ "$name" =~ $HOST ]] && continue
-    if [ "$path" != "$LIB/$name" ]; then
+    if [ ! -e "$LIB/$name" ]; then
       echo "erro: $(basename "$file") depende de $name, fora do pacote" >&2
       broken=1
     fi
-  done < <(env -u LD_LIBRARY_PATH ldd "$file")
+  done
 done
 [ "$broken" -eq 0 ] || exit 1
 echo "ok: $(find "$LIB" -name '*.so*' | wc -l) bibliotecas em $LIB"
