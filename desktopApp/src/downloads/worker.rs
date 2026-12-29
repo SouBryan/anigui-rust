@@ -144,6 +144,10 @@ impl App {
             ctx.request_repaint();
 
             let result = (|| -> Result<(), JobError> {
+                // Cancelado enquanto esperava a vaga: nem fala com o servidor.
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(JobError::Cancelled);
+                }
                 let (_, client) =
                     session_client(session).map_err(|e| JobError::Failed(e.to_string()))?;
                 let report = |done: u64, total: u64| {

@@ -257,13 +257,20 @@ impl App {
 
     /// Tira da tela tudo que era da conta. O cofre fica por conta do [`App::logout`].
     fn forget_session(&mut self) {
+        // O que ainda estava carregando não pode trazer a conta de volta.
+        self.rx = None;
+        self.session.rx = None;
+        self.session.retry_at = 0.0;
+        self.scan_rx = None;
+        self.downloads.plan = None;
+        self.downloads.stop_all();
         self.session.value = None;
         self.explorer.listing = None;
         self.session.avatar = None;
         self.explorer.path.clear();
         self.explorer.history = History::new(Spot::Folder(String::new()));
         self.explorer.selected.clear();
-        self.catalog.search = None;
+        self.catalog.cancel_search();
         self.catalog.hits.clear();
         self.catalog.search_page = false;
         self.catalog.query.clear();

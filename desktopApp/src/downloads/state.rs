@@ -1,6 +1,6 @@
 //! A fila compartilhada entre a tela e as threads de download.
 
-use crate::downloads::queue::{Job, Jobs, clear_done_jobs, find_job_mut};
+use crate::downloads::queue::{Job, Jobs, clear_done_jobs, find_job_mut, paused_job};
 use crate::downloads::store::{QueueItem, load_queue, queue_file};
 use crate::downloads::worker::Gate;
 use crate::library::files::Layout;
@@ -100,6 +100,28 @@ impl DownloadsState {
                     job.cancelled = true;
                 }
             }
+        }
+    }
+
+    /// Para tudo ao sair da conta: interrompe quem está baixando, porque a thread segue com a sessão
+    /// antiga, e deixa um download novo e pausado no lugar, que retoma do mesmo ponto.
+    pub(crate) fn stop_all(&self) {
+        let Ok(mut jobs) = self.jobs.lock() else {
+            return;
+        };
+        for job in jobs.iter_mut().filter(|j| j.is_active()) {
+            // Já ia ser cancelado: não volta para a fila.
+            if job.cancel.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                job.cancelled = true;
+                continue;
+            }
+            *job = paused_job(
+                job.remote.clone(),
+                job.name.clone(),
+                job.dest.clone(),
+                job.done,
+                job.total,
+            );
         }
     }
 

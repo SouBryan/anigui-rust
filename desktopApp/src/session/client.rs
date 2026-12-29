@@ -52,11 +52,23 @@ pub(crate) fn load_saved() -> Result<Option<Value>, String> {
 /// Grava a sessão no cofre. Falhar em silêncio aqui perde o refresh token novo para sempre: o
 /// antigo já foi girado e não vale mais.
 pub(crate) fn save_session(session: &Value) {
-    let gravado = serde_json::to_string(session)
-        .map_err(|e| e.to_string())
-        .and_then(|text| vault::save(&text));
+    report_save(vault::save(&session.to_string()));
+}
+
+fn report_save(gravado: Result<(), String>) {
     if let Err(e) = gravado {
         eprintln!("sessão não gravada no cofre: {e}");
+    }
+}
+
+/// O cofre ainda é da conta que renovou? Vazio, a pessoa saiu; com outra conta, ela trocou. Cofre que
+/// não deu para ler não prova nenhum dos dois, e desistir perderia o refresh token novo.
+fn still_owner(saved: Result<Option<String>, String>, session: &Value) -> bool {
+    match saved {
+        Ok(None) => false,
+        Ok(Some(raw)) => serde_json::from_str::<Value>(&raw)
+            .map_or(true, |saved| saved["user"]["id"] == session["user"]["id"]),
+        Err(_) => true,
     }
 }
 
@@ -92,7 +104,9 @@ pub(crate) fn refresh_shared(session: &Value) -> Result<Value, auth::Error> {
             None => Err(e),
         },
     })?;
-    save_session(&fresh);
+    report_save(vault::save_if(&fresh.to_string(), |saved| {
+        still_owner(saved, &fresh)
+    }));
     Ok(fresh)
 }
 

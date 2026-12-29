@@ -1,11 +1,10 @@
 //! Fila gravada em disco, retomada na abertura seguinte.
 
 use crate::downloads::destination::{queue_dest, same_dest, unique_dest_with};
-use crate::downloads::queue::{Job, new_job};
+use crate::downloads::queue::{Job, paused_job};
 use crate::library::files::Layout;
 use crate::platform::paths;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 /// Um download como fica gravado na fila em disco.
 #[derive(Serialize, Deserialize)]
@@ -50,14 +49,7 @@ fn dedup_loaded_queue(dir: &std::path::Path, layout: Layout, items: Vec<QueueIte
             dest = unique_dest_with(parent, leaf, &reserved, false);
         }
         reserved.push(dest.clone());
-        // Volta pausada e fora da espera: só roda quando alguém manda retomar.
-        out.push(Job {
-            done: i.done,
-            total: i.total,
-            waiting: false,
-            pause: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            ..new_job(i.remote, i.name, dest, 0)
-        });
+        out.push(paused_job(i.remote, i.name, dest, i.done, i.total));
     }
     out
 }

@@ -123,6 +123,23 @@ pub(crate) fn new_job(remote: String, name: String, dest: std::path::PathBuf, si
     }
 }
 
+/// Download que já existia, pausado e fora da espera: só roda quando alguém manda retomar.
+pub(crate) fn paused_job(
+    remote: String,
+    name: String,
+    dest: std::path::PathBuf,
+    done: u64,
+    total: u64,
+) -> Job {
+    Job {
+        done,
+        total,
+        waiting: false,
+        pause: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        ..new_job(remote, name, dest, 0)
+    }
+}
+
 pub(crate) fn find_job_mut(jobs: &mut [Job], id: u64) -> Option<&mut Job> {
     jobs.iter_mut().find(|j| j.id == id)
 }
