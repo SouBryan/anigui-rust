@@ -198,7 +198,7 @@ pub(crate) fn enqueue_download(
         &dir.join(layout.file_dir(&remote)),
         &safe_name(&name),
         &reserved,
-        true,
+        Some(&remote),
     );
     jobs.push(new_job(remote, name, dest, size));
     true
@@ -235,7 +235,7 @@ pub(crate) fn enqueue_plan_files(
             if already_downloaded(&parent, &name, size) {
                 continue;
             }
-            let dest = unique_dest_with(&parent, &name, &reserved, true);
+            let dest = unique_dest_with(&parent, &name, &reserved, Some(&remote));
             reserved.push(dest.clone());
             jobs.push(new_job(remote, leaf, dest, size));
             continue;
@@ -250,7 +250,7 @@ pub(crate) fn enqueue_plan_files(
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("arquivo");
-            unique_dest_with(parent, leaf, &reserved, true)
+            unique_dest_with(parent, leaf, &reserved, Some(&remote))
         } else {
             raw_dest
         };

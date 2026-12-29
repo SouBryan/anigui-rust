@@ -6,7 +6,7 @@ pub(crate) mod types;
 
 use crate::cloud::error::status_error;
 use crate::config;
-pub(crate) use download::{clear_parallel_parts, has_partial_files};
+pub(crate) use download::{clear_parallel_parts, has_partial_files, partial_is_from};
 pub(crate) use error::Error;
 use serde::Deserialize;
 use std::fmt;
