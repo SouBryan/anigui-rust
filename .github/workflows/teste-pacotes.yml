@@ -1,0 +1,244 @@
+# TEMPORÁRIO: testa os pacotes desta branch sem publicar release. Sai antes do merge.
+name: teste-pacotes
+on:
+  push:
+    branches: [feat/portatil-e-instaladores]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            arch: x64
+            mpv_arch: x86_64
+            inno_arch: x64
+            wix_platform: x64
+            wix_upgrade: 3C6C64B0-9E2F-4F0B-8A16-4E1D7B2A55C9
+            wix_other_upgrade: 5E7A2B93-4C1D-4F68-A0B7-2D9C8E14F3C2
+            wix_component: B2D4E7F1-5C3A-4E8B-9F62-7A1C0D3B4E18
+          - target: aarch64-pc-windows-msvc
+            arch: arm64
+            mpv_arch: aarch64
+            inno_arch: arm64
+            wix_platform: arm64
+            wix_upgrade: 5E7A2B93-4C1D-4F68-A0B7-2D9C8E14F3C2
+            wix_other_upgrade: 3C6C64B0-9E2F-4F0B-8A16-4E1D7B2A55C9
+            wix_component: C4A1E8B7-62D3-4F19-8B04-5A9E2C7D1F63
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktopApp
+          key: ${{ matrix.arch }}
+      - name: Version
+        shell: pwsh
+        run: echo "VERSION=0.7.4" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/dav1d
+        with:
+          vcpkg-triplet: ${{ matrix.arch }}-windows-static-md
+      - name: Cross tools ARM64
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $root = & $vswhere -latest -products * -property installationPath
+          $msvc = Get-ChildItem "$root\VC\Tools\MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $bin = Join-Path $msvc.FullName "bin\Hostx64\arm64"
+          if (-not (Test-Path "$bin\cl.exe")) { throw "cl.exe arm64 nao encontrado em $bin" }
+          Add-Content $env:GITHUB_PATH $bin
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }} --manifest-path desktopApp/Cargo.toml
+      - name: libmpv (LGPL)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MPV_ARCH: ${{ matrix.mpv_arch }}
+        run: |
+          # O zhongfly/mpv-winbuild guarda so os ultimos builds do dia, entao pin por data apodrece
+          # (a build de 2026-11-22 saiu do ar e derrubou a 0.7.0). Pega o mais recente e confere o
+          # sha256 que o GitHub informa no proprio asset.
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/zhongfly/mpv-winbuild/releases/latest" -Headers @{ "User-Agent" = "anigui-release"; "Authorization" = "Bearer $env:GH_TOKEN" }
+          $pattern = "^mpv-dev-lgpl-$($env:MPV_ARCH)-\d{8}-git-"
+          $asset = $rel.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+          if (-not $asset) { throw "libmpv $($env:MPV_ARCH) nao encontrado em $($rel.tag_name)" }
+          Write-Host "libmpv: $($asset.name)"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile mpv.7z
+          $hash = (Get-FileHash mpv.7z -Algorithm SHA256).Hash.ToLower()
+          if ($asset.digest -and $asset.digest.ToLower() -ne "sha256:$hash") { throw "hash do libmpv nao confere: $hash" }
+          7z x mpv.7z -ompv -y | Out-Null
+          Copy-Item "desktopApp\target\${{ matrix.target }}\release\anigui-desktop.exe" AniGUI-rust.exe
+          Copy-Item mpv\libmpv-2.dll libmpv-2.dll
+      # portable.txt só vai no zip: é o que faz o app guardar os dados ao lado do executável.
+      - name: Zip portatil
+        shell: pwsh
+        run: |
+          Set-Content portable.txt "Com este arquivo aqui, o AniGUI guarda os dados na pasta AniGUI-dados, ao lado do programa."
+          Compress-Archive -Path AniGUI-rust.exe,libmpv-2.dll,THIRD-PARTY.md,portable.txt -DestinationPath "AniGUI-rust-windows-${{ matrix.arch }}.zip" -Force
+      - name: Instalador (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" "/DSuffix=${{ matrix.arch }}" "/DArch=${{ matrix.inno_arch }}" "/DSourceDir=$PWD" packaging\windows\anigui.iss
+          Copy-Item "packaging\windows\Output\AniGUI-rust-windows-${{ matrix.arch }}-setup.exe" . -Force
+      - name: MSI (WiX)
+        shell: pwsh
+        run: |
+          choco install wixtoolset --version=3.14.1 -y --no-progress
+          $wix = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+          & "$wix\candle.exe" "-dVERSION=$env:VERSION" "-dPLATFORM=${{ matrix.wix_platform }}" "-dUPGRADE=${{ matrix.wix_upgrade }}" "-dOTHERUPGRADE=${{ matrix.wix_other_upgrade }}" "-dCOMPONENT=${{ matrix.wix_component }}" -ext WixUtilExtension -out anigui.wixobj packaging\windows\anigui.wxs
+          & "$wix\light.exe" -ext WixUtilExtension -out "AniGUI-rust-windows-${{ matrix.arch }}.msi" anigui.wixobj
+      - name: Testa a troca de instaladores (x64)
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/teste/instaladores.ps1 -Arch x64
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'arm64'
+        with:
+          name: windows-arm64
+          retention-days: 1
+          path: |
+            AniGUI-rust.exe
+            AniGUI-rust-windows-arm64-setup.exe
+            AniGUI-rust-windows-arm64.msi
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x64
+            appimage: x86_64
+            deb: amd64
+            rpm: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: arm64
+            appimage: aarch64
+            deb: arm64
+            rpm: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktopApp
+          key: ${{ matrix.arch }}
+      - name: Version
+        run: echo "VERSION=0.7.4" >> $GITHUB_ENV
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxi-dev libxcursor-dev \
+            libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev pkg-config xvfb libfuse2 rpm
+      - uses: ./.github/actions/dav1d
+      - name: Build
+        run: cargo build --release --manifest-path desktopApp/Cargo.toml
+      # Instalar, e não só baixar: sem as dependências na máquina o ldd não as acha.
+      - name: libmpv do distro
+        run: sudo apt-get install -y --no-install-recommends libmpv1 patchelf
+      - name: .AppDir (libmpv + deps)
+        run: |
+          APPDIR="$PWD/AppDir"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications"
+          mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+          cp desktopApp/target/release/anigui-desktop "$APPDIR/usr/bin/"
+          bash packaging/linux/bundle-libs.sh "$APPDIR/usr/lib"
+          mkdir -p "$APPDIR/usr/share/doc/anigui" && cp THIRD-PARTY.md "$APPDIR/usr/share/doc/anigui/"
+          cp packaging/linux/AppRun "$APPDIR/AppRun" && chmod +x "$APPDIR/AppRun"
+          cp packaging/linux/anigui.desktop "$APPDIR/anigui.desktop"
+          cp packaging/linux/anigui.desktop "$APPDIR/usr/share/applications/"
+          cp desktopApp/assets/anigui.png "$APPDIR/anigui.png"
+          cp desktopApp/assets/anigui.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/anigui.png"
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.appimage }}.AppImage
+          chmod +x appimagetool
+          ARCH=${{ matrix.appimage }} APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir AniGUI-rust-linux-${{ matrix.arch }}.AppImage
+      - name: tar.gz portatil
+        run: |
+          mkdir -p port/aniGUI/lib
+          cp desktopApp/target/release/anigui-desktop port/aniGUI/
+          cp AppDir/usr/lib/* port/aniGUI/lib/
+          cp THIRD-PARTY.md port/aniGUI/
+          echo "Com este arquivo aqui, o AniGUI guarda os dados na pasta AniGUI-dados, ao lado do programa." > port/aniGUI/portable.txt
+          cat > port/aniGUI/anigui <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export ANIGUI_LIBMPV="${ANIGUI_LIBMPV:-$HERE/lib/libmpv.so.1}"
+          exec "$HERE/anigui-desktop" "$@"
+          EOF
+          chmod +x port/aniGUI/anigui port/aniGUI/anigui-desktop
+          tar -czf AniGUI-rust-linux-${{ matrix.arch }}.tar.gz -C port aniGUI
+      - name: .deb
+        run: |
+          mkdir -p stage/DEBIAN stage/usr/bin stage/usr/lib/anigui
+          mkdir -p stage/usr/share/applications stage/usr/share/icons/hicolor/256x256/apps
+          mkdir -p stage/usr/share/doc/anigui && cp THIRD-PARTY.md stage/usr/share/doc/anigui/
+          cp desktopApp/target/release/anigui-desktop stage/usr/lib/anigui/
+          cp packaging/linux/anigui stage/usr/bin/anigui
+          chmod +x stage/usr/bin/anigui stage/usr/lib/anigui/anigui-desktop
+          cp packaging/linux/anigui.desktop stage/usr/share/applications/
+          cp desktopApp/assets/anigui.png stage/usr/share/icons/hicolor/256x256/apps/anigui.png
+          printf '%s\n' \
+            "Package: anigui" \
+            "Version: $VERSION" \
+            "Section: video" \
+            "Priority: optional" \
+            "Architecture: ${{ matrix.deb }}" \
+            "Depends: libmpv2 | libmpv1, libxkbcommon0, libxkbcommon-x11-0, libgl1" \
+            "Maintainer: Bryan <https://github.com/SouBryan/anigui-rust>" \
+            "Description: Cliente desktop do acervo Anitsu Cloud" \
+            " Navegacao por pastas, catalogo com capas, downloads com retomada," \
+            " playlists e player embutido via libmpv." \
+            > stage/DEBIAN/control
+          dpkg-deb --build --root-owner-group stage AniGUI-rust-linux-${{ matrix.arch }}.deb
+      - name: .rpm
+        run: |
+          STAGE="$PWD/stage-rpm"
+          mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib/anigui"
+          mkdir -p "$STAGE/usr/share/applications" "$STAGE/usr/share/icons/hicolor/256x256/apps"
+          cp desktopApp/target/release/anigui-desktop "$STAGE/usr/lib/anigui/"
+          cp packaging/linux/anigui "$STAGE/usr/bin/anigui"
+          chmod +x "$STAGE/usr/bin/anigui" "$STAGE/usr/lib/anigui/anigui-desktop"
+          cp packaging/linux/anigui.desktop "$STAGE/usr/share/applications/"
+          cp desktopApp/assets/anigui.png "$STAGE/usr/share/icons/hicolor/256x256/apps/anigui.png"
+          mkdir -p "$STAGE/usr/share/doc/anigui" && cp THIRD-PARTY.md "$STAGE/usr/share/doc/anigui/"
+          mkdir -p rpmbuild
+          rpmbuild --define "_topdir $PWD/rpmbuild" --define "stage $STAGE" --define "version $VERSION" --define "anigui_arch ${{ matrix.rpm }}" \
+            -bb packaging/linux/anigui.spec
+          find rpmbuild/RPMS -name "*.rpm" -exec cp {} AniGUI-rust-linux-${{ matrix.arch }}.rpm \;
+          ls -l AniGUI-rust-linux-${{ matrix.arch }}.rpm
+      - name: Smoke (xvfb, informativo)
+        run: |
+          xvfb-run -a -s "-screen 0 1280x900x24" ./desktopApp/target/release/anigui-desktop --smoke \
+            || echo "aviso: smoke sem GL no runner; build segue"
+      - name: Testa em containers limpos
+        run: |
+          for image in ubuntu:22.04 ubuntu:24.04 fedora:latest; do
+            echo "########## $image"
+            docker run --rm -v "$PWD:/w" "$image" bash /w/.github/teste/linux.sh ${{ matrix.arch }}
+          done
+
+  windows-arm:
+    needs: windows
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-arm64
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/teste/instaladores.ps1 -Arch arm64
