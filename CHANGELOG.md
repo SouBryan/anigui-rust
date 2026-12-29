@@ -6,8 +6,30 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ## [Não lançado]
 
+## [0.7.5] — 2026-12-29
+
+### Adicionado
+
+- **Versões portáteis de verdade**: `.zip`, `.tar.gz` e AppImage guardam os dados na pasta `AniGUI-dados`, ao
+  lado do programa. Na primeira abertura, o que a versão anterior guardava na pasta do sistema é copiado para
+  lá, e o original fica. Em outro computador é preciso entrar de novo.
+- **Apagar meus dados** nas Configurações, em todas as plataformas, e a mesma opção em uma caixinha no
+  desinstalador do `setup.exe`. Os downloads ficam.
+- **Limite de 500 MB para as capas.** As do catálogo mais antigas saem primeiro; as que você escolheu para
+  playlists nunca são apagadas.
+
+### Alterado
+
+- **Um AniGUI só no Windows**: `setup.exe` e `.msi` substituem um ao outro, inclusive vindo de versões
+  anteriores, em x64 e ARM64.
+- A release só é publicada depois de os testes passarem, incluindo instalação e player nos pacotes.
+
 ### Corrigido
 
+- **AppImage e `.tar.gz` sem o FFmpeg**: o player embutido não carregava em Linux sem o mpv instalado. Os
+  pacotes agora levam as dependências e por isso ficaram maiores.
+- **MPV, VLC e navegador** abertos pelo AppImage ou `.tar.gz` não herdam mais as bibliotecas do pacote.
+- **`.rpm`** agora instala o libmpv junto.
 - **Tela preta piscando ao entrar em tela cheia** no player embutido, no Windows. Sair da tela cheia também
   ficou mais suave.
 - **Enter na busca** agora abre a página com todos os resultados, como a tela já prometia.
