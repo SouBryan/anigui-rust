@@ -374,3 +374,25 @@ fn mensagem_de_outra_abertura_nao_mexe_no_leitor() {
         "abertura antiga não escreve no leitor de agora"
     );
 }
+
+#[test]
+fn no_continuo_a_primeira_pagina_fica_guardada_ao_abrir() {
+    let ctx = egui::Context::default();
+    let mut reader = reader_for_test(4, 0);
+    reader.mode = ReaderMode::Webtoon;
+    apply_reader_msg(
+        &mut reader,
+        ReaderMsg::Opened {
+            id: 4,
+            pages: vec!["1.png".into(), "2.png".into(), "3.png".into()],
+            index: 1,
+            image: image::RgbaImage::new(2, 2),
+            source: ReaderSource::File,
+        },
+        |n, i| tex(&ctx, n, i),
+    );
+    assert!(
+        reader.cache.contains_key(&1),
+        "fora do cache, a pré-busca carregaria a mesma página de novo"
+    );
+}

@@ -234,3 +234,19 @@ fn sair_da_conta_interrompe_os_downloads_e_os_deixa_pausados() {
     assert!(fila[2].cancelled, "o que já ia ser cancelado não volta");
     assert!(fila[3].finished);
 }
+
+#[test]
+fn download_cancelado_sai_da_fila_gravada_antes_de_a_thread_parar() {
+    let cancelado = rodando("cancelado");
+    let id = cancelado.id;
+    let estado = fila(vec![cancelado, rodando("segue")]);
+
+    estado.cancel_started(id);
+
+    // A thread ainda não parou, mas fechar o app agora não pode trazer o download de volta.
+    let nomes: Vec<String> = estado.items_to_save().into_iter().map(|i| i.name).collect();
+    assert_eq!(nomes, ["segue"]);
+
+    estado.cancel_all();
+    assert!(estado.items_to_save().is_empty());
+}

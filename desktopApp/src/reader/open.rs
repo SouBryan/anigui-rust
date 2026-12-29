@@ -106,6 +106,31 @@ fn open_remote_contents(
     })
 }
 
+/// Tira o capítulo `name` de um contêiner remoto e grava em `file`. Zip se lê pelo diretório central,
+/// sem baixar o contêiner. Rar não tem índice remoto, então baixa uma vez para `downloaded` e extrai
+/// dali, que é o mesmo caminho de quando o contêiner já estava em disco.
+fn extract_remote(
+    client: &cloud::Client,
+    container: &str,
+    downloaded: &std::path::Path,
+    name: &str,
+    file: &std::path::Path,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    if archive::kind_of(container) == archive::Kind::Zip {
+        let mut source = RemoteZip::open(client, container.to_owned(), Some(cancel), None)?;
+        return archive::extract_from(&mut source, name, file);
+    }
+    if !downloaded.exists() {
+        let pause = std::sync::atomic::AtomicBool::new(false);
+        client
+            .download(container, downloaded, progress, cancel, &pause)
+            .map_err(|e| e.to_string())?;
+    }
+    archive::extract(downloaded, name, file)
+}
+
 /// Abre um arquivo local e devolve o que ele tem: páginas decodificadas ou lista de capítulos.
 pub(crate) fn open_contents(
     id: u64,
@@ -257,13 +282,14 @@ impl App {
         let file = reader_cache_file(&remote, &name);
         self.reader.close();
         let id = self.reader.next_seq();
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.reader.current = Some(Reader::opening(
             Opening {
                 id,
                 title: name.clone(),
                 remote,
                 file: file.clone(),
-                cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                cancel: cancel.clone(),
             },
             &self.settings.current,
         ));
@@ -282,41 +308,22 @@ impl App {
                         }
                         ContainerSource::Remote(container) => {
                             let (_, client) = session_client(session)?;
-                            // Zip se lê pelo diretório central, sem baixar o contêiner. Rar não tem
-                            // índice remoto, então baixa uma vez para o cache e extrai dali, que é o
-                            // mesmo caminho de quando o contêiner já estava em disco.
-                            if archive::kind_of(container) == archive::Kind::Zip {
-                                let mut source =
-                                    RemoteZip::open(&client, container.clone(), None, None)?;
-                                archive::extract_from(&mut source, &name, &file)?;
-                            } else {
-                                let nome = std::path::Path::new(&container)
-                                    .file_name()
-                                    .and_then(|n| n.to_str())
-                                    .unwrap_or("container")
-                                    .to_owned();
-                                let baixado = reader_cache_file(container, &nome);
-                                if !baixado.exists() {
-                                    let parar = std::sync::atomic::AtomicBool::new(false);
-                                    let pausa = std::sync::atomic::AtomicBool::new(false);
-                                    let mut note = LoadingNote {
-                                        tx: &tx,
-                                        ctx: &ctx2,
-                                        id,
-                                        last: None,
-                                    };
-                                    client
-                                        .download(
-                                            container,
-                                            &baixado,
-                                            &mut |done, total| note.report(done, total),
-                                            &parar,
-                                            &pausa,
-                                        )
-                                        .map_err(|e| e.to_string())?;
-                                }
-                                archive::extract(&baixado, &name, &file)?;
-                            }
+                            let leaf = container.rsplit('/').next().unwrap_or("container");
+                            let mut note = LoadingNote {
+                                tx: &tx,
+                                ctx: &ctx2,
+                                id,
+                                last: None,
+                            };
+                            extract_remote(
+                                &client,
+                                container,
+                                &reader_cache_file(container, leaf),
+                                &name,
+                                &file,
+                                &mut |done, total| note.report(done, total),
+                                &cancel,
+                            )?;
                         }
                     }
                 }

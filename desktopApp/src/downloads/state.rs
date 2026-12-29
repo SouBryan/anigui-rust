@@ -156,14 +156,16 @@ impl DownloadsState {
         }
     }
 
-    /// Grava a fila em disco, só com o que ainda vai baixar.
-    pub(crate) fn save_queue(&self) {
-        let items: Vec<QueueItem> = self
-            .jobs
+    /// O que ainda vai baixar, como fica gravado. Quem já recebeu o cancelar fica fora mesmo com a
+    /// thread ainda parando: se o app fechar nesse meio-tempo, ele não pode voltar.
+    fn items_to_save(&self) -> Vec<QueueItem> {
+        self.jobs
             .lock()
             .map(|jobs| {
                 jobs.iter()
-                    .filter(|j| j.is_active())
+                    .filter(|j| {
+                        j.is_active() && !j.cancel.load(std::sync::atomic::Ordering::Relaxed)
+                    })
                     .map(|j| QueueItem {
                         name: j.name.clone(),
                         remote: j.remote.clone(),
@@ -173,7 +175,12 @@ impl DownloadsState {
                     })
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// Grava a fila em disco, só com o que ainda vai baixar.
+    pub(crate) fn save_queue(&self) {
+        let items = self.items_to_save();
         let file = queue_file();
         if items.is_empty() {
             let _ = std::fs::remove_file(file);
@@ -183,7 +190,7 @@ impl DownloadsState {
             let _ = std::fs::create_dir_all(dir);
         }
         if let Ok(text) = serde_json::to_string(&items) {
-            let _ = std::fs::write(file, text);
+            let _ = crate::platform::atomic::write(&file, text);
         }
     }
 }

@@ -168,3 +168,34 @@ fn um_cbr_que_e_zip_vai_por_range_sem_baixar_o_arquivo() {
     ));
     assert_eq!(served2.lock().unwrap().len(), 1, "um pedido e desiste");
 }
+
+#[test]
+fn fechar_o_leitor_para_o_download_do_conteiner_rar() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = std::env::temp_dir().join(format!("anigui-rar-cancelado-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (base, _) = serve_ranges(vec![7; 4_000_000], 0);
+    let client = cloud::Client::new(&base, "a=1").unwrap();
+    let baixado = dir.join("Caps.rar");
+    let cancel = AtomicBool::new(false);
+    let mut desceu = 0;
+
+    // O leitor fecha assim que o primeiro bloco chega.
+    let result = extract_remote(
+        &client,
+        "Mangás/x/Caps.rar",
+        &baixado,
+        "Cap 1.cbz",
+        &dir.join("Cap 1.cbz"),
+        &mut |done, _| {
+            desceu = done;
+            cancel.store(true, Ordering::Relaxed);
+        },
+        &cancel,
+    );
+
+    assert!(result.is_err());
+    assert!(desceu < 1_000_000, "continuou baixando: {desceu} bytes");
+    assert!(!baixado.exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
