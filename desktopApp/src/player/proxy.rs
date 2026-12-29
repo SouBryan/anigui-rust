@@ -116,7 +116,11 @@ fn start_multi_proxy_with(
         ProxyHandle {
             cookie,
             denied,
-            stream: Stream { stop, addr },
+            stream: Stream {
+                stop,
+                addr,
+                playlist: None,
+            },
         },
     ))
 }

@@ -6,6 +6,11 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ## [Não lançado]
 
+### Segurança
+
+- **Playlist temporária do MPV e do VLC** só pode ser lida pelo dono e é apagada ao fechar o app. No Linux,
+  outro usuário do mesmo computador conseguia ler o arquivo e acessar os vídeos da fila.
+
 ## [0.7.5] — 2026-12-29
 
 ### Adicionado
