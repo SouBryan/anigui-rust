@@ -93,3 +93,49 @@ fn a_obra_so_e_dona_do_que_esta_na_pasta_dela() {
     assert!(naruto.holds("Animes/Letra N/Naruto/[BD] Naruto/01.mkv"));
     assert!(!naruto.holds("Animes/Letra N/Naruto Shippuden/01.mkv"));
 }
+
+#[test]
+fn letra_vem_da_pasta_e_nao_do_ano_no_nome() {
+    let letter = |path: &str, name: &str| {
+        Entry {
+            path: path.into(),
+            name: name.into(),
+            ..Entry::default()
+        }
+        .letter()
+    };
+    let slump = "Animes/Letra D/Dr. Slump (Franquia)";
+    assert_eq!(letter(slump, "[1981] Dr. Slump - Arale-chan"), Some('D'));
+    let monogatari = "Animes/Letra M/Monogatari Series";
+    assert_eq!(letter(monogatari, "01. Bakemonogatari"), Some('M'));
+    // Em `0-9` ficam também nomes que começam com símbolo: esses seguem pela letra do nome.
+    assert_eq!(
+        letter("Mangás/Séries Mangás/0-9", "[Oshi no Ko] (2020)"),
+        Some('O')
+    );
+    assert_eq!(letter("Animes/0-9", "11eyes"), Some('1'));
+}
+
+#[test]
+fn toda_obra_aparece_em_um_botao_da_barra() {
+    let shown = |path: &str, name: &str| {
+        let entry = Entry {
+            path: path.into(),
+            name: name.into(),
+            ..Entry::default()
+        };
+        assert!(entry.in_index(None), "`Todos` mostra tudo");
+        let buttons: Vec<char> = ('A'..='Z')
+            .chain([NO_LETTER])
+            .filter(|button| entry.in_index(Some(*button)))
+            .collect();
+        assert_eq!(buttons.len(), 1, "{name}");
+        buttons[0]
+    };
+    assert_eq!(shown("Animes/Letra D/Dr. Slump", "[1981] Dr. Slump"), 'D');
+    assert_eq!(shown("Animes/0-9", "11eyes"), NO_LETTER);
+    let hack = "Animes/0-9/Hack (Franquia)";
+    assert_eq!(shown(hack, "[2003] .hack - Gift [OVA]"), NO_LETTER);
+    assert_eq!(shown("Animes/0-9", "進撃の巨人"), NO_LETTER);
+    assert_eq!(shown("Animes/0-9", "!!"), NO_LETTER);
+}

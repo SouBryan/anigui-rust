@@ -73,10 +73,7 @@ pub(crate) fn filter_mangas(
     query: &str,
     letter: Option<char>,
 ) -> Vec<catalog::Entry> {
-    let by_letter = |e: &&catalog::Entry| match letter {
-        None => true,
-        Some(letter) => entry::initial_letter(&e.name) == Some(letter),
-    };
+    let by_letter = |e: &&catalog::Entry| e.in_index(letter);
     if query.is_empty() {
         entries.iter().filter(by_letter).cloned().collect()
     } else {
