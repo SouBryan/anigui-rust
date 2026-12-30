@@ -380,22 +380,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **Novidades na 0.7.5**
+          **Novidades na 0.7.6**
 
-          **Versões portáteis** (`.zip`, `.tar.gz` e AppImage)
-          - Os dados ficam na pasta `AniGUI-dados`, ao lado do programa. Na primeira abertura, o que já existia na pasta do sistema é copiado para lá (o original fica). Em outro computador é preciso entrar de novo.
+          **Downloads**
+          - Capítulo ou vídeo não fica mais corrompido ao fechar e abrir de novo, ou cancelar e retomar.
+          - Baixar de novo depois de cancelar continua de onde parou, e uma falha no fim não joga fora o que já foi baixado.
+          - Arquivo grande em 1 parte não falha mais ao passar de 1 hora, e o erro 416 repetido foi corrigido.
+          - Downloads que ficaram pela metade na 0.7.5 recomeçam do zero.
 
-          **Dados**
-          - Botão **Apagar meus dados** nas Configurações e caixinha no desinstalador do `setup.exe`. Os downloads ficam.
-          - A pasta de capas tem limite de 500 MB.
+          **Catálogo e leitor**
+          - O filtro A–Z encontra as obras com ano ou número no começo do nome, como `[1981] Dr. Slump`, e ganhou o botão **0–9**.
+          - O leitor não pula mais capítulo decimal: depois do 10 vem o 10.5.
 
-          **Windows**
-          - `setup.exe` e `.msi` agora substituem um ao outro em vez de instalar duas vezes.
+          **Dados e segurança**
+          - O desinstalador e o **Apagar meus dados** não apagam mais downloads guardados dentro da pasta de dados do AniGUI. Se os seus ficam lá, instale esta versão por cima **antes** de desinstalar.
+          - No Linux, outro usuário do computador não consegue mais ler a playlist temporária do MPV e do VLC.
 
-          **Correções**
-          - AppImage e `.tar.gz` saíam sem o FFmpeg e o player embutido não carregava sem o mpv instalado. Agora levam as dependências (ficaram maiores).
-          - O `.rpm` instala o libmpv junto.
-          - Tela cheia não pisca mais em preto no Windows; Enter na busca abre os resultados; sair da conta interrompe tudo; correções em downloads, leitor, capas, Discord e tema. Lista completa no [CHANGELOG](https://github.com/SouBryan/anigui-rust/blob/main/CHANGELOG.md).
+          Lista completa no [CHANGELOG](https://github.com/SouBryan/anigui-rust/blob/main/CHANGELOG.md).
 
           **Windows**: `windows-x64.zip` (portátil), `windows-x64-setup.exe` (instalador) e `windows-x64.msi`, mais os três de `arm64`.
 
