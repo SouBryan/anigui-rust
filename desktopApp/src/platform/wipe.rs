@@ -18,7 +18,12 @@ const FILES: &[&str] = &[
     "manga-catalog.json",
     "progresso-manga.json",
 ];
-const DIRS: &[&str] = &["covers", "leitor"];
+/// Pastas de cache e como reconhecer o que o app gravou nelas.
+type IsOurs = fn(&str) -> bool;
+const DIRS: &[(&str, IsOurs)] = &[
+    ("covers", crate::catalog::covers::is_cover_file),
+    ("leitor", crate::reader::cache::is_cache_file),
+];
 
 pub(crate) fn request() {
     REQUESTED.store(true, Ordering::Relaxed);
@@ -46,12 +51,22 @@ fn wipe_in(dir: &Path) {
             || FILES
                 .iter()
                 .any(|file| name == *file || name.starts_with(&format!("{file}.tmp")));
-        if DIRS.contains(&name.as_str()) {
-            let _ = std::fs::remove_dir_all(entry.path());
+        if let Some((_, is_ours)) = DIRS.iter().find(|(dir, _)| *dir == name) {
+            wipe_cache(&entry.path(), *is_ours);
         } else if ours {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// Apaga de uma pasta de cache só o que é do app; ela sai junto se ficar vazia.
+fn wipe_cache(dir: &Path, is_ours: IsOurs) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if is_ours(&entry.file_name().to_string_lossy()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
 }
 
 #[cfg(test)]

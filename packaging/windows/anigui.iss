@@ -135,7 +135,86 @@ begin
     Result := RunRemoval(RemoveQuotes(Setup), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', NeedsRestart);
 end;
 
-// Caixinha do desinstalador. Desinstalação silenciosa (é a que o MSI usa na troca) mantém os dados.
+// O número está escrito como o app escreve? "001" não está: é página de alguém, não capa.
+function IsId(S: String): Boolean;
+begin
+  Result := IntToStr(StrToInt64Def(S, 0)) = S;
+end;
+
+// As duas funções abaixo seguem `is_cover_file` (catalog/covers.rs) e `is_cache_file` (reader/cache.rs).
+function IsCoverFile(Name: String): Boolean;
+var
+  Tmp: Integer;
+begin
+  Tmp := Pos('.tmp-', Name);
+  if Tmp > 0 then
+    Name := Copy(Name, 1, Tmp - 1);
+  if (Copy(Name, 1, 9) = 'playlist-') and (Copy(Name, Length(Name) - 3, 4) = '.png') then
+    Result := IsId(Copy(Name, 10, Length(Name) - 13))
+  else
+    Result := (Copy(Name, Length(Name) - 3, 4) = '.jpg') and IsId(Copy(Name, 1, Length(Name) - 4));
+end;
+
+function IsCacheFile(Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := Pos('-', Name) = 17;
+  for I := 1 to 16 do
+    if Result then
+      Result := Pos(Copy(Name, I, 1), '0123456789abcdef') > 0;
+end;
+
+// Apaga de uma pasta de cache só o que é do app; ela sai junto se ficar vazia.
+procedure DeleteCache(Dir: String; Covers: Boolean);
+var
+  Found: TFindRec;
+  Ours: Boolean;
+begin
+  if FindFirst(Dir + '\*', Found) then
+  try
+    repeat
+      if Covers then
+        Ours := IsCoverFile(Found.Name)
+      else
+        Ours := IsCacheFile(Found.Name);
+      if Ours and (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0) then
+        DeleteFile(Dir + '\' + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+  RemoveDir(Dir);
+end;
+
+// Apaga só o que o app grava, pela mesma lista de platform/wipe.rs: a pessoa pode ter escolhido um
+// destino de download aqui dentro.
+procedure DeleteAppData(Dir: String);
+var
+  Files: TStringList;
+  I: Integer;
+begin
+  Files := TStringList.Create();
+  try
+    Files.CommaText := 'session.bin,settings.json,queue.json,playlists.json,favorites.json,' +
+      'catalog.json,manga-catalog.json,progresso-manga.json';
+    for I := 0 to Files.Count - 1 do
+    begin
+      DeleteFile(Dir + '\' + Files[I]);
+      // Temporários de gravação interrompida.
+      DelTree(Dir + '\' + Files[I] + '.tmp*', False, True, False);
+    end;
+  finally
+    Files.Free();
+  end;
+  DelTree(Dir + '\session.tmp-*', False, True, False);
+  DeleteCache(Dir + '\covers', True);
+  DeleteCache(Dir + '\leitor', False);
+  RemoveDir(Dir);
+end;
+
+// Caixinha do desinstalador. Desinstalação silenciosa (é a que o MSI usa na troca) mantém os dados, a
+// não ser com /APAGARDADOS=1, que o teste dos instaladores usa.
 function InitializeUninstall(): Boolean;
 var
   Form: TSetupForm;
@@ -143,7 +222,7 @@ var
   OkButton, CancelButton: TNewButton;
 begin
   Result := True;
-  DeleteData := False;
+  DeleteData := ExpandConstant('{param:APAGARDADOS|0}') = '1';
   if UninstallSilent then
     exit;
   Form := CreateCustomForm(ScaleX(440), ScaleY(120), False, False);
@@ -189,7 +268,7 @@ var
 begin
   if (CurUninstallStep = usPostUninstall) and DeleteData then
   begin
-    DelTree(ExpandConstant('{localappdata}\AniGUI'), True, True, True);
+    DeleteAppData(ExpandConstant('{localappdata}\AniGUI'));
     // Chave que abre a sessão, no Gerenciador de Credenciais.
     Exec(ExpandConstant('{sys}\cmdkey.exe'), '/delete:session-key.AniGUI', '', SW_HIDE, ewWaitUntilTerminated, Code);
   end;

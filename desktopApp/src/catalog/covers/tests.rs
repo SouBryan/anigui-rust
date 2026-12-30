@@ -25,3 +25,19 @@ fn teto_das_capas_poupa_as_de_playlist() {
     assert!(!dir.join("7.jpg").exists() && !dir.join("8.jpg").exists());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn teto_das_capas_poupa_downloads() {
+    let dir = std::env::temp_dir().join(format!("anigui-capas-dl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["Naruto - 01.mkv", "001.jpg", "7.jpg"] {
+        std::fs::write(dir.join(name), [0u8; 10]).unwrap();
+    }
+    // Só a capa conta no teto: 10 bytes cabem, e os downloads não a empurram para fora.
+    super::prune_covers_in(&dir, 10);
+    assert!(dir.join("7.jpg").is_file());
+    super::prune_covers_in(&dir, 0);
+    assert!(!dir.join("7.jpg").exists());
+    assert!(dir.join("Naruto - 01.mkv").is_file() && dir.join("001.jpg").is_file());
+    let _ = std::fs::remove_dir_all(dir);
+}
