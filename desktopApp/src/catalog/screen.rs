@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::catalog;
-use crate::catalog::entry;
+use crate::catalog::entry::NO_LETTER;
 use crate::catalog::manga::filter_mangas;
 use crate::catalog::state::CatalogLoad;
 use crate::ui::kit::{ButtonSpec, centered, secondary_button, text, text_width_p, truncate};
@@ -88,17 +88,14 @@ impl App {
 
         let filtered: Vec<catalog::Entry> = entries
             .into_iter()
-            .filter(|e| match self.catalog.anime.letter {
-                None => true,
-                Some(letter) => entry::initial_letter(&e.name) == Some(letter),
-            })
+            .filter(|e| e.in_index(self.catalog.anime.letter))
             .collect();
 
         let grid = Rect::from_min_max(pos2(rect.left(), bar.bottom() + 10.0), rect.max);
         self.catalog_grid(ui, p, grid, &filtered, "eps");
     }
 
-    /// Barra "Todos A–Z" das telas de catálogo. Devolve a letra escolhida quando houve clique.
+    /// Barra "Todos A–Z 0–9" das telas de catálogo. Devolve a letra escolhida quando houve clique.
     fn letter_bar(
         &mut self,
         ui: &mut egui::Ui,
@@ -118,12 +115,19 @@ impl App {
         for (i, label) in LETTER_LABELS.iter().enumerate() {
             buttons.push((label, Some((b'A' + i as u8) as char)));
         }
+        buttons.push(("0–9", Some(NO_LETTER)));
+        let width = |value: Option<char>| match value {
+            None => 46.0,
+            Some(NO_LETTER) => 32.0,
+            Some(_) => 20.0,
+        };
+        // Em janela estreita os botões encolhem juntos, para nenhum ficar de fora.
+        let gap = 3.0;
+        let total: f32 = buttons.iter().map(|(_, value)| width(*value) + gap).sum();
+        let scale = (bar.width() / total).min(1.0);
         for (label, value) in buttons {
-            let w = if value.is_none() { 46.0 } else { 20.0 };
+            let w = width(value) * scale;
             let r = Rect::from_min_size(pos2(bx, bar.top() + 2.0), vec2(w, 28.0));
-            if r.right() > bar.right() {
-                break;
-            }
             let resp = ui.interact(r, ui.scope_id().with(("letter", label)), Sense::click());
             let active = selected == value;
             if active {
@@ -142,7 +146,7 @@ impl App {
             if resp.clicked() {
                 pick = Some(value);
             }
-            bx += w + 3.0;
+            bx += w + gap * scale;
         }
         pick
     }

@@ -27,6 +27,9 @@ pub(crate) struct Entry {
     pub(crate) source: String,
 }
 
+/// Botão `0–9` da barra do catálogo: as obras sem letra de A a Z.
+pub(crate) const NO_LETTER: char = '#';
+
 impl Entry {
     /// Caminho completo na nuvem: `path` + `/` + `name`.
     pub(crate) fn folder(&self) -> String {
@@ -35,6 +38,21 @@ impl Entry {
         } else {
             format!("{}/{}", self.path, self.name)
         }
+    }
+
+    /// Letra da obra no índice A–Z: a da pasta `Letra X`, porque o nome pode começar com o ano ou com
+    /// a ordem na franquia (`[1981] Dr. Slump`). Fora dessas pastas vale a inicial do nome.
+    fn letter(&self) -> Option<char> {
+        let folder = self.path.split('/').find_map(|p| p.strip_prefix("Letra "));
+        initial_letter(folder.unwrap_or(&self.name))
+    }
+
+    /// A obra aparece com esse botão da barra escolhido? `None` é o `Todos`.
+    pub(crate) fn in_index(&self, button: Option<char>) -> bool {
+        button.is_none_or(|button| {
+            let letter = self.letter().filter(char::is_ascii_uppercase);
+            letter.unwrap_or(NO_LETTER) == button
+        })
     }
 
     /// O arquivo está dentro da pasta desta obra. Exige a barra depois do nome, senão `Naruto` seria
@@ -81,7 +99,7 @@ pub(crate) fn normalize(s: &str) -> String {
 }
 
 /// Primeira letra/dígito para o índice A–Z do catálogo, dobrando acentos latinos (`É` → `E`).
-pub(crate) fn initial_letter(s: &str) -> Option<char> {
+fn initial_letter(s: &str) -> Option<char> {
     let ch = s.chars().find(|c| c.is_alphanumeric())?;
     let lower = ch.to_lowercase().next()?;
     let ascii = match lower {
