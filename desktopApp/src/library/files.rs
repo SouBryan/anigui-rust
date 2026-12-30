@@ -53,7 +53,7 @@ pub(crate) fn chapter_note(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Ordem humana: `E2` antes de `E10`, e maiúsculas/minúsculas empatam.
+/// Ordem humana: `E2` antes de `E10`, `E10` antes de `E10.5`, e maiúsculas/minúsculas empatam.
 pub(crate) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let mut a = a.chars().peekable();
@@ -68,6 +68,16 @@ pub(crate) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
                 let nb = take_number(&mut b);
                 if na != nb {
                     return na.cmp(&nb);
+                }
+                // `10.5.cbz` é decimal e vem depois de `10.cbz`, onde o ponto é o da extensão.
+                if a.peek() == Some(&'.') && b.peek() == Some(&'.') {
+                    a.next();
+                    b.next();
+                    let decimal_a = a.peek().is_some_and(char::is_ascii_digit);
+                    let decimal_b = b.peek().is_some_and(char::is_ascii_digit);
+                    if decimal_a != decimal_b {
+                        return decimal_a.cmp(&decimal_b);
+                    }
                 }
             }
             (Some(ca), Some(cb)) => {

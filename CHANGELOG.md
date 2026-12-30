@@ -8,6 +8,8 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ### Corrigido
 
+- **Capítulo decimal** não é mais pulado: depois do 10 o leitor abre o 10.5, e só então o 11. Vale também para
+  a ordem das páginas, das filas e dos downloads de pasta.
 - **Capítulo ou vídeo corrompido** ao fechar e abrir de novo, ou cancelar e retomar, enquanto o download
   anterior ainda estava parando.
 - **Baixar de novo depois de cancelar** continua de onde parou, em vez de recomeçar em `nome (1)`.
