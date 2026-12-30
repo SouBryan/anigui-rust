@@ -116,6 +116,18 @@ pub(crate) fn prune_covers() {
     );
 }
 
+/// O nome é de capa que o app grava (`<id>.jpg` ou `playlist-<id>.png`), ou do temporário dela? O
+/// número tem que ser como o app escreve: `001.jpg` é página de alguém, não capa.
+pub(crate) fn is_cover_file(name: &str) -> bool {
+    let name = name.split_once(".tmp-").map_or(name, |(base, _)| base);
+    if let Some(id) = name.strip_suffix(".jpg") {
+        return id.parse::<i64>().is_ok_and(|n| n.to_string() == id);
+    }
+    name.strip_prefix("playlist-")
+        .and_then(|rest| rest.strip_suffix(".png"))
+        .is_some_and(|id| id.parse::<u64>().is_ok_and(|n| n.to_string() == id))
+}
+
 /// As capas de playlist contam no teto mas nunca saem: a pessoa as escolheu e não dá para baixar
 /// de novo.
 fn prune_covers_in(dir: &std::path::Path, ceiling: u64) {
@@ -126,7 +138,7 @@ fn prune_covers_in(dir: &std::path::Path, ceiling: u64) {
         .filter(|entry| entry.file_name().to_string_lossy().starts_with("playlist-"))
         .map(|entry| entry.path())
         .collect();
-    crate::reader::cache::prune_dir(dir, ceiling, &keep);
+    crate::reader::cache::prune_dir(dir, ceiling, &keep, is_cover_file);
 }
 
 #[cfg(test)]

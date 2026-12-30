@@ -8,6 +8,8 @@ versionamento semântico a partir da 0.3.0. O texto publicado de cada release fi
 
 ### Corrigido
 
+- **Downloads dentro da pasta de dados do app** não são mais apagados pelo desinstalador, por "Apagar meus
+  dados" nem pelos limites das capas e do leitor. O AniGUI agora só apaga ali os arquivos que ele mesmo criou.
 - **Capítulo decimal** não é mais pulado: depois do 10 o leitor abre o 10.5, e só então o 11. Vale também para
   a ordem das páginas, das filas e dos downloads de pasta.
 - **Capítulo ou vídeo corrompido** ao fechar e abrir de novo, ou cancelar e retomar, enquanto o download

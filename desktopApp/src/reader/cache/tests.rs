@@ -75,3 +75,19 @@ fn reader_cache_separates_same_title_from_different_folders() {
             .ends_with("Capítulo 01.cbz")
     );
 }
+
+#[test]
+fn teto_do_leitor_poupa_downloads() {
+    let dir = std::env::temp_dir().join(format!("anigui-leitor-dl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cached = reader_cache_file("Mangás/A/Cap 1.cbz", "Cap 1.cbz");
+    let cached = dir.join(cached.file_name().unwrap());
+    let downloads = ["Naruto - 01.mkv", "Naruto - 02.mkv.part.0"].map(|name| dir.join(name));
+    for file in downloads.iter().chain([&cached]) {
+        std::fs::write(file, [0u8; 10]).unwrap();
+    }
+    prune_dir(&dir, 0, &[], is_cache_file);
+    assert!(!cached.exists());
+    assert!(downloads.iter().all(|file| file.is_file()));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -34,6 +34,16 @@ pub(crate) fn reader_cache_file(remote: &str, title: &str) -> std::path::PathBuf
     reader_cache_dir().join(format!("{prefix}-{suffix}"))
 }
 
+/// O nome é de arquivo do cache (ver [`reader_cache_file`]), inclusive as partes de download?
+pub(crate) fn is_cache_file(name: &str) -> bool {
+    name.split_once('-').is_some_and(|(prefix, _)| {
+        prefix.len() == 16
+            && prefix
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 /// Teto do cache em `data_dir()/leitor/`. Cada capítulo extraído de um contêiner grava ~10 MB, então
 /// sem teto a pasta cresce por meses.
 pub(crate) const READER_CACHE_CEILING: u64 = 2 * 1024 * 1024 * 1024;
@@ -76,18 +86,29 @@ pub(crate) fn cache_victims(
 
 /// Mantém `data_dir()/leitor/` abaixo do teto, deixando em paz os arquivos de `keep`.
 pub(crate) fn prune_reader_cache(keep: &[std::path::PathBuf]) {
-    prune_dir(&reader_cache_dir(), READER_CACHE_CEILING, keep);
+    prune_dir(
+        &reader_cache_dir(),
+        READER_CACHE_CEILING,
+        keep,
+        is_cache_file,
+    );
 }
 
-/// Apaga os arquivos mais antigos da pasta até caber no teto, menos os de `keep`.
-pub(crate) fn prune_dir(dir: &std::path::Path, ceiling: u64, keep: &[std::path::PathBuf]) {
+/// Apaga os arquivos mais antigos da pasta até caber no teto, menos os de `keep`. Só conta e apaga
+/// os que `ours` reconhece pelo nome: a pessoa pode ter posto downloads na mesma pasta.
+pub(crate) fn prune_dir(
+    dir: &std::path::Path,
+    ceiling: u64,
+    keep: &[std::path::PathBuf],
+    ours: fn(&str) -> bool,
+) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return;
     };
     let mut entries = Vec::new();
     for entry in read.flatten() {
         let Ok(meta) = entry.metadata() else { continue };
-        if !meta.is_file() {
+        if !meta.is_file() || !ours(&entry.file_name().to_string_lossy()) {
             continue;
         }
         entries.push(CacheEntry {

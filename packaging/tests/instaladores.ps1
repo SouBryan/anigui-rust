@@ -74,4 +74,15 @@ if ($Arch -eq "arm64") {
   }
 }
 if (-not (Test-Path "$data\favorites.json")) { throw "desinstalação silenciosa apagou os dados" }
+
+"== desinstalar apagando os dados poupa os downloads"
+$ours = "favorites.json", "queue.json.tmp-1-2", "session.tmp-9", "covers\21.jpg", "covers\-7.jpg",
+  "covers\playlist-3.png", "leitor\0123456789abcdef-Cap 1.cbz"
+$downloads = "MeusDownloads\teste.mkv", "covers\Naruto - 01.mkv", "covers\001.jpg", "leitor\Naruto - 01.mkv.part.0"
+foreach ($f in $ours + $downloads) { New-Item -ItemType File -Force "$data\$f" | Out-Null }
+Install "setup" $new.setup
+$e = @(Entries)[0]
+Run $e.UninstallString.Trim('"') "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /APAGARDADOS=1"
+foreach ($f in $ours) { if (Test-Path -LiteralPath "$data\$f") { throw "sobrou $f depois de apagar os dados" } }
+foreach ($f in $downloads) { if (-not (Test-Path -LiteralPath "$data\$f")) { throw "o desinstalador apagou o download $f" } }
 "OK: todos os casos"
